@@ -20,6 +20,7 @@ DEFAULT_CONFIG = {
     "mp_password": "",
 
     "tmdb_api_key": "",
+    "tmdb_base_url": "https://api.tmdb.org/3",
     
     # 洗版策略 (默认空)
     "wash_schemes": [],
@@ -34,6 +35,10 @@ DEFAULT_CONFIG = {
     "cd2_password": "",
     "cd2_media_dir": "/CLOUD_DRIVE_ID/emby库/电视剧/",
     "cd2_organized_dir": "/CLOUD_DRIVE_ID/网盘整理/完结整理/电视剧/",
+
+    # Emby ↔ CD2 路径映射（用于路径转换）
+    "emby_prefix": "/volume3/emby影院/cloud-drive/",
+    "cd2_media_prefix": "/CLOUD_DRIVE_ID/emby库/",
 }
 
 def load_config():
