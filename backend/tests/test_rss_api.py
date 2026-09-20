@@ -1,0 +1,383 @@
+"""RSS feed/item API integration tests with an isolated SQLite database."""
+from __future__ import annotations
+
+from datetime import datetime
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from database import Base, get_db
+from models import RssFeed, RssItem
+from routers import rss as rss_router
+from services.rss_service import FetchResult
+
+
+@pytest.fixture
+def api(tmp_path, monkeypatch):
+    engine = create_engine(
+        f"sqlite:///{tmp_path / 'rss-api.db'}",
+        connect_args={"check_same_thread": False},
+    )
+    testing_session = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    Base.metadata.create_all(bind=engine)
+
+    app = FastAPI()
+    app.include_router(rss_router.router, prefix="/api")
+
+    def override_get_db():
+        db = testing_session()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+    monkeypatch.setattr(
+        rss_router,
+        "load_config",
+        lambda: {"qb_configs": [{"id": "qb-main", "name": "Main", "active": True}]},
+    )
+    with TestClient(app) as client:
+        yield client, testing_session
+
+
+def _feed_payload(**updates):
+    payload = {
+        "name": "Tracker",
+        "url": "https://tracker.test/rss?passkey=feed-secret",
+        "qb_config_id": "qb-main",
+        "save_path": "/downloads/tv",
+        "category": "rss",
+        "tags": ["rss", "tv"],
+        "enabled": True,
+        "auto_submit": True,
+    }
+    payload.update(updates)
+    return payload
+
+
+def test_main_application_registers_rss_routes(monkeypatch):
+    import database
+
+    isolated_engine = create_engine("sqlite:///:memory:")
+    monkeypatch.setattr(database, "engine", isolated_engine)
+    from main import app as main_app
+
+    paths = {route.path for route in main_app.routes}
+    assert "/api/rss/feeds" in paths
+    assert "/api/rss/items/{item_id}/recognize" in paths
+
+
+def test_feed_crud_validates_input_masks_secrets_and_preserves_item_history(api):
+    client, testing_session = api
+
+    created = client.post("/api/rss/feeds", json=_feed_payload())
+    assert created.status_code == 200
+    feed_id = created.json()["feed_id"]
+    assert created.json()["auto_submit"] is False
+    assert "feed-secret" not in created.text
+
+    with testing_session() as db:
+        feed = db.get(RssFeed, feed_id)
+        assert feed is not None
+        assert "feed-secret" in feed.url
+        item = RssItem(
+            feed_id=feed_id,
+            guid="history-guid",
+            fingerprint="a" * 64,
+            title="History",
+        )
+        db.add(item)
+        db.commit()
+        item_id = item.id
+
+    listed = client.get("/api/rss/feeds")
+    assert listed.status_code == 200
+    assert listed.json()[0]["feed_id"] == feed_id
+    assert "feed-secret" not in listed.text
+
+    updated = client.put(
+        f"/api/rss/feeds/{feed_id}",
+        json=_feed_payload(name="Tracker Updated", auto_submit=True),
+    )
+    assert updated.status_code == 200
+    assert updated.json()["name"] == "Tracker Updated"
+    assert updated.json()["auto_submit"] is False
+
+    invalid_qb = client.put(
+        f"/api/rss/feeds/{feed_id}",
+        json=_feed_payload(qb_config_id="missing"),
+    )
+    assert invalid_qb.status_code == 400
+
+    missing_name = client.post("/api/rss/feeds", json=_feed_payload(name="  "))
+    assert missing_name.status_code == 400
+
+    deleted = client.delete(f"/api/rss/feeds/{feed_id}")
+    assert deleted.status_code == 200
+    with testing_session() as db:
+        assert db.get(RssFeed, feed_id) is None
+        assert db.get(RssItem, item_id) is not None
+
+
+def test_manual_poll_is_idempotent_masks_output_and_isolates_item_failures(
+    api, monkeypatch
+):
+    client, testing_session = api
+    feed_id = client.post("/api/rss/feeds", json=_feed_payload()).json()["feed_id"]
+    entries = [
+        {
+            "guid": "good-guid",
+            "title": "Good.S01E01",
+            "download_url": "https://tracker.test/good.torrent?passkey=good-secret",
+            "published_at": datetime(2026, 9, 20, 8, 0, 0),
+            "raw_data": {
+                "link": "https://tracker.test/good?token=raw-secret",
+                "password": "raw-password",
+            },
+        },
+        {
+            "guid": "bad-guid",
+            "title": "Bad.S01E02",
+            "download_url": "https://tracker.test/bad.torrent?apikey=bad-secret",
+            "published_at": datetime(2026, 9, 20, 8, 1, 0),
+            "raw_data": {"link": "https://tracker.test/bad?passkey=bad-raw"},
+        },
+    ]
+
+    monkeypatch.setattr(
+        rss_router,
+        "fetch_feed",
+        lambda feed, db: FetchResult(
+            entries=entries,
+            skipped=[{"reason": "bad URL https://tracker.test/?token=skip-secret"}],
+        ),
+    )
+    recognition_calls = []
+
+    def fake_recognize(title):
+        recognition_calls.append(title)
+        if title.startswith("Bad"):
+            raise RuntimeError(
+                "MP failed Authorization: Bearer recognizer-secret"
+            )
+        return {
+            "title": "Good",
+            "year": "2026",
+            "media_type": "电视剧",
+            "media_source": "themoviedb",
+            "media_id": "42",
+            "tmdb_id": 42,
+            "season": 1,
+            "episodes": [1],
+            "is_complete": False,
+            "raw": {
+                "download_url": "https://tracker.test/raw?passkey=mp-secret",
+                "token": "mp-token",
+            },
+            "tmdb_name": "Good",
+            "source": "mp",
+            "success": True,
+        }
+
+    monkeypatch.setattr(rss_router, "recognize_torrent_with_mp", fake_recognize)
+
+    from services import qb_service
+
+    monkeypatch.setattr(
+        qb_service,
+        "get_qb_client",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("manual RSS poll must not call qB")
+        ),
+    )
+
+    first = client.post(f"/api/rss/feeds/{feed_id}/poll")
+    assert first.status_code == 200
+    assert first.json()["created"] == 2
+    assert first.json()["recognized"] == 1
+    assert first.json()["recognition_failed"] == 1
+    assert first.json()["skipped"] == 1
+    assert "skip-secret" not in first.text
+    assert "recognizer-secret" not in first.text
+
+    second = client.post(f"/api/rss/feeds/{feed_id}/poll")
+    assert second.status_code == 200
+    assert second.json()["created"] == 0
+    assert second.json()["recognized"] == 0
+    assert second.json()["recognition_failed"] == 0
+    assert recognition_calls == ["Good.S01E01", "Bad.S01E02"]
+
+    with testing_session() as db:
+        items = db.query(RssItem).order_by(RssItem.guid).all()
+        bad = next(item for item in items if item.guid == "bad-guid")
+        good = next(item for item in items if item.guid == "good-guid")
+        assert good.status == "RECOGNIZED"
+        assert good.recognition_data["tmdb_id"] == 42
+        assert bad.status == "RECOGNITION_FAILED"
+        assert "recognizer-secret" not in bad.last_error
+        assert "good-secret" in good.download_url
+        bad_id = bad.id
+
+    listed = client.get("/api/rss/items", params={"feed_id": feed_id})
+    assert listed.status_code == 200
+    assert listed.json()["total"] == 2
+    assert "good-secret" not in listed.text
+    assert "bad-secret" not in listed.text
+    assert "raw-secret" not in listed.text
+    assert "raw-password" not in listed.text
+    assert "mp-secret" not in listed.text
+    assert "mp-token" not in listed.text
+
+    detail = client.get(f"/api/rss/items/{bad_id}")
+    assert detail.status_code == 200
+    assert detail.json()["item_id"] == bad_id
+    assert detail.json()["feed_id"] == feed_id
+    assert detail.json()["status"] == "RECOGNITION_FAILED"
+    for field in (
+        "decision",
+        "decision_reason",
+        "recognition_data",
+        "last_error",
+        "qb_hash",
+    ):
+        assert field in detail.json()
+    assert "bad-secret" not in detail.text
+    assert "bad-raw" not in detail.text
+
+
+def test_manual_item_recognize_retries_a_failed_item(api, monkeypatch):
+    client, testing_session = api
+    feed_id = client.post("/api/rss/feeds", json=_feed_payload()).json()["feed_id"]
+    with testing_session() as db:
+        item = RssItem(
+            feed_id=feed_id,
+            guid="retry-guid",
+            fingerprint="b" * 64,
+            title="Retry.Show",
+            status="RECOGNITION_FAILED",
+            last_error="old error",
+        )
+        db.add(item)
+        db.commit()
+        item_id = item.id
+
+    monkeypatch.setattr(
+        rss_router,
+        "recognize_torrent_with_mp",
+        lambda title: {
+            "title": "Retry Show",
+            "media_type": "纪录片",
+            "tmdb_name": "Retry Show",
+            "source": "mp",
+            "success": True,
+            "episodes": [],
+            "season": None,
+            "is_complete": False,
+            "raw": {},
+        },
+    )
+
+    response = client.post(f"/api/rss/items/{item_id}/recognize")
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "RECOGNIZED"
+    assert response.json()["last_error"] is None
+
+
+def test_poll_does_not_recognize_a_preexisting_discovered_item(api, monkeypatch):
+    client, testing_session = api
+    feed_id = client.post("/api/rss/feeds", json=_feed_payload()).json()["feed_id"]
+    with testing_session() as db:
+        db.add(
+            RssItem(
+                feed_id=feed_id,
+                guid="old-guid",
+                fingerprint="c" * 64,
+                title="Old.Discovered",
+                status="DISCOVERED",
+            )
+        )
+        db.commit()
+
+    monkeypatch.setattr(
+        rss_router,
+        "fetch_feed",
+        lambda feed, db: FetchResult(
+            entries=[
+                {
+                    "guid": "old-guid",
+                    "title": "Old.Discovered",
+                    "download_url": "https://tracker.test/old.torrent",
+                    "published_at": None,
+                    "raw_data": {},
+                }
+            ]
+        ),
+    )
+
+    def unexpected_recognition(title):
+        raise AssertionError("an old DISCOVERED row is not new to this poll")
+
+    monkeypatch.setattr(
+        rss_router,
+        "recognize_torrent_with_mp",
+        unexpected_recognition,
+    )
+
+    response = client.post(f"/api/rss/feeds/{feed_id}/poll")
+
+    assert response.status_code == 200
+    assert response.json()["created"] == 0
+    assert response.json()["recognized"] == 0
+    assert response.json()["recognition_failed"] == 0
+    with testing_session() as db:
+        assert db.query(RssItem).one().status == "DISCOVERED"
+
+
+def test_poll_isolates_a_recognition_result_commit_failure(api, monkeypatch):
+    client, testing_session = api
+    feed_id = client.post("/api/rss/feeds", json=_feed_payload()).json()["feed_id"]
+    entries = [
+        {
+            "guid": "bad-json-guid",
+            "title": "Bad.Json",
+            "download_url": "https://tracker.test/bad-json.torrent",
+            "published_at": None,
+            "raw_data": {},
+        },
+        {
+            "guid": "good-after-guid",
+            "title": "Good.After",
+            "download_url": "https://tracker.test/good-after.torrent",
+            "published_at": None,
+            "raw_data": {},
+        },
+    ]
+    monkeypatch.setattr(
+        rss_router,
+        "fetch_feed",
+        lambda feed, db: FetchResult(entries=entries),
+    )
+
+    def fake_recognize(title):
+        if title == "Bad.Json":
+            return {"title": title, "raw": {"not_json": {1}}}
+        return {"title": title, "raw": {}}
+
+    monkeypatch.setattr(rss_router, "recognize_torrent_with_mp", fake_recognize)
+
+    response = client.post(f"/api/rss/feeds/{feed_id}/poll")
+
+    assert response.status_code == 200
+    assert response.json()["recognized"] == 1
+    assert response.json()["recognition_failed"] == 1
+    with testing_session() as db:
+        statuses = {item.title: item.status for item in db.query(RssItem).all()}
+    assert statuses == {
+        "Bad.Json": "RECOGNITION_FAILED",
+        "Good.After": "RECOGNIZED",
+    }

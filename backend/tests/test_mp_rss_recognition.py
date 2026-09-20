@@ -1,0 +1,222 @@
+"""MoviePilot V2/V3 recognition compatibility tests for the RSS pipeline."""
+from __future__ import annotations
+
+import logging
+
+import pytest
+
+from services import mp_service
+
+
+class FakeResponse:
+    def __init__(self, payload=None, status_code=200, json_error: Exception | None = None):
+        self._payload = payload
+        self.status_code = status_code
+        self._json_error = json_error
+
+    def json(self):
+        if self._json_error:
+            raise self._json_error
+        return self._payload
+
+
+def _configure_mp(monkeypatch, response: FakeResponse):
+    monkeypatch.setattr(
+        mp_service,
+        "load_config",
+        lambda: {"mp_host": "http://moviepilot.test"},
+    )
+    monkeypatch.setattr(mp_service, "get_mp_token", lambda: "test-token")
+    monkeypatch.setattr(mp_service.requests, "get", lambda *args, **kwargs: response)
+
+
+def test_v2_meta_info_and_v3_media_info_share_the_normalized_contract(monkeypatch):
+    v2_payload = {
+        "meta_info": {
+            "cn_name": "示例剧",
+            "year": 2025,
+            "type": "电视剧",
+            "source": "themoviedb",
+            "id": 296202,
+            "begin_season": "2",
+            "begin_episode": 1,
+            "end_episode": 3,
+            "download_url": "https://tracker.test/a.torrent?passkey=v2-secret",
+        }
+    }
+    v3_payload = {
+        "success": True,
+        "message": "ok",
+        "data": {
+            "media_info": {
+                "title": "示例剧",
+                "year": "2025",
+                "type": "电视剧",
+                "source": "themoviedb",
+                "id": "296202",
+                "season": 2,
+                "begin_episode": "1",
+                "end_episode": "3",
+                "download_url": "https://tracker.test/a.torrent?token=v3-secret",
+            }
+        },
+    }
+
+    expected = {
+        "title": "示例剧",
+        "year": "2025",
+        "media_type": "电视剧",
+        "media_source": "themoviedb",
+        "media_id": "296202",
+        "tmdb_id": 296202,
+        "season": 2,
+        "episodes": [1, 2, 3],
+        "is_complete": False,
+        "tmdb_name": "示例剧",
+        "source": "mp",
+        "success": True,
+    }
+
+    for payload in (v2_payload, v3_payload):
+        result = mp_service.normalize_mp_recognition(payload, "Example.S02E01-E03")
+        assert result is not None
+        assert {key: result[key] for key in expected} == expected
+        assert "v2-secret" not in str(result["raw"])
+        assert "v3-secret" not in str(result["raw"])
+
+
+@pytest.mark.parametrize(
+    ("episode_fields", "expected"),
+    [
+        ({"episodes": [5, "3", 5, 4]}, [3, 4, 5]),
+        ({"episodes": [], "begin_episode": 8, "end_episode": 10}, [8, 9, 10]),
+        ({"episode": "7"}, [7]),
+        ({"begin_episode": 8, "end_episode": 10}, [8, 9, 10]),
+        ({"begin_episode": 8}, []),
+    ],
+)
+def test_episode_shapes_are_normalized_without_guessing(episode_fields, expected):
+    payload = {
+        "meta_info": {
+            "name": "示例剧",
+            "type": "电视剧",
+            **episode_fields,
+        }
+    }
+
+    result = mp_service.normalize_mp_recognition(payload, "Example")
+
+    assert result is not None
+    assert result["episodes"] == expected
+
+
+def test_variety_without_season_is_preserved():
+    result = mp_service.normalize_mp_recognition(
+        {
+            "success": True,
+            "data": {
+                "media_info": {
+                    "name": "周末综艺",
+                    "type": "综艺",
+                    "source": "themoviedb",
+                    "id": 1234,
+                }
+            },
+        },
+        "Weekend.Variety",
+    )
+
+    assert result is not None
+    assert result["media_type"] == "综艺"
+    assert result["season"] is None
+    assert result["episodes"] == []
+
+
+def test_zero_begin_season_falls_back_to_usable_season():
+    result = mp_service.normalize_mp_recognition(
+        {
+            "meta_info": {"name": "示例剧", "type": "电视剧", "begin_season": 0},
+            "data": {"media_info": {"season": 2}},
+        },
+        "Example.S02",
+    )
+
+    assert result is not None
+    assert result["season"] == 2
+
+
+def test_bearer_credentials_are_redacted_from_raw_and_safe_text():
+    payload = {
+        "meta_info": {
+            "name": "示例剧",
+            "type": "电视剧",
+            "diagnostic": "Authorization: Bearer very-secret-token",
+        }
+    }
+
+    result = mp_service.normalize_mp_recognition(payload, "Example")
+
+    assert result is not None
+    assert "very-secret-token" not in str(result["raw"])
+    assert "very-secret-token" not in mp_service._sanitize_response_body(
+        '{"error":"Authorization: Bearer very-secret-token"}'
+    )
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {},
+        {"meta_info": {}},
+        {"meta_info": {"name": "无法识别", "type": "未知"}},
+    ],
+)
+def test_empty_or_explicit_unknown_recognition_is_rejected(payload):
+    assert mp_service.normalize_mp_recognition(payload, "Unknown") is None
+
+
+def test_recognize_returns_none_for_http_error_without_logging_title_secret(
+    monkeypatch, caplog
+):
+    caplog.set_level(logging.DEBUG, logger=mp_service.__name__)
+    _configure_mp(monkeypatch, FakeResponse({}, status_code=503))
+
+    assert mp_service.recognize_torrent_with_mp("Example token=title-secret") is None
+    assert "title-secret" not in caplog.text
+
+
+def test_recognize_success_log_masks_secret_in_returned_title(monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger=mp_service.__name__)
+    _configure_mp(
+        monkeypatch,
+        FakeResponse(
+            {"meta_info": {"name": "Example token=result-secret", "type": "电视剧"}}
+        ),
+    )
+
+    result = mp_service.recognize_torrent_with_mp("Safe.Name")
+
+    assert result is not None
+    assert "result-secret" not in caplog.text
+
+
+def test_recognize_returns_none_for_invalid_json(monkeypatch):
+    _configure_mp(monkeypatch, FakeResponse(json_error=ValueError("invalid json")))
+
+    assert mp_service.recognize_torrent_with_mp("Example") is None
+
+
+def test_recognize_returns_none_without_token_and_skips_http(monkeypatch):
+    monkeypatch.setattr(
+        mp_service,
+        "load_config",
+        lambda: {"mp_host": "http://moviepilot.test"},
+    )
+    monkeypatch.setattr(mp_service, "get_mp_token", lambda: None)
+
+    def unexpected_get(*args, **kwargs):
+        raise AssertionError("HTTP must not be called without a token")
+
+    monkeypatch.setattr(mp_service.requests, "get", unexpected_get)
+
+    assert mp_service.recognize_torrent_with_mp("Example") is None

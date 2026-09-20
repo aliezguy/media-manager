@@ -221,7 +221,7 @@ _RESPONSE_BODY_LIMIT = 4096
 _TRUNCATION_MARKER = "...[TRUNCATED]"
 _SENSITIVE_RESPONSE_KEYS = {
     "token", "access_token", "password", "cookie",
-    "api_key", "apikey", "authorization",
+    "api_key", "apikey", "authorization", "passkey",
 }
 
 
@@ -245,14 +245,16 @@ def _redact_json_value(value: Any) -> Any:
         }
     if isinstance(value, list):
         return [_redact_json_value(item) for item in value]
+    if isinstance(value, str):
+        return _redact_plain_text(value)
     return value
 
 
 def _redact_plain_text(value: str) -> str:
     key_pattern = "|".join(sorted(_SENSITIVE_RESPONSE_KEYS, key=len, reverse=True))
     return re.sub(
-        rf"(?i)\b({key_pattern})\b(\s*[:=]\s*)([^\s,;&]+)",
-        r"\1\2[REDACTED]",
+        rf"(?i)\b({key_pattern})\b(\s*[:=]\s*)((?:Bearer\s+)?)([^\s,;&]+)",
+        r"\1\2\3[REDACTED]",
         value,
     )
 
@@ -813,6 +815,135 @@ async def delayed_run_wash_process(sub_info: dict):
 # 5. 媒体识别（种子名称 → 结构化元数据）
 # ===========================
 
+def _recognition_int(value: Any) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _recognition_episodes(media: dict[str, Any]) -> list[int]:
+    for key in ("episodes", "episode_list", "episode_numbers"):
+        values = media.get(key)
+        if isinstance(values, (list, tuple, set)):
+            episodes = {
+                episode
+                for value in values
+                if (episode := _recognition_int(value)) is not None
+            }
+            if episodes:
+                return sorted(episodes)
+
+    for key in ("episode", "episode_number"):
+        episode = _recognition_int(media.get(key))
+        if episode is not None:
+            return [episode]
+
+    begin = _recognition_int(media.get("begin_episode"))
+    end = _recognition_int(media.get("end_episode"))
+    if begin is not None and end is not None and begin <= end:
+        return list(range(begin, end + 1))
+    return []
+
+
+def normalize_mp_recognition(payload: object, torrent_name: str) -> dict | None:
+    """Normalize supported MoviePilot recognition payloads into one contract."""
+    if not isinstance(payload, dict) or not payload:
+        return None
+
+    sources: list[dict[str, Any]] = [payload]
+    data = payload.get("data")
+    if isinstance(data, dict):
+        sources.append(data)
+    for container in tuple(sources):
+        meta_info = container.get("meta_info")
+        if isinstance(meta_info, dict):
+            sources.append(meta_info)
+        media_info = container.get("media_info")
+        if isinstance(media_info, dict):
+            sources.append(media_info)
+
+    media: dict[str, Any] = {}
+    for source in sources:
+        media.update(source)
+
+    title_value = media.get("cn_name") or media.get("name") or media.get("title")
+    title = str(title_value).strip() if title_value is not None else ""
+    if not title:
+        return None
+
+    media_type_value = media.get("type") or media.get("media_type") or "电视剧"
+    media_type = str(media_type_value).strip()
+    if media_type == "未知":
+        logger.debug(
+            "MP recognize: type=未知 for '%s' — skipping (insufficient info)",
+            _redact_plain_text(torrent_name)[:60],
+        )
+        return None
+
+    year = _recognition_int(media.get("year"))
+    season = None
+    for season_key in ("begin_season", "season", "season_number"):
+        candidate = _recognition_int(media.get(season_key))
+        if candidate not in (None, 0):
+            season = candidate
+            break
+
+    media_source_value = media.get("media_source") or media.get("source")
+    media_source = (
+        str(media_source_value).strip() if media_source_value is not None else None
+    ) or None
+
+    explicit_tmdb_id = (
+        media.get("tmdbid")
+        if media.get("tmdbid") is not None
+        else media.get("tmdb_id")
+    )
+    if explicit_tmdb_id is None:
+        explicit_tmdb_id = media.get("tmdbId")
+    tmdb_id = _recognition_int(explicit_tmdb_id)
+
+    media_id_value = media.get("media_id")
+    if media_id_value is None:
+        media_id_value = media.get("id")
+    if media_id_value is None and tmdb_id is not None:
+        media_id_value = tmdb_id
+    media_id = str(media_id_value).strip() if media_id_value is not None else None
+    media_id = media_id or None
+
+    if tmdb_id is None and media_source and media_source.casefold() in {
+        "tmdb", "themoviedb", "the movie database",
+    }:
+        tmdb_id = _recognition_int(media_id)
+    if media_source is None and tmdb_id is not None:
+        media_source = "themoviedb"
+
+    complete_value = media.get("is_complete")
+    if complete_value is None:
+        complete_value = media.get("complete")
+    if isinstance(complete_value, str):
+        is_complete = complete_value.strip().casefold() in {"1", "true", "yes", "complete"}
+    else:
+        is_complete = bool(complete_value)
+
+    return {
+        "title": title,
+        "year": str(year) if year is not None else None,
+        "season": season,
+        "tmdb_id": tmdb_id,
+        "tmdb_name": title,
+        "source": "mp",
+        "media_type": media_type,
+        "media_source": media_source,
+        "media_id": media_id,
+        "episodes": _recognition_episodes(media),
+        "is_complete": is_complete,
+        "raw": _redact_json_value(payload),
+        "success": True,
+    }
+
 def recognize_torrent_with_mp(torrent_name: str) -> dict | None:
     """Use MoviePilot's built-in media recognition to parse a torrent name.
 
@@ -844,89 +975,38 @@ def recognize_torrent_with_mp(torrent_name: str) -> dict | None:
             timeout=30,
         )
         if resp.status_code != 200:
-            logger.debug("MP recognize HTTP %d for '%s'", resp.status_code, torrent_name[:60])
-            return None
-
-        data = resp.json()
-        logger.info("MP recognize raw response for '%s': %s", torrent_name[:60], str(data)[:300])
-
-        # MP wraps recognition result in "meta_info" (v2.x).
-        # Also handle older versions that might use "data" or return a flat object.
-        media = data if isinstance(data, dict) else {}
-        if "meta_info" in media:
-            media = media["meta_info"]
-        elif "data" in media:
-            media = media["data"]
-        if not media or not isinstance(media, dict):
-            return None
-
-        # Title: prefer cn_name (clean show name).
-        # MP's "title" field contains the full original torrent name,
-        # not the extracted show name.
-        title = (
-            media.get("cn_name")
-            or media.get("name")
-            or media.get("title")
-        )
-        if not title:
-            return None
-
-        # Skip when MP can't determine the media type (title alone without
-        # season/episode markers is not enough for reliable recognition).
-        media_type = media.get("type") or "电视剧"
-        if media_type == "未知":
             logger.debug(
-                "MP recognize: type=未知 for '%s' — skipping (insufficient info)",
-                torrent_name[:60],
+                "MP recognize HTTP %d for '%s'",
+                resp.status_code,
+                _redact_plain_text(torrent_name)[:60],
             )
             return None
 
-        year = media.get("year")
-        if year:
-            try:
-                year = str(int(year))
-            except (ValueError, TypeError):
-                year = None
-
-        # MP uses "begin_season" for the detected season number.
-        season = (
-            media.get("begin_season")
-            or media.get("season")
-            or media.get("season_number")
+        data = resp.json()
+        safe_body = _sanitize_response_body(json.dumps(data, ensure_ascii=False, default=str))
+        logger.info(
+            "MP recognize response for '%s': %s",
+            _redact_plain_text(torrent_name)[:60],
+            safe_body[:300],
         )
-        if season is not None and season != 0:
-            try:
-                season = int(season)
-            except (ValueError, TypeError):
-                season = 1
-        else:
-            season = 1
-
-        # MP's /media/recognize does NOT return tmdb_id.
-        # That requires a separate TMDB search (done later in organize_service).
-        tmdb_id = media.get("tmdbid") or media.get("tmdb_id") or media.get("tmdbId") or None
-        if tmdb_id:
-            try:
-                tmdb_id = int(tmdb_id)
-            except (ValueError, TypeError):
-                tmdb_id = None
-
-        result = {
-            "title": str(title),
-            "year": year,
-            "season": season,
-            "tmdb_id": tmdb_id,
-            "tmdb_name": title,
-            "source": "mp",
-            "media_type": str(media_type),
-            "success": True,
-        }
+        result = normalize_mp_recognition(data, torrent_name)
+        if result is None:
+            return None
         logger.info(
             "MP recognize: '%s' → title=%s year=%s tmdb=%s season=%s type=%s",
-            torrent_name[:60], title, year, tmdb_id, season, media_type,
+            _redact_plain_text(torrent_name)[:60],
+            _redact_plain_text(result["title"]),
+            result["year"],
+            result["tmdb_id"],
+            result["season"],
+            result["media_type"],
         )
         return result
 
     except Exception as e:
-        logger.warning("MP recognize failed for '%s': %s", torrent_name[:60], e)
+        logger.warning(
+            "MP recognize failed for '%s': %s",
+            _redact_plain_text(torrent_name)[:60],
+            _redact_plain_text(str(e)),
+        )
         return None

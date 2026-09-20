@@ -1,0 +1,311 @@
+"""RSS feed and item management API."""
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
+
+from config.settings import load_config
+from database import get_db
+from models import RssFeed, RssItem
+from services.mp_service import recognize_torrent_with_mp
+from services.rss_service import fetch_feed, redact_url, upsert_entries
+
+
+router = APIRouter()
+
+_ERROR_LIMIT = 4096
+_SECRET_KEYS = {
+    "passkey",
+    "token",
+    "accesstoken",
+    "password",
+    "apikey",
+    "authorization",
+}
+_SECRET_TEXT_RE = re.compile(
+    r"(?i)\b(passkey|token|password|apikey|api_key|authorization)\b"
+    r"(\s*[:=]\s*)((?:Bearer\s+)?)([^\s,;&]+)"
+)
+
+
+def _safe_text(value: str) -> str:
+    redacted = redact_url(value)
+    return _SECRET_TEXT_RE.sub(r"\1\2\3***", redacted)
+
+
+class FeedPayload(BaseModel):
+    name: str
+    url: str
+    save_path: str
+    qb_config_id: str | None = None
+    category: str | None = None
+    tags: Any = None
+    filter_rules: Any = None
+    enabled: bool = True
+    auto_submit: bool = False
+
+
+def _safe_value(value: Any) -> Any:
+    if isinstance(value, dict):
+        safe = {}
+        for key, item in value.items():
+            normalized_key = str(key).casefold().replace("_", "").replace("-", "")
+            safe[key] = "***" if normalized_key in _SECRET_KEYS else _safe_value(item)
+        return safe
+    if isinstance(value, list):
+        return [_safe_value(item) for item in value]
+    if isinstance(value, tuple):
+        return [_safe_value(item) for item in value]
+    if isinstance(value, str):
+        return _safe_text(value)
+    return value
+
+
+def _safe_error(value: Any) -> str:
+    return str(_safe_value(str(value or "")))[:_ERROR_LIMIT]
+
+
+def _feed_dict(feed: RssFeed) -> dict[str, Any]:
+    return {
+        "feed_id": feed.id,
+        "name": feed.name,
+        "url": redact_url(feed.url),
+        "qb_config_id": feed.qb_config_id,
+        "save_path": feed.save_path,
+        "category": feed.category,
+        "tags": _safe_value(feed.tags),
+        "filter_rules": _safe_value(feed.filter_rules),
+        "enabled": feed.enabled,
+        "auto_submit": feed.auto_submit,
+        "last_fetched_at": feed.last_fetched_at,
+        "last_http_status": feed.last_http_status,
+        "last_error": _safe_value(feed.last_error),
+        "created_at": feed.created_at,
+        "updated_at": feed.updated_at,
+    }
+
+
+def _item_dict(item: RssItem) -> dict[str, Any]:
+    return {
+        "item_id": item.id,
+        "feed_id": item.feed_id,
+        "guid": item.guid,
+        "title": item.title,
+        "download_url": redact_url(item.download_url or "") if item.download_url else None,
+        "published_at": item.published_at,
+        "raw_data": _safe_value(item.raw_data),
+        "recognition_data": _safe_value(item.recognition_data),
+        "status": item.status,
+        "decision": item.decision,
+        "decision_reason": _safe_value(item.decision_reason),
+        "qb_hash": item.qb_hash,
+        "submitted_at": item.submitted_at,
+        "last_error": _safe_value(item.last_error),
+        "created_at": item.created_at,
+        "updated_at": item.updated_at,
+    }
+
+
+def _validated_feed_values(payload: FeedPayload) -> dict[str, Any]:
+    name = payload.name.strip()
+    url = payload.url.strip()
+    save_path = payload.save_path.strip()
+    if not name or not url or not save_path:
+        raise HTTPException(
+            status_code=400,
+            detail="name, url and save_path are required",
+        )
+
+    qb_config_id = (payload.qb_config_id or "").strip() or None
+    if qb_config_id is not None:
+        configured_ids = {
+            str(config.get("id"))
+            for config in load_config().get("qb_configs", [])
+            if config.get("id") is not None
+        }
+        if qb_config_id not in configured_ids:
+            raise HTTPException(status_code=400, detail="qB config not found")
+
+    return {
+        "name": name,
+        "url": url,
+        "qb_config_id": qb_config_id,
+        "save_path": save_path,
+        "category": payload.category.strip() if payload.category else None,
+        "tags": payload.tags,
+        "filter_rules": payload.filter_rules,
+        "enabled": payload.enabled,
+        "auto_submit": False,
+    }
+
+
+def _recognize_item(db: Session, item: RssItem) -> tuple[bool, str | None]:
+    item_id = item.id
+    try:
+        item.status = "RECOGNIZING"
+        item.last_error = None
+        db.commit()
+        db.refresh(item)
+
+        recognition = recognize_torrent_with_mp(item.title or "")
+        if recognition is None:
+            raise ValueError("MoviePilot recognition returned no result")
+        item.recognition_data = recognition
+        item.status = "RECOGNIZED"
+        item.last_error = None
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        persisted = db.get(RssItem, item_id)
+        if persisted is None:
+            raise
+        error = _safe_error(exc)
+        persisted.status = "RECOGNITION_FAILED"
+        persisted.recognition_data = None
+        persisted.last_error = error
+        db.commit()
+        return False, error
+    return True, None
+
+
+@router.get("/rss/feeds")
+def list_feeds(db: Session = Depends(get_db)):
+    feeds = db.query(RssFeed).order_by(RssFeed.id.desc()).all()
+    return [_feed_dict(feed) for feed in feeds]
+
+
+@router.post("/rss/feeds")
+def create_feed(payload: FeedPayload, db: Session = Depends(get_db)):
+    feed = RssFeed(**_validated_feed_values(payload))
+    db.add(feed)
+    db.commit()
+    db.refresh(feed)
+    return _feed_dict(feed)
+
+
+@router.put("/rss/feeds/{feed_id}")
+def update_feed(feed_id: int, payload: FeedPayload, db: Session = Depends(get_db)):
+    feed = db.get(RssFeed, feed_id)
+    if feed is None:
+        raise HTTPException(status_code=404, detail="RSS feed not found")
+    for key, value in _validated_feed_values(payload).items():
+        setattr(feed, key, value)
+    db.commit()
+    db.refresh(feed)
+    return _feed_dict(feed)
+
+
+@router.delete("/rss/feeds/{feed_id}")
+def delete_feed(feed_id: int, db: Session = Depends(get_db)):
+    feed = db.get(RssFeed, feed_id)
+    if feed is None:
+        raise HTTPException(status_code=404, detail="RSS feed not found")
+    db.delete(feed)
+    db.commit()
+    return {"message": "Deleted successfully"}
+
+
+@router.post("/rss/feeds/{feed_id}/poll")
+def poll_feed(feed_id: int, db: Session = Depends(get_db)):
+    feed = db.get(RssFeed, feed_id)
+    if feed is None:
+        raise HTTPException(status_code=404, detail="RSS feed not found")
+
+    fetched = fetch_feed(feed, db)
+    existing_ids = {
+        row_id
+        for (row_id,) in db.query(RssItem.id).filter(RssItem.feed_id == feed.id).all()
+    }
+    items = upsert_entries(db, feed, fetched.entries)
+    new_items = {
+        item.id: item
+        for item in items
+        if item.id not in existing_ids
+    }
+    created = len(new_items)
+    recognized = 0
+    recognition_failed = 0
+    errors = [
+        _safe_error(entry.get("reason"))
+        for entry in fetched.skipped
+        if entry.get("reason")
+    ]
+    if feed.last_error:
+        errors.append(_safe_error(feed.last_error))
+
+    for item in new_items.values():
+        success, error = _recognize_item(db, item)
+        if success:
+            recognized += 1
+        else:
+            recognition_failed += 1
+            if error:
+                errors.append(error)
+
+    return {
+        "feed_id": feed.id,
+        "fetched": len(fetched.entries),
+        "created": created,
+        "recognized": recognized,
+        "recognition_failed": recognition_failed,
+        "skipped": len(fetched.skipped),
+        "errors": errors,
+    }
+
+
+@router.get("/rss/items")
+def list_items(
+    feed_id: int | None = None,
+    status: str | None = None,
+    media_type: str | None = None,
+    keyword: str | None = None,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=200),
+    db: Session = Depends(get_db),
+):
+    query = db.query(RssItem)
+    if feed_id is not None:
+        query = query.filter(RssItem.feed_id == feed_id)
+    if status:
+        query = query.filter(RssItem.status == status)
+    if keyword and keyword.strip():
+        query = query.filter(RssItem.title.ilike(f"%{keyword.strip()}%"))
+    items = query.order_by(RssItem.id.desc()).all()
+    if media_type:
+        items = [
+            item
+            for item in items
+            if isinstance(item.recognition_data, dict)
+            and item.recognition_data.get("media_type") == media_type
+        ]
+    total = len(items)
+    start = (page - 1) * page_size
+    page_items = items[start:start + page_size]
+    return {
+        "items": [_item_dict(item) for item in page_items],
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+    }
+
+
+@router.get("/rss/items/{item_id}")
+def get_item(item_id: int, db: Session = Depends(get_db)):
+    item = db.get(RssItem, item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="RSS item not found")
+    return _item_dict(item)
+
+
+@router.post("/rss/items/{item_id}/recognize")
+def recognize_item(item_id: int, db: Session = Depends(get_db)):
+    item = db.get(RssItem, item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="RSS item not found")
+    _recognize_item(db, item)
+    refreshed = db.get(RssItem, item_id)
+    return _item_dict(refreshed)
