@@ -2,7 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import axios from 'axios'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
-import { Edit3, FileSearch, Plus, RefreshCw, Rss, Search, Trash2 } from 'lucide-vue-next'
+import { Download, Edit3, FileSearch, Plus, RefreshCw, Rss, Search, Trash2 } from 'lucide-vue-next'
 
 interface RssFeed {
   feed_id: number
@@ -118,6 +118,7 @@ const feedsError = ref('')
 const itemsError = ref('')
 const pollLoadingId = ref<number | null>(null)
 const recognizeLoadingId = ref<number | null>(null)
+const submitLoadingId = ref<number | null>(null)
 
 const dialogVisible = ref(false)
 const editingFeed = ref<RssFeed | null>(null)
@@ -281,12 +282,37 @@ const formRulePreview = computed(() => ruleSummary({
 
 const feedName = (feedId: number): string => feeds.value.find(feed => feed.feed_id === feedId)?.name || `#${feedId}`
 
-const statusType = (status: string) => {
-  if (status === 'RECOGNIZED') return 'success'
-  if (status === 'RECOGNITION_FAILED') return 'danger'
-  if (status === 'RECOGNIZING') return 'warning'
+const feedForItem = (item: RssItem): RssFeed | undefined => feeds.value.find(feed => feed.feed_id === item.feed_id)
+
+const lastErrorText = (value: unknown): string => {
+  if (typeof value === 'string') return value
+  if (value && typeof value === 'object' && 'message' in value) return String((value as { message?: unknown }).message || '')
+  return stringify(value)
+}
+
+const isUncertainResult = (item: RssItem): boolean => item.status === 'SUBMIT_FAILED'
+  && /qB 返回空 hash，未能确认结果|qB 提交结果不确定/.test(lastErrorText(item.last_error))
+
+const statusLabel = (item: RssItem): string => {
+  if (isUncertainResult(item)) return '结果不确定'
+  if (item.status === 'SUBMIT_FAILED') return '投递失败'
+  if (item.status === 'SUBMITTING') return '投递中'
+  if (item.status === 'SUBMITTED') return '已提交'
+  return item.status
+}
+
+const statusType = (item: RssItem) => {
+  if (item.status === 'SUBMITTED' || item.status === 'RECOGNIZED') return 'success'
+  if (item.status === 'SUBMIT_FAILED' && !isUncertainResult(item)) return 'danger'
+  if (item.status === 'RECOGNITION_FAILED') return 'danger'
+  if (item.status === 'SUBMITTING' || item.status === 'RECOGNIZING' || isUncertainResult(item)) return 'warning'
   return 'info'
 }
+
+const canSubmit = (item: RssItem): boolean => item.decision === 'approve'
+  && feedForItem(item)?.auto_submit === true
+  && !item.qb_hash
+  && !['SUBMITTED', 'SUBMITTING'].includes(item.status)
 
 const fetchFeeds = async () => {
   feedsLoading.value = true
@@ -384,7 +410,7 @@ const openEdit = (feed: RssFeed) => {
     required_tags: rules.required_tags.join(', '),
     filter_mode: rules.mode,
     enabled: feed.enabled,
-    auto_submit: false,
+    auto_submit: feed.auto_submit,
   })
   dialogVisible.value = true
 }
@@ -409,7 +435,7 @@ const saveFeed = async () => {
       mode: feedForm.filter_mode,
     },
     enabled: feedForm.enabled,
-    auto_submit: false,
+    auto_submit: feedForm.auto_submit,
   }
   try {
     if (editingFeed.value) {
@@ -500,6 +526,26 @@ const retryRecognition = async (item: RssItem) => {
   }
 }
 
+const submitItem = async (item: RssItem) => {
+  submitLoadingId.value = item.item_id
+  try {
+    const response = await axios.post<RssItem>(`/api/rss/items/${item.item_id}/submit`)
+    selectedItem.value = response.data
+    if (isUncertainResult(response.data)) {
+      ElMessage.warning('qB 返回成功但未确认到任务；可稍后重试回查')
+    } else if (response.data.status === 'SUBMIT_FAILED') {
+      ElMessage.error('投递失败，请查看错误摘要后重试')
+    } else {
+      ElMessage.success('qB 已接受任务')
+    }
+    await fetchItems()
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '提交 qB 失败'))
+  } finally {
+    submitLoadingId.value = null
+  }
+}
+
 onMounted(refreshAll)
 </script>
 
@@ -510,7 +556,7 @@ onMounted(refreshAll)
         <div class="title-icon"><Rss :size="21" /></div>
         <div>
           <h2>RSS 下载</h2>
-          <p>订阅抓取与媒体识别预览；当前阶段不会提交到 qB</p>
+          <p>订阅抓取、规则审核与可确认结果的 qB 投递</p>
         </div>
       </div>
       <div class="header-actions">
@@ -592,6 +638,9 @@ onMounted(refreshAll)
             <el-option label="识别中" value="RECOGNIZING" />
             <el-option label="已识别" value="RECOGNIZED" />
             <el-option label="识别失败" value="RECOGNITION_FAILED" />
+            <el-option label="投递中" value="SUBMITTING" />
+            <el-option label="已提交" value="SUBMITTED" />
+            <el-option label="投递失败/结果不确定" value="SUBMIT_FAILED" />
           </el-select>
           <el-select v-model="filters.media_type" clearable filterable allow-create placeholder="全部媒体类型" @change="applyFilters">
             <el-option v-for="option in MEDIA_TYPE_OPTIONS" :key="option.value" :label="option.label" :value="option.value" />
@@ -612,8 +661,8 @@ onMounted(refreshAll)
         <el-table-column label="发布时间" width="168">
           <template #default="{ row }">{{ formatDate(row.published_at) }}</template>
         </el-table-column>
-        <el-table-column label="识别状态" width="105">
-          <template #default="{ row }"><el-tag size="small" :type="statusType(row.status)">{{ row.status }}</el-tag></template>
+        <el-table-column label="处理状态" width="115">
+          <template #default="{ row }"><el-tag size="small" :type="statusType(row)">{{ statusLabel(row) }}</el-tag></template>
         </el-table-column>
         <el-table-column label="媒体信息" min-width="240">
           <template #default="{ row }">
@@ -634,8 +683,17 @@ onMounted(refreshAll)
         <el-table-column label="错误摘要" min-width="180" show-overflow-tooltip>
           <template #default="{ row }"><span class="error-text">{{ stringify(row.last_error) }}</span></template>
         </el-table-column>
-        <el-table-column label="操作" fixed="right" width="92">
-          <template #default="{ row }"><el-button link type="primary" @click.stop="openDetail(row)">查看详情</el-button></template>
+        <el-table-column label="操作" fixed="right" width="170">
+          <template #default="{ row }">
+            <el-button link type="primary" @click.stop="openDetail(row)">查看详情</el-button>
+            <el-button
+              v-if="canSubmit(row)"
+              link
+              type="warning"
+              :loading="submitLoadingId === row.item_id"
+              @click.stop="submitItem(row)"
+            >{{ row.status === 'SUBMIT_FAILED' ? '重试投递' : '提交 qB' }}</el-button>
+          </template>
         </el-table-column>
       </el-table>
 
@@ -706,10 +764,10 @@ onMounted(refreshAll)
         </div>
         <el-form-item label="自动提交">
           <div class="warning-switch">
-            <el-switch v-model="feedForm.auto_submit" disabled />
+            <el-switch v-model="feedForm.auto_submit" />
             <span>开启后会产生 qB 下载</span>
           </div>
-          <div class="field-hint">qB 投递功能尚未接入，当前固定关闭；规则只会更新条目决策。</div>
+          <div class="field-hint">默认关闭；只有规则或人工明确批准的条目才允许自动或手动投递。</div>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -721,12 +779,20 @@ onMounted(refreshAll)
     <el-drawer v-model="detailVisible" title="RSS 条目详情" size="min(680px, 96vw)">
       <div v-loading="detailLoading" class="detail-content" v-if="selectedItem">
         <div class="detail-actions">
-          <el-tag :type="statusType(selectedItem.status)">{{ selectedItem.status }}</el-tag>
-          <el-button
-            type="primary"
-            :loading="recognizeLoadingId === selectedItem.item_id"
-            @click="retryRecognition(selectedItem)"
-          >重试识别</el-button>
+          <el-tag :type="statusType(selectedItem)">{{ statusLabel(selectedItem) }}</el-tag>
+          <div class="detail-action-buttons">
+            <el-button
+              v-if="canSubmit(selectedItem)"
+              type="warning"
+              :loading="submitLoadingId === selectedItem.item_id"
+              @click="submitItem(selectedItem)"
+            ><Download :size="14" />{{ selectedItem.status === 'SUBMIT_FAILED' ? '重试投递' : '提交 qB' }}</el-button>
+            <el-button
+              type="primary"
+              :loading="recognizeLoadingId === selectedItem.item_id"
+              @click="retryRecognition(selectedItem)"
+            >重试识别</el-button>
+          </div>
         </div>
         <el-descriptions :column="1" border>
           <el-descriptions-item label="原标题">{{ selectedItem.title || '—' }}</el-descriptions-item>
@@ -799,6 +865,8 @@ h2 { font-size: 17px; color: #fff; }
 .warning-switch { gap: 10px; color: #f59e0b; font-weight: 600; }
 .detail-content { min-height: 280px; }
 .detail-actions { justify-content: space-between; margin-bottom: 16px; }
+.detail-action-buttons { display: flex; gap: 8px; }
+.detail-action-buttons :deep(.el-button) svg { margin-right: 5px; }
 .detail-section { margin-top: 18px; }
 .detail-section h4 { margin-bottom: 8px; color: #cbd5e1; }
 pre { overflow: auto; max-height: 320px; margin: 0; padding: 13px; border: 1px solid rgba(148,163,184,.12); border-radius: 9px; background: #020617; color: #94a3b8; font: 12px/1.65 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }

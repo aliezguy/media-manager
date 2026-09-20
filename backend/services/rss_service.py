@@ -18,6 +18,9 @@ from sqlalchemy.orm import Session
 
 from database import SessionLocal
 from models import RssFeed, RssItem
+from services.mp_service import recognize_torrent_with_mp
+from services.qb_service import add_torrent
+from services.rss_filter_service import evaluate_item, has_configured_rules
 
 
 _ERROR_LIMIT = 4096
@@ -25,6 +28,13 @@ _SENSITIVE_KEY = r"(?:passkey|token|password|apikey|api_key)"
 _QUERY_SECRET_RE = re.compile(rf"(?i)({_SENSITIVE_KEY})(\s*=\s*)([^&\s]+)")
 _JSON_SECRET_RE = re.compile(
     rf'''(?i)(["']{_SENSITIVE_KEY}["']\s*:\s*["'])(.*?)(["'])'''
+)
+_AUTH_SECRET_RE = re.compile(
+    r"(?i)\b(access_token|authorization)\b(\s*[:=]\s*)((?:Bearer\s+)?)([^\s,;&]+)"
+)
+_STANDALONE_BEARER_RE = re.compile(
+    r"(?m)(^|[:=]\s*)(?i:Bearer)(\s+)"
+    r"(?=[^\s,;&]*[0-9._~+/=-])([^\s,;&]+)(?=\s*$|[,;&])"
 )
 logger = logging.getLogger(__name__)
 
@@ -39,9 +49,11 @@ def redact_url(value: str) -> str:
     """Mask known credentials in URLs and JSON-like diagnostic text."""
     text = str(value or "")
     text = _QUERY_SECRET_RE.sub(lambda match: f"{match.group(1)}{match.group(2)}***", text)
-    return _JSON_SECRET_RE.sub(
+    text = _JSON_SECRET_RE.sub(
         lambda match: f"{match.group(1)}***{match.group(3)}", text
     )
+    text = _AUTH_SECRET_RE.sub(r"\1\2\3***", text)
+    return _STANDALONE_BEARER_RE.sub(r"\1Bearer\2***", text)
 
 
 def _usable_url(value: Any) -> str | None:
@@ -190,6 +202,130 @@ def _safe_error(value: Any) -> str:
     return redact_url(str(value or ""))[:_ERROR_LIMIT]
 
 
+class SubmissionConflict(Exception):
+    """The RSS item cannot be submitted without risking duplicate work."""
+
+
+class SubmissionValidationError(Exception):
+    """The RSS item or feed is missing required submission data."""
+
+
+def recognize_item(
+    db: Session,
+    item: RssItem,
+    rules: Any = None,
+    recognizer=None,
+) -> tuple[bool, dict[str, Any] | None]:
+    """Recognize and evaluate one item while persisting an auditable failure."""
+    item_id = item.id
+    try:
+        item.status = "RECOGNIZING"
+        item.last_error = None
+        db.commit()
+        db.refresh(item)
+
+        recognition = (recognizer or recognize_torrent_with_mp)(item.title or "")
+        if recognition is None:
+            raise ValueError("MoviePilot recognition returned no result")
+        item.recognition_data = recognition
+        item.status = "RECOGNIZED"
+        item.last_error = None
+        if has_configured_rules(rules):
+            result = evaluate_item(item, rules)
+            item.decision = result["decision"]
+            item.decision_reason = result["reason"]
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        persisted = db.get(RssItem, item_id)
+        if persisted is None:
+            raise
+        error = {
+            "feed_id": persisted.feed_id,
+            "item_id": persisted.id,
+            "message": _safe_error(exc),
+        }
+        persisted.status = "RECOGNITION_FAILED"
+        persisted.recognition_data = None
+        persisted.decision = "pending"
+        persisted.decision_reason = "媒体识别失败，等待重新识别"
+        persisted.last_error = json.dumps(error, ensure_ascii=False)
+        db.commit()
+        logger.warning(
+            "RSS recognition failed | feed_id=%s item_id=%s error=%s",
+            error["feed_id"],
+            error["item_id"],
+            error["message"],
+        )
+        return False, error
+    return True, None
+
+
+def submit_item(db: Session, item: RssItem, feed: RssFeed) -> RssItem:
+    """Submit one approved item and persist only a confirmed qB hash as success."""
+    if item.decision != "approve":
+        raise SubmissionConflict("RSS 条目尚未批准")
+    if item.qb_hash or item.status in {"SUBMITTED", "SUBMITTING"}:
+        raise SubmissionConflict("RSS 条目已提交或正在提交")
+    if not _usable_url(item.download_url):
+        raise SubmissionValidationError("RSS 条目缺少可用下载地址")
+    if not feed.qb_config_id:
+        raise SubmissionValidationError("RSS 订阅未配置 qB 实例")
+    if not str(feed.save_path or "").strip():
+        raise SubmissionValidationError("RSS 订阅未配置 qB 保存路径")
+
+    item_id = item.id
+    item.status = "SUBMITTING"
+    item.last_error = None
+    db.commit()
+    db.refresh(item)
+    try:
+        result = add_torrent(
+            config_id=feed.qb_config_id,
+            download_url=item.download_url,
+            save_path=feed.save_path,
+            category=feed.category,
+            tags=feed.tags,
+            marker_tag=f"rss-item-{item.id}",
+            title=item.title,
+        )
+    except Exception as exc:
+        result = {
+            "status": "failed",
+            "qb_hash": None,
+            "http_status": None,
+            "error": _safe_error(exc),
+        }
+
+    db.rollback()
+    persisted = db.get(RssItem, item_id)
+    if persisted is None:
+        raise SubmissionValidationError("RSS 条目不存在")
+    qb_hash = str(result.get("qb_hash") or "").strip() or None
+    if result.get("status") == "submitted" and qb_hash:
+        persisted.status = "SUBMITTED"
+        persisted.qb_hash = qb_hash
+        persisted.submitted_at = datetime.now()
+        persisted.last_error = None
+        db.commit()
+        db.refresh(persisted)
+        return persisted
+
+    if result.get("status") == "submitted" and not qb_hash:
+        error = "qB 返回空 hash，未能确认结果"
+    else:
+        error = _safe_error(result.get("error") or "qB 提交失败")
+    persisted.status = "SUBMIT_FAILED"
+    persisted.qb_hash = None
+    persisted.submitted_at = None
+    persisted.last_error = error
+    db.commit()
+    db.refresh(persisted)
+    if result.get("status") == "duplicate":
+        raise SubmissionConflict(error)
+    return persisted
+
+
 def fetch_feed(feed: RssFeed, db: Session) -> FetchResult:
     """Fetch one feed, persist fetch metadata, and return valid/skipped entries."""
     headers = {}
@@ -278,14 +414,26 @@ def upsert_entries(
 
 
 def poll_feed(feed: RssFeed, db: Session) -> FetchResult:
-    """Fetch one feed and persist its valid entries.
-
-    Recognition and qB submission stay in the manual/API flow; the scheduler
-    only refreshes the feed and makes its item rows available for later review.
-    """
+    """Fetch, recognize, evaluate, and optionally submit newly discovered items."""
     fetched = fetch_feed(feed, db)
-    upsert_entries(db, feed, fetched.entries)
+    existing_ids = {
+        row_id
+        for (row_id,) in db.query(RssItem.id).filter(RssItem.feed_id == feed.id).all()
+    }
+    items = upsert_entries(db, feed, fetched.entries)
     db.commit()
+    for item in (item for item in items if item.id not in existing_ids):
+        success, _error = recognize_item(db, item, feed.filter_rules)
+        if success and feed.auto_submit and item.decision == "approve":
+            try:
+                submit_item(db, item, feed)
+            except (SubmissionConflict, SubmissionValidationError) as exc:
+                logger.warning(
+                    "RSS auto-submit skipped | feed_id=%s item_id=%s error=%s",
+                    feed.id,
+                    item.id,
+                    _safe_error(exc),
+                )
     return fetched
 
 

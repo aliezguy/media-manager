@@ -55,7 +55,7 @@ def _feed_payload(**updates):
         "category": "rss",
         "tags": ["rss", "tv"],
         "enabled": True,
-        "auto_submit": True,
+        "auto_submit": False,
     }
     payload.update(updates)
     return payload
@@ -76,10 +76,10 @@ def test_main_application_registers_rss_routes(monkeypatch):
 def test_feed_crud_validates_input_masks_secrets_and_preserves_item_history(api):
     client, testing_session = api
 
-    created = client.post("/api/rss/feeds", json=_feed_payload())
+    created = client.post("/api/rss/feeds", json=_feed_payload(auto_submit=True))
     assert created.status_code == 200
     feed_id = created.json()["feed_id"]
-    assert created.json()["auto_submit"] is False
+    assert created.json()["auto_submit"] is True
     assert "feed-secret" not in created.text
 
     with testing_session() as db:
@@ -107,7 +107,20 @@ def test_feed_crud_validates_input_masks_secrets_and_preserves_item_history(api)
     )
     assert updated.status_code == 200
     assert updated.json()["name"] == "Tracker Updated"
-    assert updated.json()["auto_submit"] is False
+    assert updated.json()["auto_submit"] is True
+
+    omitted_auto_submit = client.post(
+        "/api/rss/feeds",
+        json={key: value for key, value in _feed_payload().items() if key != "auto_submit"},
+    )
+    assert omitted_auto_submit.status_code == 200
+    assert omitted_auto_submit.json()["auto_submit"] is False
+
+    coerced_auto_submit = client.post(
+        "/api/rss/feeds",
+        json=_feed_payload(auto_submit="true"),
+    )
+    assert coerced_auto_submit.status_code == 422
 
     invalid_qb = client.put(
         f"/api/rss/feeds/{feed_id}",

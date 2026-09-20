@@ -1,0 +1,456 @@
+"""Safe qB submission and RSS item state transition tests."""
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+import requests
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from qbittorrentapi import (
+    Conflict409Error,
+    InternalServerError500Error,
+    LoginFailed,
+    UnsupportedMediaType415Error,
+)
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from database import Base, get_db
+from models import RssFeed, RssItem
+from routers import rss as rss_router
+from services import qb_service, rss_service
+from services.rss_service import FetchResult
+
+
+class FakeQbClient:
+    def __init__(self, add_results, torrents=None, info_results=None):
+        self.add_results = list(add_results)
+        self.torrents = list(torrents or [])
+        self.info_results = list(info_results) if info_results is not None else None
+        self.add_calls = []
+        self.info_calls = []
+
+    def torrents_add(self, **kwargs):
+        self.add_calls.append(kwargs)
+        result = self.add_results.pop(0)
+        if isinstance(result, BaseException):
+            raise result
+        return result
+
+    def torrents_info(self, **kwargs):
+        self.info_calls.append(kwargs)
+        if self.info_results is not None:
+            return self.info_results.pop(0)
+        return self.torrents
+
+
+@pytest.fixture
+def qb_config(monkeypatch):
+    config = {
+        "id": "qb-main",
+        "name": "Main",
+        "host": "http://qb.test",
+        "username": "admin",
+        "password": "qb-secret",
+        "active": True,
+    }
+    monkeypatch.setattr(qb_service, "load_config", lambda: {"qb_configs": [config]})
+    return config
+
+
+def _install_qb_client(monkeypatch, client):
+    monkeypatch.setattr(qb_service, "get_qb_client", lambda config: client)
+
+
+def test_add_torrent_returns_confirmed_hash_and_marker_tag(monkeypatch, qb_config):
+    client = FakeQbClient([{"hash": "ABC123"}])
+    _install_qb_client(monkeypatch, client)
+
+    result = qb_service.add_torrent(
+        "qb-main",
+        "https://tracker.test/release.torrent?passkey=download-secret",
+        "/downloads/tv",
+        category="rss",
+        tags=["tv"],
+        marker_tag="rss-item-17",
+        title="Example Show",
+    )
+
+    assert result == {
+        "status": "submitted",
+        "qb_hash": "ABC123",
+        "http_status": 200,
+        "error": None,
+    }
+    assert client.add_calls == [
+        {
+            "urls": "https://tracker.test/release.torrent?passkey=download-secret",
+            "save_path": "/downloads/tv",
+            "category": "rss",
+            "tags": ["tv", "rss-item-17"],
+        }
+    ]
+
+
+def test_empty_hash_is_reconciled_by_marker_and_title(monkeypatch, qb_config):
+    torrent = SimpleNamespace(hash="CONFIRMED", name="Example Show", tags="rss-item-18")
+    client = FakeQbClient(["Ok."], info_results=[[], [torrent]])
+    _install_qb_client(monkeypatch, client)
+
+    result = qb_service.add_torrent(
+        "qb-main",
+        "magnet:?xt=urn:btih:release",
+        "/downloads/tv",
+        marker_tag="rss-item-18",
+        title="Example Show",
+    )
+
+    assert result["status"] == "submitted"
+    assert result["qb_hash"] == "CONFIRMED"
+    assert client.info_calls == [
+        {"tag": "rss-item-18"},
+        {"tag": "rss-item-18"},
+    ]
+
+
+def test_existing_marker_is_reconciled_before_retry_without_adding_again(
+    monkeypatch, qb_config
+):
+    torrent = SimpleNamespace(hash="EXISTING", name="Example Show", tags="rss-item-19")
+    client = FakeQbClient([AssertionError("must not add a second torrent")], [torrent])
+    _install_qb_client(monkeypatch, client)
+
+    result = qb_service.add_torrent(
+        "qb-main",
+        "magnet:?xt=urn:btih:release",
+        "/downloads/tv",
+        marker_tag="rss-item-19",
+        title="Example Show",
+    )
+
+    assert result["status"] == "submitted"
+    assert result["qb_hash"] == "EXISTING"
+    assert client.add_calls == []
+
+
+def test_timeout_and_server_failures_use_two_finite_retries(monkeypatch, qb_config):
+    client = FakeQbClient(
+        [requests.Timeout("first"), requests.ConnectionError("second"), {"hash": "OK"}]
+    )
+    _install_qb_client(monkeypatch, client)
+    sleeps = []
+    monkeypatch.setattr(qb_service.time, "sleep", sleeps.append)
+
+    result = qb_service.add_torrent(
+        "qb-main", "magnet:?xt=urn:btih:retry", "/downloads"
+    )
+
+    assert result["status"] == "submitted"
+    assert len(client.add_calls) == 3
+    assert sleeps == [1, 2]
+
+
+def test_server_error_is_retried(monkeypatch, qb_config):
+    client = FakeQbClient([InternalServerError500Error("temporary"), {"hash": "OK"}])
+    _install_qb_client(monkeypatch, client)
+    sleeps = []
+    monkeypatch.setattr(qb_service.time, "sleep", sleeps.append)
+
+    result = qb_service.add_torrent(
+        "qb-main", "magnet:?xt=urn:btih:server-retry", "/downloads"
+    )
+
+    assert result["status"] == "submitted"
+    assert len(client.add_calls) == 2
+    assert sleeps == [1]
+
+
+@pytest.mark.parametrize(
+    ("error", "expected_status", "expected_http"),
+    [
+        (LoginFailed("password=qb-secret"), "failed", None),
+        (UnsupportedMediaType415Error("invalid URL passkey=url-secret"), "failed", 415),
+        (Conflict409Error("already exists"), "duplicate", 409),
+    ],
+)
+def test_auth_validation_and_duplicate_errors_are_not_retried_or_leaked(
+    monkeypatch, qb_config, error, expected_status, expected_http
+):
+    client = FakeQbClient([error])
+    _install_qb_client(monkeypatch, client)
+
+    result = qb_service.add_torrent(
+        "qb-main", "https://tracker.test/release.torrent", "/downloads"
+    )
+
+    assert result["status"] == expected_status
+    assert result["http_status"] == expected_http
+    assert len(client.add_calls) == 1
+    assert "qb-secret" not in str(result)
+    assert "url-secret" not in str(result)
+
+
+@pytest.fixture
+def api(tmp_path, monkeypatch):
+    engine = create_engine(
+        f"sqlite:///{tmp_path / 'rss-submit.db'}",
+        connect_args={"check_same_thread": False},
+    )
+    testing_session = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    Base.metadata.create_all(bind=engine)
+    app = FastAPI()
+    app.include_router(rss_router.router, prefix="/api")
+
+    def override_get_db():
+        db = testing_session()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+    monkeypatch.setattr(
+        rss_router,
+        "load_config",
+        lambda: {"qb_configs": [{"id": "qb-main", "name": "Main", "active": True}]},
+    )
+    with TestClient(app) as client:
+        yield client, testing_session
+
+
+def _create_item(testing_session, *, decision="approve", status="RECOGNIZED", **updates):
+    with testing_session() as db:
+        feed = RssFeed(
+            name="Tracker",
+            url="https://tracker.test/rss?passkey=feed-secret",
+            qb_config_id="qb-main",
+            save_path="/downloads/tv",
+            category="rss",
+            tags=["tv"],
+            auto_submit=True,
+        )
+        db.add(feed)
+        db.flush()
+        values = {
+            "feed_id": feed.id,
+            "guid": "submit-guid",
+            "fingerprint": "f" * 64,
+            "title": "Example Show",
+            "download_url": "https://tracker.test/release.torrent?passkey=item-secret",
+            "decision": decision,
+            "status": status,
+        }
+        values.update(updates)
+        item = RssItem(**values)
+        db.add(item)
+        db.commit()
+        return feed.id, item.id
+
+
+def test_submit_endpoint_requires_approval_and_rejects_existing_work(api, monkeypatch):
+    client, testing_session = api
+    _, pending_id = _create_item(testing_session, decision="pending")
+    _, submitted_id = _create_item(
+        testing_session,
+        guid="submitted-guid",
+        fingerprint="e" * 64,
+        qb_hash="HASH",
+        status="SUBMITTED",
+    )
+    calls = []
+    monkeypatch.setattr(rss_service, "add_torrent", lambda **kwargs: calls.append(kwargs))
+
+    pending = client.post(f"/api/rss/items/{pending_id}/submit")
+    duplicate = client.post(f"/api/rss/items/{submitted_id}/submit")
+
+    assert pending.status_code == 409
+    assert duplicate.status_code == 409
+    assert calls == []
+
+
+def test_submit_endpoint_persists_confirmed_hash_and_safe_timestamp(api, monkeypatch):
+    client, testing_session = api
+    _, item_id = _create_item(testing_session)
+    observed = {}
+
+    def submit(**kwargs):
+        observed.update(kwargs)
+        return {"status": "submitted", "qb_hash": "QB-HASH", "http_status": 200, "error": None}
+
+    monkeypatch.setattr(rss_service, "add_torrent", submit)
+
+    response = client.post(f"/api/rss/items/{item_id}/submit")
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "SUBMITTED"
+    assert response.json()["qb_hash"] == "QB-HASH"
+    assert response.json()["submitted_at"] is not None
+    assert observed["marker_tag"] == f"rss-item-{item_id}"
+    assert observed["title"] == "Example Show"
+    assert "item-secret" not in response.text
+
+
+def test_uncertain_result_persists_retryable_submit_failed(api, monkeypatch):
+    client, testing_session = api
+    _, item_id = _create_item(testing_session)
+    monkeypatch.setattr(
+        rss_service,
+        "add_torrent",
+        lambda **kwargs: {
+            "status": "uncertain",
+            "qb_hash": None,
+            "http_status": 200,
+            "error": "qB 返回空 hash，未能确认结果",
+        },
+    )
+
+    response = client.post(f"/api/rss/items/{item_id}/submit")
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "SUBMIT_FAILED"
+    assert response.json()["qb_hash"] is None
+    assert response.json()["last_error"] == "qB 返回空 hash，未能确认结果"
+    with testing_session() as db:
+        item = db.get(RssItem, item_id)
+        assert item.status == "SUBMIT_FAILED"
+        assert item.submitted_at is None
+
+
+def test_uncertain_retry_reconciles_existing_marker_without_second_add(
+    api, monkeypatch, qb_config
+):
+    _client, testing_session = api
+    _, item_id = _create_item(testing_session)
+    torrent = SimpleNamespace(
+        hash="LATE-HASH", name="Example Show", tags=f"rss-item-{item_id}"
+    )
+    qb_client = FakeQbClient(["Ok."], info_results=[[], [], [torrent]])
+    _install_qb_client(monkeypatch, qb_client)
+
+    with testing_session() as db:
+        item = db.get(RssItem, item_id)
+        feed = db.get(RssFeed, item.feed_id)
+        first = rss_service.submit_item(db, item, feed)
+        assert first.status == "SUBMIT_FAILED"
+        assert first.last_error == "qB 返回空 hash，未能确认结果"
+
+    with testing_session() as db:
+        item = db.get(RssItem, item_id)
+        feed = db.get(RssFeed, item.feed_id)
+        second = rss_service.submit_item(db, item, feed)
+        assert second.status == "SUBMITTED"
+        assert second.qb_hash == "LATE-HASH"
+
+    assert len(qb_client.add_calls) == 1
+
+
+def test_poll_auto_submits_only_approved_items_when_explicitly_enabled(
+    api, monkeypatch
+):
+    client, testing_session = api
+    with testing_session() as db:
+        feed = RssFeed(
+            name="Auto",
+            url="https://tracker.test/rss",
+            qb_config_id="qb-main",
+            save_path="/downloads/tv",
+            filter_rules={"media_types": ["电视剧"]},
+            auto_submit=True,
+        )
+        db.add(feed)
+        db.commit()
+        feed_id = feed.id
+
+    monkeypatch.setattr(
+        rss_router,
+        "fetch_feed",
+        lambda feed, db: FetchResult(
+            entries=[
+                {
+                    "guid": "auto-guid",
+                    "title": "Auto Show",
+                    "download_url": "magnet:?xt=urn:btih:auto",
+                    "published_at": None,
+                    "raw_data": {},
+                }
+            ]
+        ),
+    )
+    monkeypatch.setattr(
+        rss_router,
+        "recognize_torrent_with_mp",
+        lambda title: {"title": title, "media_type": "电视剧", "raw": {}},
+    )
+    calls = []
+
+    def submit(**kwargs):
+        calls.append(kwargs)
+        return {"status": "submitted", "qb_hash": "AUTO-HASH", "http_status": 200, "error": None}
+
+    monkeypatch.setattr(rss_service, "add_torrent", submit)
+
+    response = client.post(f"/api/rss/feeds/{feed_id}/poll")
+
+    assert response.status_code == 200
+    assert len(calls) == 1
+    with testing_session() as db:
+        item = db.query(RssItem).one()
+        assert item.decision == "approve"
+        assert item.status == "SUBMITTED"
+        assert item.qb_hash == "AUTO-HASH"
+
+
+def test_scheduled_poll_recognizes_but_does_not_submit_when_default_is_off(
+    api, monkeypatch
+):
+    _client, testing_session = api
+    with testing_session() as db:
+        feed = RssFeed(
+            name="Default Off",
+            url="https://tracker.test/rss",
+            qb_config_id="qb-main",
+            save_path="/downloads/tv",
+            filter_rules={"media_types": ["电视剧"]},
+        )
+        db.add(feed)
+        db.commit()
+        feed_id = feed.id
+
+    monkeypatch.setattr(
+        rss_service,
+        "fetch_feed",
+        lambda feed, db: FetchResult(
+            entries=[
+                {
+                    "guid": "scheduled-guid",
+                    "title": "Scheduled Show",
+                    "download_url": "magnet:?xt=urn:btih:scheduled",
+                    "published_at": None,
+                    "raw_data": {},
+                }
+            ]
+        ),
+    )
+    monkeypatch.setattr(
+        rss_service,
+        "recognize_torrent_with_mp",
+        lambda title: {"title": title, "media_type": "电视剧", "raw": {}},
+    )
+    monkeypatch.setattr(
+        rss_service,
+        "add_torrent",
+        lambda **kwargs: (_ for _ in ()).throw(
+            AssertionError("default-off scheduled poll must not submit")
+        ),
+    )
+
+    with testing_session() as db:
+        feed = db.get(RssFeed, feed_id)
+        rss_service.poll_feed(feed, db)
+
+    with testing_session() as db:
+        item = db.query(RssItem).one()
+        assert item.decision == "approve"
+        assert item.status == "RECOGNIZED"
+        assert item.qb_hash is None

@@ -7,7 +7,7 @@ import re
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, StrictBool
 from sqlalchemy.orm import Session
 
 from config.settings import load_config
@@ -15,11 +15,17 @@ from database import get_db
 from models import RssFeed, RssItem
 from services.mp_service import recognize_torrent_with_mp
 from services.rss_filter_service import (
-    evaluate_item,
-    has_configured_rules,
     normalize_filter_rules,
 )
-from services.rss_service import fetch_feed, redact_url, upsert_entries
+from services.rss_service import (
+    SubmissionConflict,
+    SubmissionValidationError,
+    fetch_feed,
+    recognize_item as recognize_rss_item,
+    redact_url,
+    submit_item,
+    upsert_entries,
+)
 
 
 router = APIRouter()
@@ -59,7 +65,7 @@ class FeedPayload(BaseModel):
     tags: Any = None
     filter_rules: Any = None
     enabled: bool = True
-    auto_submit: bool = False
+    auto_submit: StrictBool = False
 
 
 class DecisionPayload(BaseModel):
@@ -189,46 +195,19 @@ def _validated_feed_values(payload: FeedPayload) -> dict[str, Any]:
         "tags": payload.tags,
         "filter_rules": normalize_filter_rules(payload.filter_rules),
         "enabled": payload.enabled,
-        "auto_submit": False,
+        "auto_submit": payload.auto_submit is True,
     }
 
 
 def _recognize_item(
     db: Session, item: RssItem, rules: Any = None
 ) -> tuple[bool, dict[str, Any] | None]:
-    item_id = item.id
-    try:
-        item.status = "RECOGNIZING"
-        item.last_error = None
-        db.commit()
-        db.refresh(item)
-
-        recognition = recognize_torrent_with_mp(item.title or "")
-        if recognition is None:
-            raise ValueError("MoviePilot recognition returned no result")
-        item.recognition_data = recognition
-        item.status = "RECOGNIZED"
-        item.last_error = None
-        if has_configured_rules(rules):
-            result = evaluate_item(item, rules)
-            item.decision = result["decision"]
-            item.decision_reason = result["reason"]
-        db.commit()
-    except Exception as exc:
-        db.rollback()
-        persisted = db.get(RssItem, item_id)
-        if persisted is None:
-            raise
-        error = _error_summary(persisted.feed_id, persisted.id, exc)
-        persisted.status = "RECOGNITION_FAILED"
-        persisted.recognition_data = None
-        persisted.decision = "pending"
-        persisted.decision_reason = "媒体识别失败，等待重新识别"
-        persisted.last_error = json.dumps(error, ensure_ascii=False)
-        db.commit()
-        _log_error(error, "RSS recognition failed")
-        return False, error
-    return True, None
+    return recognize_rss_item(
+        db,
+        item,
+        rules,
+        recognizer=recognize_torrent_with_mp,
+    )
 
 
 @router.get("/rss/feeds")
@@ -302,6 +281,19 @@ def poll_feed(feed_id: int, db: Session = Depends(get_db)):
         success, error = _recognize_item(db, item, feed.filter_rules)
         if success:
             recognized += 1
+            if feed.auto_submit and item.decision == "approve":
+                try:
+                    submitted = submit_item(db, item, feed)
+                    if submitted.status == "SUBMIT_FAILED":
+                        submit_error = _error_summary(
+                            feed.id, submitted.id, submitted.last_error
+                        )
+                        errors.append(submit_error)
+                        _log_error(submit_error, "RSS auto-submit failed")
+                except (SubmissionConflict, SubmissionValidationError) as exc:
+                    submit_error = _error_summary(feed.id, item.id, exc)
+                    errors.append(submit_error)
+                    _log_error(submit_error, "RSS auto-submit skipped")
         else:
             recognition_failed += 1
             if error:
@@ -392,3 +384,20 @@ def decide_item(
     db.commit()
     db.refresh(item)
     return _item_dict(item)
+
+
+@router.post("/rss/items/{item_id}/submit")
+def submit_rss_item(item_id: int, db: Session = Depends(get_db)):
+    item = db.get(RssItem, item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="RSS item not found")
+    feed = db.get(RssFeed, item.feed_id)
+    if feed is None:
+        raise HTTPException(status_code=400, detail="RSS feed not found")
+    try:
+        submitted = submit_item(db, item, feed)
+    except SubmissionConflict as exc:
+        raise HTTPException(status_code=409, detail=_safe_error(exc)) from exc
+    except SubmissionValidationError as exc:
+        raise HTTPException(status_code=400, detail=_safe_error(exc)) from exc
+    return _item_dict(submitted)
