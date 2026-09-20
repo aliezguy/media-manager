@@ -197,6 +197,21 @@ def test_fetch_feed_records_redacted_truncated_http_error(monkeypatch, db_sessio
     assert "token-secret" not in feed.last_error
 
 
+def test_fetch_feed_redacts_long_json_secret_before_truncating(monkeypatch, db_session):
+    feed = _feed(db_session)
+    secret = "TOP-SECRET-" + ("x" * 5000)
+    body = '{"token":"' + secret + '"}'
+    monkeypatch.setattr(
+        rss_service.requests, "get", lambda *args, **kwargs: FakeResponse(500, text=body)
+    )
+
+    rss_service.fetch_feed(feed, db_session)
+
+    assert "TOP-SECRET" not in feed.last_error
+    assert '"token":"***"' in feed.last_error
+    assert len(feed.last_error) <= 4096
+
+
 def test_fetch_feed_records_redacted_timeout(monkeypatch, db_session):
     feed = _feed(db_session)
 
@@ -226,6 +241,24 @@ def test_fetch_feed_records_malformed_xml_without_raising(monkeypatch, db_sessio
     assert feed.last_http_status == 200
     assert feed.last_error
     assert len(feed.last_error) <= 4096
+
+
+def test_fetch_feed_skips_malformed_url_and_keeps_later_entry(monkeypatch, db_session):
+    feed = _feed(db_session)
+    document = b"""<rss version="2.0"><channel><title>Tracker</title>
+      <item><guid>bad-url</guid><title>Bad URL</title><link>https://[bad</link></item>
+      <item><guid>good-url</guid><title>Good URL</title><link>https://tracker.test/good</link></item>
+    </channel></rss>"""
+    monkeypatch.setattr(
+        rss_service.requests, "get", lambda *args, **kwargs: FakeResponse(200, document)
+    )
+
+    result = rss_service.fetch_feed(feed, db_session)
+
+    assert [entry["guid"] for entry in result.entries] == ["good-url"]
+    assert len(result.skipped) == 1
+    assert "missing usable link" in result.skipped[0]["reason"]
+    assert feed.last_error is None
 
 
 def test_upsert_is_idempotent_and_preserves_existing_decision_and_qb_hash(db_session):

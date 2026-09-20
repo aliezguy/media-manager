@@ -47,7 +47,10 @@ def _usable_url(value: Any) -> str | None:
     candidate = value.strip()
     if not candidate:
         return None
-    scheme = urlsplit(candidate).scheme.lower()
+    try:
+        scheme = urlsplit(candidate).scheme.lower()
+    except ValueError:
+        return None
     return candidate if scheme in {"magnet", "http", "https"} else None
 
 
@@ -207,7 +210,7 @@ def fetch_feed(feed: RssFeed, db: Session) -> FetchResult:
             return FetchResult()
         if not 200 <= response.status_code < 300:
             feed.last_error = _safe_error(
-                f"HTTP {response.status_code}: {response.text[:_ERROR_LIMIT]}"
+                f"HTTP {response.status_code}: {response.text}"
             )
             db.commit()
             return FetchResult()
