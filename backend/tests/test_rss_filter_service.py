@@ -151,6 +151,39 @@ def test_unknown_media_type_stays_pending_instead_of_being_rejected():
     }
 
 
+def test_unknown_media_type_stays_pending_even_when_keyword_rules_would_reject():
+    result = evaluate_item(
+        _item(
+            title="Unknown.Show.BANNED",
+            recognition_data={"media_type": "未知类型", "year": "2026"},
+        ),
+        {
+            "include_keywords": ["WEB-DL"],
+            "exclude_keywords": ["BANNED"],
+        },
+    )
+
+    assert result == {
+        "decision": "pending",
+        "reason": "不支持的媒体类型：未知类型",
+    }
+
+
+def test_missing_media_type_stays_pending_even_when_excluded_keyword_matches():
+    result = evaluate_item(
+        _item(
+            title="Unclassified.Show.BANNED",
+            recognition_data={"title": "Unclassified Show", "year": "2026"},
+        ),
+        {"exclude_keywords": ["BANNED"]},
+    )
+
+    assert result == {
+        "decision": "pending",
+        "reason": "媒体类型缺失，等待人工确认",
+    }
+
+
 def test_evaluation_never_calls_qb(monkeypatch):
     from services import qb_service
 

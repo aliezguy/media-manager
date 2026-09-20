@@ -158,6 +158,12 @@ def evaluate_item(item: Any, rules: Any) -> dict[str, str]:
     if not any(normalized[key] for key in _ARRAY_RULE_KEYS):
         return {"decision": "pending", "reason": "未配置筛选条件"}
 
+    media_type = str(recognition.get("media_type") or "").strip()
+    if not media_type:
+        return {"decision": "pending", "reason": "媒体类型缺失，等待人工确认"}
+    if media_type.casefold() not in {value.casefold() for value in _SUPPORTED_MEDIA_TYPES}:
+        return {"decision": "pending", "reason": f"不支持的媒体类型：{media_type}"}
+
     title = str(_item_value(item, "title") or recognition.get("title") or "")
     folded_title = title.casefold()
     for keyword in normalized["exclude_keywords"]:
@@ -171,11 +177,6 @@ def evaluate_item(item: Any, rules: Any) -> dict[str, str]:
             "reason": f"未命中包含关键词：{'、'.join(includes)}",
         }
 
-    media_type = str(recognition.get("media_type") or "").strip()
-    if not media_type:
-        return {"decision": "pending", "reason": "媒体类型缺失，等待人工确认"}
-    if media_type.casefold() not in {value.casefold() for value in _SUPPORTED_MEDIA_TYPES}:
-        return {"decision": "pending", "reason": f"不支持的媒体类型：{media_type}"}
     if normalized["media_types"] and media_type.casefold() not in {
         value.casefold() for value in normalized["media_types"]
     }:

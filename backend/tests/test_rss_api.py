@@ -332,6 +332,39 @@ def test_manual_item_recognize_retries_a_failed_item(api, monkeypatch):
     assert response.json()["last_error"] is None
 
 
+def test_failed_recognition_retry_resets_an_old_approval_to_pending(api, monkeypatch):
+    client, testing_session = api
+    feed_id = client.post("/api/rss/feeds", json=_feed_payload()).json()["feed_id"]
+    with testing_session() as db:
+        item = RssItem(
+            feed_id=feed_id,
+            guid="approved-retry-guid",
+            fingerprint="e" * 64,
+            title="Approved.Retry.Show",
+            status="RECOGNIZED",
+            recognition_data={"media_type": "电视剧", "title": "Approved"},
+            decision="approve",
+            decision_reason="符合全部筛选规则",
+        )
+        db.add(item)
+        db.commit()
+        item_id = item.id
+
+    monkeypatch.setattr(rss_router, "recognize_torrent_with_mp", lambda title: None)
+
+    response = client.post(f"/api/rss/items/{item_id}/recognize")
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "RECOGNITION_FAILED"
+    assert response.json()["recognition_data"] is None
+    assert response.json()["decision"] == "pending"
+    assert response.json()["decision_reason"] == "媒体识别失败，等待重新识别"
+    with testing_session() as db:
+        persisted = db.get(RssItem, item_id)
+        assert persisted.decision == "pending"
+        assert persisted.decision_reason == "媒体识别失败，等待重新识别"
+
+
 def test_poll_does_not_recognize_a_preexisting_discovered_item(api, monkeypatch):
     client, testing_session = api
     feed_id = client.post("/api/rss/feeds", json=_feed_payload()).json()["feed_id"]

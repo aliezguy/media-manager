@@ -222,6 +222,8 @@ def _recognize_item(
         error = _error_summary(persisted.feed_id, persisted.id, exc)
         persisted.status = "RECOGNITION_FAILED"
         persisted.recognition_data = None
+        persisted.decision = "pending"
+        persisted.decision_reason = "媒体识别失败，等待重新识别"
         persisted.last_error = json.dumps(error, ensure_ascii=False)
         db.commit()
         _log_error(error, "RSS recognition failed")
