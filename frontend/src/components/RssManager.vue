@@ -12,7 +12,7 @@ interface RssFeed {
   save_path: string
   category: string | null
   tags: unknown
-  filter_rules: unknown
+  filter_rules: FilterRules | null
   enabled: boolean
   auto_submit: boolean
   last_fetched_at: string | null
@@ -81,6 +81,16 @@ interface PollResult {
   errors: Array<{ feed_id: number; item_id: number | null; message: string }>
 }
 
+interface FilterRules {
+  media_types: string[]
+  include_keywords: string[]
+  exclude_keywords: string[]
+  years: string[]
+  resolutions: string[]
+  required_tags: string[]
+  mode: 'manual' | 'auto'
+}
+
 interface FeedForm {
   name: string
   url: string
@@ -88,6 +98,13 @@ interface FeedForm {
   save_path: string
   category: string
   tags: string
+  media_types: string[]
+  include_keywords: string
+  exclude_keywords: string
+  years: string
+  resolutions: string
+  required_tags: string
+  filter_mode: 'manual' | 'auto'
   enabled: boolean
   auto_submit: boolean
 }
@@ -113,6 +130,13 @@ const feedForm = reactive<FeedForm>({
   save_path: '',
   category: '',
   tags: '',
+  media_types: [],
+  include_keywords: '',
+  exclude_keywords: '',
+  years: '',
+  resolutions: '',
+  required_tags: '',
+  filter_mode: 'manual',
   enabled: true,
   auto_submit: false,
 })
@@ -209,10 +233,51 @@ const displayTags = (tags: unknown): string => {
   return stringify(tags)
 }
 
-const parseTags = (value: string): string[] => value
-  .split(',')
+const parseList = (value: string): string[] => value
+  .split(/[,，\n]/)
   .map(tag => tag.trim())
   .filter(Boolean)
+
+const parseTags = parseList
+
+const normalizeFilterRules = (value: unknown): FilterRules => {
+  const source = value && typeof value === 'object' ? value as Record<string, unknown> : {}
+  const array = (key: string): string[] => Array.isArray(source[key])
+    ? source[key].map(item => String(item).trim()).filter(Boolean)
+    : []
+  return {
+    media_types: array('media_types'),
+    include_keywords: array('include_keywords'),
+    exclude_keywords: array('exclude_keywords'),
+    years: array('years'),
+    resolutions: array('resolutions'),
+    required_tags: array('required_tags'),
+    mode: source.mode === 'auto' ? 'auto' : 'manual',
+  }
+}
+
+const ruleSummary = (value: unknown): string => {
+  const rules = normalizeFilterRules(value)
+  const parts = [
+    rules.media_types.length ? `类型 ${rules.media_types.map(mediaTypeLabel).join('/')}` : '',
+    rules.include_keywords.length ? `包含 ${rules.include_keywords.join('/')}` : '',
+    rules.exclude_keywords.length ? `排除 ${rules.exclude_keywords.join('/')}` : '',
+    rules.years.length ? `年份 ${rules.years.join('/')}` : '',
+    rules.resolutions.length ? `清晰度 ${rules.resolutions.join('/')}` : '',
+    rules.required_tags.length ? `标签 ${rules.required_tags.join('/')}` : '',
+  ].filter(Boolean)
+  return parts.length ? `${rules.mode === 'auto' ? '自动' : '手动'} · ${parts.join(' · ')}` : '未配置筛选条件'
+}
+
+const formRulePreview = computed(() => ruleSummary({
+  media_types: feedForm.media_types,
+  include_keywords: parseList(feedForm.include_keywords),
+  exclude_keywords: parseList(feedForm.exclude_keywords),
+  years: parseList(feedForm.years),
+  resolutions: parseList(feedForm.resolutions),
+  required_tags: parseList(feedForm.required_tags),
+  mode: feedForm.filter_mode,
+}))
 
 const feedName = (feedId: number): string => feeds.value.find(feed => feed.feed_id === feedId)?.name || `#${feedId}`
 
@@ -282,6 +347,13 @@ const resetForm = () => {
     save_path: '',
     category: '',
     tags: '',
+    media_types: [],
+    include_keywords: '',
+    exclude_keywords: '',
+    years: '',
+    resolutions: '',
+    required_tags: '',
+    filter_mode: 'manual',
     enabled: true,
     auto_submit: false,
   })
@@ -296,6 +368,7 @@ const openCreate = () => {
 
 const openEdit = (feed: RssFeed) => {
   editingFeed.value = feed
+  const rules = normalizeFilterRules(feed.filter_rules)
   Object.assign(feedForm, {
     name: feed.name,
     url: '',
@@ -303,6 +376,13 @@ const openEdit = (feed: RssFeed) => {
     save_path: feed.save_path,
     category: feed.category || '',
     tags: Array.isArray(feed.tags) ? feed.tags.join(', ') : '',
+    media_types: rules.media_types,
+    include_keywords: rules.include_keywords.join(', '),
+    exclude_keywords: rules.exclude_keywords.join(', '),
+    years: rules.years.join(', '),
+    resolutions: rules.resolutions.join(', '),
+    required_tags: rules.required_tags.join(', '),
+    filter_mode: rules.mode,
     enabled: feed.enabled,
     auto_submit: false,
   })
@@ -319,9 +399,17 @@ const saveFeed = async () => {
     save_path: feedForm.save_path.trim(),
     category: feedForm.category.trim() || null,
     tags: parseTags(feedForm.tags),
-    filter_rules: editingFeed.value?.filter_rules ?? null,
+    filter_rules: {
+      media_types: feedForm.media_types,
+      include_keywords: parseList(feedForm.include_keywords),
+      exclude_keywords: parseList(feedForm.exclude_keywords),
+      years: parseList(feedForm.years),
+      resolutions: parseList(feedForm.resolutions),
+      required_tags: parseList(feedForm.required_tags),
+      mode: feedForm.filter_mode,
+    },
     enabled: feedForm.enabled,
-    auto_submit: feedForm.auto_submit,
+    auto_submit: false,
   }
   try {
     if (editingFeed.value) {
@@ -471,6 +559,7 @@ onMounted(refreshAll)
               <span>目录：{{ feed.save_path }}</span>
               <span>分类：{{ feed.category || '—' }}</span>
               <span>标签：{{ displayTags(feed.tags) }}</span>
+              <span class="rule-summary">匹配：{{ ruleSummary(feed.filter_rules) }}</span>
             </div>
             <div class="feed-state" :class="{ error: feed.last_error }">
               上次获取：{{ formatDate(feed.last_fetched_at) }}
@@ -583,12 +672,44 @@ onMounted(refreshAll)
           <el-form-item label="分类"><el-input v-model="feedForm.category" /></el-form-item>
           <el-form-item label="标签"><el-input v-model="feedForm.tags" placeholder="多个标签用英文逗号分隔" /></el-form-item>
         </div>
+        <div class="rule-editor">
+          <div class="rule-editor-heading">
+            <div><strong>筛选规则</strong><span>所有已配置条件都满足才会批准</span></div>
+            <el-select v-model="feedForm.filter_mode" class="mode-select" aria-label="筛选模式">
+              <el-option label="手动审核" value="manual" />
+              <el-option label="自动决策" value="auto" />
+            </el-select>
+          </div>
+          <el-form-item label="媒体类型">
+            <el-select v-model="feedForm.media_types" multiple clearable filterable placeholder="不限制媒体类型">
+              <el-option v-for="option in MEDIA_TYPE_OPTIONS" :key="option.value" :label="option.label" :value="option.value" />
+            </el-select>
+          </el-form-item>
+          <div class="form-grid">
+            <el-form-item label="必须包含关键词">
+              <el-input v-model="feedForm.include_keywords" placeholder="多个值用逗号分隔" />
+            </el-form-item>
+            <el-form-item label="排除关键词">
+              <el-input v-model="feedForm.exclude_keywords" placeholder="优先于包含关键词" />
+            </el-form-item>
+            <el-form-item label="年份">
+              <el-input v-model="feedForm.years" placeholder="例如 2025, 2026" />
+            </el-form-item>
+            <el-form-item label="清晰度">
+              <el-input v-model="feedForm.resolutions" placeholder="例如 4K, 1080p" />
+            </el-form-item>
+          </div>
+          <el-form-item label="必需标签">
+            <el-input v-model="feedForm.required_tags" placeholder="例如 HDR, Dolby Vision；必须全部具备" />
+          </el-form-item>
+          <div class="match-preview"><span>匹配预览</span>{{ formRulePreview }}</div>
+        </div>
         <el-form-item label="自动提交">
           <div class="warning-switch">
-            <el-switch v-model="feedForm.auto_submit" />
+            <el-switch v-model="feedForm.auto_submit" disabled />
             <span>开启后会产生 qB 下载</span>
           </div>
-          <div class="field-hint">首阶段后端会强制保持关闭，此开关仅用于明确展示风险。</div>
+          <div class="field-hint">qB 投递功能尚未接入，当前固定关闭；规则只会更新条目决策。</div>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -652,6 +773,7 @@ h2 { font-size: 17px; color: #fff; }
 .feed-name { font-weight: 700; color: #f8fafc; }
 .feed-url { overflow: hidden; margin-top: 7px; color: #94a3b8; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; text-overflow: ellipsis; white-space: nowrap; }
 .feed-meta { display: flex; flex-wrap: wrap; gap: 5px 14px; margin-top: 10px; font-size: 12px; color: #94a3b8; }
+.rule-summary { flex-basis: 100%; color: #7dd3fc; }
 .feed-state { margin-top: 9px; font-size: 12px; color: #64748b; }
 .feed-state.error, .error-text { color: #f87171; }
 .card-actions { justify-content: flex-end; flex-wrap: wrap; }
@@ -665,6 +787,14 @@ h2 { font-size: 17px; color: #fff; }
 .media-cell span, .muted { font-size: 12px; color: #64748b; }
 .pagination-wrap { display: flex; justify-content: flex-end; padding: 14px 16px; }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
+.rule-editor { margin: 4px 0 18px; padding: 13px; border: 1px solid rgba(59,130,246,.2); border-radius: 10px; background: rgba(59,130,246,.045); }
+.rule-editor-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.rule-editor-heading > div { display: flex; flex-direction: column; gap: 3px; }
+.rule-editor-heading strong { color: #e2e8f0; font-size: 13px; }
+.rule-editor-heading span { color: #64748b; font-size: 12px; }
+.mode-select { width: 130px; }
+.match-preview { padding: 9px 10px; border-radius: 7px; background: rgba(15,23,42,.7); color: #94a3b8; font-size: 12px; line-height: 1.55; }
+.match-preview span { margin-right: 8px; color: #38bdf8; font-weight: 700; }
 .field-hint { margin-top: 6px; font-size: 12px; color: #64748b; }
 .warning-switch { gap: 10px; color: #f59e0b; font-weight: 600; }
 .detail-content { min-height: 280px; }

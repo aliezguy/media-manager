@@ -425,3 +425,164 @@ def test_poll_isolates_a_recognition_result_commit_failure(api, monkeypatch):
         "Bad.Json": "RECOGNITION_FAILED",
         "Good.After": "RECOGNIZED",
     }
+
+
+def test_feed_rules_are_normalized_and_unknown_keys_are_not_persisted(api):
+    client, testing_session = api
+    response = client.post(
+        "/api/rss/feeds",
+        json=_feed_payload(
+            filter_rules={
+                "media_types": [" 电视剧 ", "纪录片"],
+                "include_keywords": ["WEB-DL"],
+                "mode": "auto",
+                "future_option": True,
+            }
+        ),
+    )
+
+    assert response.status_code == 200
+    assert response.json()["filter_rules"] == {
+        "media_types": ["电视剧", "纪录片"],
+        "include_keywords": ["WEB-DL"],
+        "exclude_keywords": [],
+        "years": [],
+        "resolutions": [],
+        "required_tags": [],
+        "mode": "auto",
+    }
+    with testing_session() as db:
+        assert db.get(RssFeed, response.json()["feed_id"]).filter_rules == response.json()[
+            "filter_rules"
+        ]
+
+
+def test_poll_persists_each_rule_decision_and_keeps_unknown_types_pending(
+    api, monkeypatch
+):
+    client, testing_session = api
+    feed_id = client.post(
+        "/api/rss/feeds",
+        json=_feed_payload(
+            filter_rules={
+                "media_types": ["电视剧"],
+                "include_keywords": ["WEB-DL"],
+            }
+        ),
+    ).json()["feed_id"]
+    entries = [
+        {
+            "guid": "approved-guid",
+            "title": "Approved.Show.WEB-DL",
+            "download_url": "https://tracker.test/approved.torrent",
+            "published_at": None,
+            "raw_data": {},
+        },
+        {
+            "guid": "unknown-guid",
+            "title": "Unknown.Show.WEB-DL",
+            "download_url": "https://tracker.test/unknown.torrent",
+            "published_at": None,
+            "raw_data": {},
+        },
+    ]
+    monkeypatch.setattr(
+        rss_router,
+        "fetch_feed",
+        lambda feed, db: FetchResult(entries=entries),
+    )
+    monkeypatch.setattr(
+        rss_router,
+        "recognize_torrent_with_mp",
+        lambda title: {
+            "title": title,
+            "media_type": "电视剧" if title.startswith("Approved") else "其他",
+            "year": "2026",
+            "season": None,
+            "episodes": [],
+            "raw": {},
+        },
+    )
+
+    from services import qb_service
+
+    monkeypatch.setattr(
+        qb_service,
+        "get_qb_client",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("filtering a polled item must not call qB")
+        ),
+    )
+
+    response = client.post(f"/api/rss/feeds/{feed_id}/poll")
+
+    assert response.status_code == 200
+    with testing_session() as db:
+        decisions = {
+            item.guid: (item.decision, item.decision_reason)
+            for item in db.query(RssItem).order_by(RssItem.guid).all()
+        }
+    assert decisions == {
+        "approved-guid": ("approve", "符合全部筛选规则"),
+        "unknown-guid": ("pending", "不支持的媒体类型：其他"),
+    }
+
+
+def test_explicit_decision_validates_input_updates_only_db_and_masks_item(
+    api, monkeypatch
+):
+    client, testing_session = api
+    feed_id = client.post("/api/rss/feeds", json=_feed_payload()).json()["feed_id"]
+    with testing_session() as db:
+        item = RssItem(
+            feed_id=feed_id,
+            guid="decision-guid",
+            fingerprint="d" * 64,
+            title="Decision.Show",
+            download_url="https://tracker.test/item.torrent?passkey=item-secret",
+            decision="pending",
+        )
+        db.add(item)
+        db.commit()
+        item_id = item.id
+
+    from services import qb_service
+
+    monkeypatch.setattr(
+        qb_service,
+        "get_qb_client",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("decision endpoint must not call qB")
+        ),
+    )
+
+    invalid = client.post(
+        f"/api/rss/items/{item_id}/decision",
+        json={"decision": "download", "reason": "wrong"},
+    )
+    reject_without_reason = client.post(
+        f"/api/rss/items/{item_id}/decision",
+        json={"decision": "reject", "reason": "   "},
+    )
+    approved = client.post(
+        f"/api/rss/items/{item_id}/decision",
+        json={"decision": "approve"},
+    )
+
+    assert invalid.status_code == 422
+    assert reject_without_reason.status_code == 400
+    assert approved.status_code == 200
+    assert approved.json()["decision"] == "approve"
+    assert approved.json()["decision_reason"] is None
+    assert "item-secret" not in approved.text
+    with testing_session() as db:
+        persisted = db.get(RssItem, item_id)
+        assert persisted.decision == "approve"
+        assert persisted.decision_reason is None
+
+    rejected = client.post(
+        f"/api/rss/items/{item_id}/decision",
+        json={"decision": "reject", "reason": "不需要该版本"},
+    )
+    assert rejected.status_code == 200
+    assert rejected.json()["decision_reason"] == "不需要该版本"

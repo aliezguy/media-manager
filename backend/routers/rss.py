@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
@@ -14,6 +14,11 @@ from config.settings import load_config
 from database import get_db
 from models import RssFeed, RssItem
 from services.mp_service import recognize_torrent_with_mp
+from services.rss_filter_service import (
+    evaluate_item,
+    has_configured_rules,
+    normalize_filter_rules,
+)
 from services.rss_service import fetch_feed, redact_url, upsert_entries
 
 
@@ -55,6 +60,11 @@ class FeedPayload(BaseModel):
     filter_rules: Any = None
     enabled: bool = True
     auto_submit: bool = False
+
+
+class DecisionPayload(BaseModel):
+    decision: Literal["approve", "reject", "pending"]
+    reason: str | None = None
 
 
 def _safe_value(value: Any) -> Any:
@@ -177,14 +187,14 @@ def _validated_feed_values(payload: FeedPayload) -> dict[str, Any]:
         "save_path": save_path,
         "category": payload.category.strip() if payload.category else None,
         "tags": payload.tags,
-        "filter_rules": payload.filter_rules,
+        "filter_rules": normalize_filter_rules(payload.filter_rules),
         "enabled": payload.enabled,
         "auto_submit": False,
     }
 
 
 def _recognize_item(
-    db: Session, item: RssItem
+    db: Session, item: RssItem, rules: Any = None
 ) -> tuple[bool, dict[str, Any] | None]:
     item_id = item.id
     try:
@@ -199,6 +209,10 @@ def _recognize_item(
         item.recognition_data = recognition
         item.status = "RECOGNIZED"
         item.last_error = None
+        if has_configured_rules(rules):
+            result = evaluate_item(item, rules)
+            item.decision = result["decision"]
+            item.decision_reason = result["reason"]
         db.commit()
     except Exception as exc:
         db.rollback()
@@ -283,7 +297,7 @@ def poll_feed(feed_id: int, db: Session = Depends(get_db)):
         _log_error(error, "RSS poll issue")
 
     for item in new_items.values():
-        success, error = _recognize_item(db, item)
+        success, error = _recognize_item(db, item, feed.filter_rules)
         if success:
             recognized += 1
         else:
@@ -351,6 +365,28 @@ def recognize_item(item_id: int, db: Session = Depends(get_db)):
     item = db.get(RssItem, item_id)
     if item is None:
         raise HTTPException(status_code=404, detail="RSS item not found")
-    _recognize_item(db, item)
+    feed = db.get(RssFeed, item.feed_id)
+    _recognize_item(db, item, feed.filter_rules if feed else None)
     refreshed = db.get(RssItem, item_id)
     return _item_dict(refreshed)
+
+
+@router.post("/rss/items/{item_id}/decision")
+def decide_item(
+    item_id: int,
+    payload: DecisionPayload,
+    db: Session = Depends(get_db),
+):
+    item = db.get(RssItem, item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="RSS item not found")
+
+    reason = (payload.reason or "").strip() or None
+    if payload.decision == "reject" and reason is None:
+        raise HTTPException(status_code=400, detail="Reject reason is required")
+
+    item.decision = payload.decision
+    item.decision_reason = reason
+    db.commit()
+    db.refresh(item)
+    return _item_dict(item)
