@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from datetime import datetime
+import json
+import logging
 
 import pytest
 from fastapi import FastAPI
@@ -124,8 +126,9 @@ def test_feed_crud_validates_input_masks_secrets_and_preserves_item_history(api)
 
 
 def test_manual_poll_is_idempotent_masks_output_and_isolates_item_failures(
-    api, monkeypatch
+    api, monkeypatch, caplog
 ):
+    caplog.set_level(logging.WARNING, logger=rss_router.__name__)
     client, testing_session = api
     feed_id = client.post("/api/rss/feeds", json=_feed_payload()).json()["feed_id"]
     entries = [
@@ -137,6 +140,7 @@ def test_manual_poll_is_idempotent_masks_output_and_isolates_item_failures(
             "raw_data": {
                 "link": "https://tracker.test/good?token=raw-secret",
                 "password": "raw-password",
+                "diagnostic": "access_token: raw-access-secret",
             },
         },
         {
@@ -203,6 +207,15 @@ def test_manual_poll_is_idempotent_masks_output_and_isolates_item_failures(
     assert first.json()["skipped"] == 1
     assert "skip-secret" not in first.text
     assert "recognizer-secret" not in first.text
+    assert all(
+        set(error) == {"feed_id", "item_id", "message"}
+        for error in first.json()["errors"]
+    )
+    recognition_error = next(
+        error for error in first.json()["errors"] if error["item_id"] is not None
+    )
+    assert recognition_error["feed_id"] == feed_id
+    assert "recognizer-secret" not in recognition_error["message"]
 
     second = client.post(f"/api/rss/feeds/{feed_id}/poll")
     assert second.status_code == 200
@@ -219,8 +232,14 @@ def test_manual_poll_is_idempotent_masks_output_and_isolates_item_failures(
         assert good.recognition_data["tmdb_id"] == 42
         assert bad.status == "RECOGNITION_FAILED"
         assert "recognizer-secret" not in bad.last_error
+        stored_error = json.loads(bad.last_error)
+        assert stored_error == recognition_error
         assert "good-secret" in good.download_url
         bad_id = bad.id
+
+    assert f"feed_id={feed_id}" in caplog.text
+    assert f"item_id={bad_id}" in caplog.text
+    assert "recognizer-secret" not in caplog.text
 
     listed = client.get("/api/rss/items", params={"feed_id": feed_id})
     assert listed.status_code == 200
@@ -229,6 +248,7 @@ def test_manual_poll_is_idempotent_masks_output_and_isolates_item_failures(
     assert "bad-secret" not in listed.text
     assert "raw-secret" not in listed.text
     assert "raw-password" not in listed.text
+    assert "raw-access-secret" not in listed.text
     assert "mp-secret" not in listed.text
     assert "mp-token" not in listed.text
 
@@ -237,6 +257,7 @@ def test_manual_poll_is_idempotent_masks_output_and_isolates_item_failures(
     assert detail.json()["item_id"] == bad_id
     assert detail.json()["feed_id"] == feed_id
     assert detail.json()["status"] == "RECOGNITION_FAILED"
+    assert detail.json()["last_error"] == recognition_error
     for field in (
         "decision",
         "decision_reason",
@@ -247,6 +268,14 @@ def test_manual_poll_is_idempotent_masks_output_and_isolates_item_failures(
         assert field in detail.json()
     assert "bad-secret" not in detail.text
     assert "bad-raw" not in detail.text
+
+
+def test_safe_text_redacts_access_token_but_preserves_ordinary_text():
+    assert "access-secret" not in rss_router._safe_text(
+        "access_token: access-secret"
+    )
+    ordinary = "Bearer authentication is ordinary text"
+    assert rss_router._safe_text(ordinary) == ordinary
 
 
 def test_manual_item_recognize_retries_a_failed_item(api, monkeypatch):

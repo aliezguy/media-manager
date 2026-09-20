@@ -150,7 +150,7 @@ def test_bearer_credentials_are_redacted_from_raw_and_safe_text():
         "meta_info": {
             "name": "示例剧",
             "type": "电视剧",
-            "diagnostic": "Authorization: Bearer very-secret-token",
+            "diagnostic": "Bearer very-secret-token",
         }
     }
 
@@ -158,9 +158,11 @@ def test_bearer_credentials_are_redacted_from_raw_and_safe_text():
 
     assert result is not None
     assert "very-secret-token" not in str(result["raw"])
-    assert "very-secret-token" not in mp_service._sanitize_response_body(
-        '{"error":"Authorization: Bearer very-secret-token"}'
+    assert "standalone-secret" not in mp_service._sanitize_response_body(
+        "Bearer standalone-secret"
     )
+    ordinary = "Bearer authentication is ordinary text"
+    assert mp_service._sanitize_response_body(ordinary) == ordinary
 
 
 @pytest.mark.parametrize(
@@ -220,3 +222,20 @@ def test_recognize_returns_none_without_token_and_skips_http(monkeypatch):
     monkeypatch.setattr(mp_service.requests, "get", unexpected_get)
 
     assert mp_service.recognize_torrent_with_mp("Example") is None
+
+
+def test_recognize_returns_none_when_token_service_raises(monkeypatch, caplog):
+    caplog.set_level(logging.WARNING, logger=mp_service.__name__)
+    monkeypatch.setattr(
+        mp_service,
+        "load_config",
+        lambda: {"mp_host": "http://moviepilot.test"},
+    )
+
+    def failing_token_service():
+        raise RuntimeError("token lookup failed: Bearer token-service-secret")
+
+    monkeypatch.setattr(mp_service, "get_mp_token", failing_token_service)
+
+    assert mp_service.recognize_torrent_with_mp("Example") is None
+    assert "token-service-secret" not in caplog.text

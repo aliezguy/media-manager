@@ -252,10 +252,16 @@ def _redact_json_value(value: Any) -> Any:
 
 def _redact_plain_text(value: str) -> str:
     key_pattern = "|".join(sorted(_SENSITIVE_RESPONSE_KEYS, key=len, reverse=True))
-    return re.sub(
+    safe = re.sub(
         rf"(?i)\b({key_pattern})\b(\s*[:=]\s*)((?:Bearer\s+)?)([^\s,;&]+)",
         r"\1\2\3[REDACTED]",
         value,
+    )
+    return re.sub(
+        r"(?m)(^|[:=]\s*)(?i:Bearer)(\s+)"
+        r"(?=[^\s,;&]*[0-9._~+/=-])([^\s,;&]+)",
+        r"\1Bearer\2[REDACTED]",
+        safe,
     )
 
 
@@ -954,18 +960,18 @@ def recognize_torrent_with_mp(torrent_name: str) -> dict | None:
     Returns a dict with keys matching the organize_service format, or
     ``None`` if MP is unavailable or recognition fails.
     """
-    cfg = load_config()
-    host = cfg.get("mp_host", "").rstrip("/")
-    if not host:
-        logger.debug("MP recognize skipped: mp_host not configured")
-        return None
-
-    token = _coerce_mp_token_result(get_mp_token()).token
-    if not token:
-        logger.debug("MP recognize skipped: unable to obtain MP token")
-        return None
-
     try:
+        cfg = load_config()
+        host = cfg.get("mp_host", "").rstrip("/")
+        if not host:
+            logger.debug("MP recognize skipped: mp_host not configured")
+            return None
+
+        token = _coerce_mp_token_result(get_mp_token()).token
+        if not token:
+            logger.debug("MP recognize skipped: unable to obtain MP token")
+            return None
+
         url = f"{host}/api/v1/media/recognize"
         headers = {"Authorization": f"Bearer {token}"}
         resp = requests.get(

@@ -1,6 +1,8 @@
 """RSS feed and item management API."""
 from __future__ import annotations
 
+import json
+import logging
 import re
 from typing import Any
 
@@ -16,6 +18,7 @@ from services.rss_service import fetch_feed, redact_url, upsert_entries
 
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 _ERROR_LIMIT = 4096
 _SECRET_KEYS = {
@@ -27,14 +30,19 @@ _SECRET_KEYS = {
     "authorization",
 }
 _SECRET_TEXT_RE = re.compile(
-    r"(?i)\b(passkey|token|password|apikey|api_key|authorization)\b"
+    r"(?i)\b(access_token|passkey|token|password|apikey|api_key|authorization)\b"
     r"(\s*[:=]\s*)((?:Bearer\s+)?)([^\s,;&]+)"
+)
+_STANDALONE_BEARER_RE = re.compile(
+    r"(?m)(^|[:=]\s*)(?i:Bearer)(\s+)"
+    r"(?=[^\s,;&]*[0-9._~+/=-])([^\s,;&]+)"
 )
 
 
 def _safe_text(value: str) -> str:
     redacted = redact_url(value)
-    return _SECRET_TEXT_RE.sub(r"\1\2\3***", redacted)
+    redacted = _SECRET_TEXT_RE.sub(r"\1\2\3***", redacted)
+    return _STANDALONE_BEARER_RE.sub(r"\1Bearer\2***", redacted)
 
 
 class FeedPayload(BaseModel):
@@ -67,6 +75,34 @@ def _safe_value(value: Any) -> Any:
 
 def _safe_error(value: Any) -> str:
     return str(_safe_value(str(value or "")))[:_ERROR_LIMIT]
+
+
+def _error_summary(feed_id: int, item_id: int | None, value: Any) -> dict[str, Any]:
+    return {
+        "feed_id": feed_id,
+        "item_id": item_id,
+        "message": _safe_error(value),
+    }
+
+
+def _stored_error(value: str | None) -> Any:
+    if not value:
+        return None
+    try:
+        parsed = json.loads(value)
+    except (TypeError, ValueError):
+        return _safe_value(value)
+    return _safe_value(parsed)
+
+
+def _log_error(summary: dict[str, Any], label: str) -> None:
+    logger.warning(
+        "%s | feed_id=%s item_id=%s error=%s",
+        label,
+        summary["feed_id"],
+        summary["item_id"],
+        summary["message"],
+    )
 
 
 def _feed_dict(feed: RssFeed) -> dict[str, Any]:
@@ -104,7 +140,7 @@ def _item_dict(item: RssItem) -> dict[str, Any]:
         "decision_reason": _safe_value(item.decision_reason),
         "qb_hash": item.qb_hash,
         "submitted_at": item.submitted_at,
-        "last_error": _safe_value(item.last_error),
+        "last_error": _stored_error(item.last_error),
         "created_at": item.created_at,
         "updated_at": item.updated_at,
     }
@@ -143,7 +179,9 @@ def _validated_feed_values(payload: FeedPayload) -> dict[str, Any]:
     }
 
 
-def _recognize_item(db: Session, item: RssItem) -> tuple[bool, str | None]:
+def _recognize_item(
+    db: Session, item: RssItem
+) -> tuple[bool, dict[str, Any] | None]:
     item_id = item.id
     try:
         item.status = "RECOGNIZING"
@@ -163,11 +201,12 @@ def _recognize_item(db: Session, item: RssItem) -> tuple[bool, str | None]:
         persisted = db.get(RssItem, item_id)
         if persisted is None:
             raise
-        error = _safe_error(exc)
+        error = _error_summary(persisted.feed_id, persisted.id, exc)
         persisted.status = "RECOGNITION_FAILED"
         persisted.recognition_data = None
-        persisted.last_error = error
+        persisted.last_error = json.dumps(error, ensure_ascii=False)
         db.commit()
+        _log_error(error, "RSS recognition failed")
         return False, error
     return True, None
 
@@ -230,12 +269,14 @@ def poll_feed(feed_id: int, db: Session = Depends(get_db)):
     recognized = 0
     recognition_failed = 0
     errors = [
-        _safe_error(entry.get("reason"))
+        _error_summary(feed.id, None, entry.get("reason"))
         for entry in fetched.skipped
         if entry.get("reason")
     ]
     if feed.last_error:
-        errors.append(_safe_error(feed.last_error))
+        errors.append(_error_summary(feed.id, None, feed.last_error))
+    for error in errors:
+        _log_error(error, "RSS poll issue")
 
     for item in new_items.values():
         success, error = _recognize_item(db, item)
