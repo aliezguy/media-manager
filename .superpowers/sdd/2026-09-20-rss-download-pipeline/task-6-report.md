@@ -49,3 +49,44 @@ type-check 通过；Vite 构建成功，3267 modules transformed，built in 3.52
 - `mode` 已持久化并展示，但 Task 6 的 evaluator 对 manual/auto 使用相同判定；是否自动投递仍由 Task 7 的 `auto_submit` 与 qB 提交流程决定。
 - 按任务边界未改调度器；现有计划任务仍只抓取/入库，当前规则评估发生在会完成识别的手动 poll 或单条重试识别路径。
 - 当前不实现 qB 提交，所有决策路径均为 preview-only。
+
+## 修复轮次 1
+
+### 状态
+
+DONE
+
+### 修复
+
+- 将媒体类型缺失/不支持检查前移到所有关键词和其他 reject 分支之前；即使未知类型命中排除关键词或未命中包含关键词，也会保持 `pending`，等待人工确认。
+- 识别失败路径现在同时清空 `recognition_data`、写回 `decision="pending"` 和稳定原因 `媒体识别失败，等待重新识别`，避免旧的 approve/reject 与 `RECOGNITION_FAILED` 状态冲突。
+- 新增未知类型 + 关键词冲突、缺失媒体类型 + 排除关键词、已批准条目重试识别失败三组回归覆盖。
+
+### Commit
+
+- `c9c4f46 fix: keep uncertain RSS items pending`
+
+### 测试
+
+定向验收：
+
+```text
+cd backend && ./venv/bin/pytest -q tests/test_rss_filter_service.py tests/test_rss_api.py
+33 passed, 2 warnings in 1.08s
+```
+
+RSS 相关回归：
+
+```text
+cd backend && ./venv/bin/pytest -q tests/test_rss_filter_service.py tests/test_rss_api.py tests/test_rss_models.py tests/test_rss_service.py tests/test_mp_rss_recognition.py tests/test_rss_scheduler.py
+67 passed, 2 warnings in 0.93s
+```
+
+前端：
+
+```text
+cd frontend && npm run type-check && npm run build
+type-check 通过；Vite 构建成功，3267 modules transformed，built in 3.51s
+```
+
+`git diff --check` 通过。警告与初始实现报告一致：后端仅有既有 Pydantic V2 弃用警告；前端仅有既有大 chunk 警告。
