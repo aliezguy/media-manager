@@ -16,6 +16,12 @@ REQUIRED_LENGTH_COLUMNS = {
     "media_tags": ["item_id"],
     "torrent_records": ["hash"],
     "wash_history": ["name"],
+    "rss_feeds": ["qb_config_id"],
+    "rss_items": ["fingerprint", "guid", "qb_hash"],
+}
+EXPECTED_LENGTHS = {
+    ("rss_items", "fingerprint"): 64,
+    ("rss_items", "qb_hash"): 64,
 }
 
 
@@ -26,8 +32,9 @@ def test_indexed_string_columns_have_255_length():
             col = table.columns[col_name]
             assert col.type.length is not None, \
                 f"{table_name}.{col_name} 缺少 String 长度（MySQL 索引列必需）"
-            assert col.type.length == 255, \
-                f"{table_name}.{col_name} 长度应为 255，实际 {col.type.length}"
+            expected_length = EXPECTED_LENGTHS.get((table_name, col_name), 255)
+            assert col.type.length == expected_length, \
+                f"{table_name}.{col_name} 长度应为 {expected_length}，实际 {col.type.length}"
 
 
 def test_no_bare_string_left():

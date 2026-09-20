@@ -1,7 +1,7 @@
 # backend/models.py
 import enum
 from database import Base
-from sqlalchemy import Column, Integer, String, Boolean, JSON, DateTime, Text
+from sqlalchemy import Column, Integer, String, Boolean, JSON, DateTime, Text, UniqueConstraint
 from datetime import datetime
 
 
@@ -240,3 +240,53 @@ class ActorRecord(Base):
     confidence_level = Column(Integer, default=0)     # 角色译名置信度: 4官方 / 3AI / 5手动
     translation_source = Column(String(255), default="")   # 角色译名来源
     update_time = Column(DateTime, default=datetime.now, onupdate=datetime.now)
+
+
+class RssFeed(Base):
+    """RSS 订阅源及其抓取状态。"""
+    __tablename__ = "rss_feeds"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(255), nullable=False)
+    url = Column(Text, nullable=False)
+    qb_config_id = Column(String(255))
+    save_path = Column(Text)
+    category = Column(String(255))
+    tags = Column(JSON)
+    filter_rules = Column(JSON)
+    enabled = Column(Boolean, nullable=False, default=True)
+    auto_submit = Column(Boolean, nullable=False, default=False)
+    etag = Column(String(255))
+    last_modified = Column(String(255))
+    last_fetched_at = Column(DateTime)
+    last_http_status = Column(Integer)
+    last_error = Column(Text)
+    created_at = Column(DateTime, default=datetime.now)
+    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
+
+
+class RssItem(Base):
+    """RSS 条目及其识别、提交审计信息。"""
+    __tablename__ = "rss_items"
+    __table_args__ = (
+        UniqueConstraint("feed_id", "guid", name="uq_rss_items_feed_guid"),
+        UniqueConstraint("feed_id", "fingerprint", name="uq_rss_items_feed_fingerprint"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    feed_id = Column(Integer, index=True, nullable=False)
+    guid = Column(String(255), nullable=True)
+    fingerprint = Column(String(64), nullable=False, index=True)
+    title = Column(String(1024))
+    download_url = Column(Text)
+    published_at = Column(DateTime)
+    raw_data = Column(JSON)
+    recognition_data = Column(JSON)
+    status = Column(String(64), nullable=False, default="DISCOVERED")
+    decision = Column(String(32), nullable=False, default="pending")
+    decision_reason = Column(Text)
+    qb_hash = Column(String(64))
+    submitted_at = Column(DateTime)
+    last_error = Column(Text)
+    created_at = Column(DateTime, default=datetime.now)
+    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
