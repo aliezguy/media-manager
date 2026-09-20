@@ -274,8 +274,23 @@ def test_safe_text_redacts_access_token_but_preserves_ordinary_text():
     assert "access-secret" not in rss_router._safe_text(
         "access_token: access-secret"
     )
-    ordinary = "Bearer authentication is ordinary text"
-    assert rss_router._safe_text(ordinary) == ordinary
+    assert "standalone-secret" not in rss_router._safe_text(
+        "Bearer standalone-secret"
+    )
+    for ordinary in (
+        "Bearer authentication is ordinary text",
+        "Bearer token-based authentication is ordinary text",
+        "Bearer OAuth2 authentication is ordinary text",
+    ):
+        assert rss_router._safe_text(ordinary) == ordinary
+
+
+@pytest.mark.parametrize(
+    "legacy_error",
+    ['"null"', '"42"', '"true"', '["old"]', '{"detail":"old"}'],
+)
+def test_stored_error_preserves_non_rss_legacy_json_text(legacy_error):
+    assert rss_router._stored_error(legacy_error) == legacy_error
 
 
 def test_manual_item_recognize_retries_a_failed_item(api, monkeypatch):

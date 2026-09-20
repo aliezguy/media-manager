@@ -161,8 +161,12 @@ def test_bearer_credentials_are_redacted_from_raw_and_safe_text():
     assert "standalone-secret" not in mp_service._sanitize_response_body(
         "Bearer standalone-secret"
     )
-    ordinary = "Bearer authentication is ordinary text"
-    assert mp_service._sanitize_response_body(ordinary) == ordinary
+    for ordinary in (
+        "Bearer authentication is ordinary text",
+        "Bearer token-based authentication is ordinary text",
+        "Bearer OAuth2 authentication is ordinary text",
+    ):
+        assert mp_service._sanitize_response_body(ordinary) == ordinary
 
 
 @pytest.mark.parametrize(

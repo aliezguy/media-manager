@@ -35,7 +35,7 @@ _SECRET_TEXT_RE = re.compile(
 )
 _STANDALONE_BEARER_RE = re.compile(
     r"(?m)(^|[:=]\s*)(?i:Bearer)(\s+)"
-    r"(?=[^\s,;&]*[0-9._~+/=-])([^\s,;&]+)"
+    r"(?=[^\s,;&]*[0-9._~+/=-])([^\s,;&]+)(?=\s*$|[,;&])"
 )
 
 
@@ -91,6 +91,10 @@ def _stored_error(value: str | None) -> Any:
     try:
         parsed = json.loads(value)
     except (TypeError, ValueError):
+        return _safe_value(value)
+    if not isinstance(parsed, dict) or not {
+        "feed_id", "item_id", "message"
+    }.issubset(parsed):
         return _safe_value(value)
     return _safe_value(parsed)
 

@@ -259,7 +259,7 @@ def _redact_plain_text(value: str) -> str:
     )
     return re.sub(
         r"(?m)(^|[:=]\s*)(?i:Bearer)(\s+)"
-        r"(?=[^\s,;&]*[0-9._~+/=-])([^\s,;&]+)",
+        r"(?=[^\s,;&]*[0-9._~+/=-])([^\s,;&]+)(?=\s*$|[,;&])",
         r"\1Bearer\2[REDACTED]",
         safe,
     )
