@@ -4,6 +4,7 @@ from __future__ import annotations
 import calendar
 import hashlib
 import json
+import logging
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -15,6 +16,7 @@ import requests
 from sqlalchemy import and_
 from sqlalchemy.orm import Session
 
+from database import SessionLocal
 from models import RssFeed, RssItem
 
 
@@ -24,6 +26,7 @@ _QUERY_SECRET_RE = re.compile(rf"(?i)({_SENSITIVE_KEY})(\s*=\s*)([^&\s]+)")
 _JSON_SECRET_RE = re.compile(
     rf'''(?i)(["']{_SENSITIVE_KEY}["']\s*:\s*["'])(.*?)(["'])'''
 )
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -272,3 +275,35 @@ def upsert_entries(
             db.flush()
         items.append(item)
     return items
+
+
+def poll_feed(feed: RssFeed, db: Session) -> FetchResult:
+    """Fetch one feed and persist its valid entries.
+
+    Recognition and qB submission stay in the manual/API flow; the scheduler
+    only refreshes the feed and makes its item rows available for later review.
+    """
+    fetched = fetch_feed(feed, db)
+    upsert_entries(db, feed, fetched.entries)
+    db.commit()
+    return fetched
+
+
+def poll_all_feeds() -> None:
+    """Poll enabled RSS feeds serially using one database session."""
+    db = SessionLocal()
+    try:
+        feeds = (
+            db.query(RssFeed)
+            .filter(RssFeed.enabled == True)
+            .order_by(RssFeed.id)
+            .all()
+        )
+        for feed in feeds:
+            try:
+                poll_feed(feed, db)
+            except Exception:
+                db.rollback()
+                logger.exception("RSS scheduled poll failed: feed_id=%s", feed.id)
+    finally:
+        db.close()

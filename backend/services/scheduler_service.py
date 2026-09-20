@@ -465,6 +465,25 @@ def load_all_tasks() -> None:
     except Exception as e:
         logger.error("[Scheduler] 注册维护任务失败: %s", e)
 
+    # ---- 注册 RSS 全量轮询（每 5 分钟执行一次）----
+    try:
+        # Import locally to avoid the RSS router/service import cycle at startup.
+        from services.rss_service import poll_all_feeds
+
+        scheduler.add_job(
+            poll_all_feeds,
+            trigger="interval",
+            minutes=5,
+            id="rss_poll_all",
+            replace_existing=True,
+            max_instances=1,
+            coalesce=True,
+            misfire_grace_time=60,
+        )
+        logger.info("[Scheduler] 已注册 RSS 全量轮询 (interval=5m)")
+    except Exception as e:
+        logger.error("[Scheduler] 注册 RSS 全量轮询失败: %s", e)
+
 
 async def _season_delete_timeout_job():
     """超时兜底检查 — 在线程中运行以支持同步 DB 操作。"""
@@ -483,5 +502,4 @@ async def _season_delete_timeout_job():
             db.close()
 
     await asyncio.to_thread(_run)
-
 
