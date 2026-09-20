@@ -18,6 +18,7 @@ from services.rss_filter_service import (
     normalize_filter_rules,
 )
 from services.rss_service import (
+    RecognitionConflict,
     SubmissionConflict,
     SubmissionValidationError,
     fetch_feed,
@@ -360,7 +361,10 @@ def recognize_item(item_id: int, db: Session = Depends(get_db)):
     if item is None:
         raise HTTPException(status_code=404, detail="RSS item not found")
     feed = db.get(RssFeed, item.feed_id)
-    _recognize_item(db, item, feed.filter_rules if feed else None)
+    try:
+        _recognize_item(db, item, feed.filter_rules if feed else None)
+    except RecognitionConflict as exc:
+        raise HTTPException(status_code=409, detail=_safe_error(exc)) from exc
     refreshed = db.get(RssItem, item_id)
     return _item_dict(refreshed)
 

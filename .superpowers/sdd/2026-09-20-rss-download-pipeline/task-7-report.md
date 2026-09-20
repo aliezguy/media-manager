@@ -59,3 +59,28 @@ DONE
 
 - 后端测试仍显示 2 条既有 Pydantic class-based config 弃用警告。
 - 前端生产构建仍显示既有的大 chunk 警告；本任务没有扩大范围做拆包。
+
+## 修复轮次 1（Important findings）
+
+### 并发提交原子认领
+
+- 将“检查是否可提交”和“写入 `SUBMITTING`”合并为单条带条件的 SQL `UPDATE`。
+- 原子条件要求：`decision="approve"`、`qb_hash` 为空，且状态不为 `RECOGNIZING`、`SUBMITTING`、`SUBMITTED`。
+- 只有 exactly one row updated 的 session 获得提交权；其他持有旧 ORM 对象的 session 返回 `SubmissionConflict`，不会调用 qB。
+- 新增双 session 回归测试：两个 session 都预先读取同一个 `RECOGNIZED` 条目，第一个完成提交后，第二个仍持有旧状态；最终断言 `qB_calls == 1`。
+
+### 已提交条目禁止重新识别
+
+- 识别流程同样通过条件更新认领 `RECOGNIZING`；存在 `qb_hash` 或状态为 `SUBMITTING`/`SUBMITTED` 时拒绝认领。
+- `/api/rss/items/{item_id}/recognize` 对该冲突返回 HTTP 409，不再把已提交条目覆盖为 `RECOGNIZED` 或 `RECOGNITION_FAILED`。
+- 前端对带 qB hash、`SUBMITTING` 或 `SUBMITTED` 条目隐藏“重试识别”。
+- 新增状态保持测试，验证拒绝后 `status`、`qb_hash`、`submitted_at` 和 `recognition_data` 均保持不变，识别器没有被调用。
+
+### 修复后验证
+
+- qB/API 定向：32 passed。
+- RSS 回归：66 passed。
+- 后端全量：420 passed，4 skipped；仅 2 条既有 Pydantic 弃用警告。
+- 前端 `npm run type-check`：passed。
+- 前端 `npm run build`：passed；仅既有大 chunk 警告。
+- `git diff --check`：passed。

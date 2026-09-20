@@ -314,6 +314,9 @@ const canSubmit = (item: RssItem): boolean => item.decision === 'approve'
   && !item.qb_hash
   && !['SUBMITTED', 'SUBMITTING'].includes(item.status)
 
+const canRecognize = (item: RssItem): boolean => !item.qb_hash
+  && !['SUBMITTED', 'SUBMITTING'].includes(item.status)
+
 const fetchFeeds = async () => {
   feedsLoading.value = true
   try {
@@ -788,6 +791,7 @@ onMounted(refreshAll)
               @click="submitItem(selectedItem)"
             ><Download :size="14" />{{ selectedItem.status === 'SUBMIT_FAILED' ? '重试投递' : '提交 qB' }}</el-button>
             <el-button
+              v-if="canRecognize(selectedItem)"
               type="primary"
               :loading="recognizeLoadingId === selectedItem.item_id"
               @click="retryRecognition(selectedItem)"

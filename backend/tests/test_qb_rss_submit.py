@@ -1,6 +1,7 @@
 """Safe qB submission and RSS item state transition tests."""
 from __future__ import annotations
 
+from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
@@ -291,6 +292,41 @@ def test_submit_endpoint_persists_confirmed_hash_and_safe_timestamp(api, monkeyp
     assert "item-secret" not in response.text
 
 
+def test_two_stale_sessions_atomically_claim_only_one_qb_submission(api, monkeypatch):
+    _client, testing_session = api
+    _, item_id = _create_item(testing_session)
+    qb_calls = []
+
+    def submit(**kwargs):
+        qb_calls.append(kwargs)
+        return {
+            "status": "submitted",
+            "qb_hash": "ATOMIC-HASH",
+            "http_status": 200,
+            "error": None,
+        }
+
+    monkeypatch.setattr(rss_service, "add_torrent", submit)
+    first_db = testing_session()
+    second_db = testing_session()
+    try:
+        first_item = first_db.get(RssItem, item_id)
+        second_item = second_db.get(RssItem, item_id)
+        first_feed = first_db.get(RssFeed, first_item.feed_id)
+        second_feed = second_db.get(RssFeed, second_item.feed_id)
+
+        submitted = rss_service.submit_item(first_db, first_item, first_feed)
+        with pytest.raises(rss_service.SubmissionConflict):
+            rss_service.submit_item(second_db, second_item, second_feed)
+
+        assert submitted.status == "SUBMITTED"
+        assert submitted.qb_hash == "ATOMIC-HASH"
+        assert len(qb_calls) == 1
+    finally:
+        first_db.close()
+        second_db.close()
+
+
 def test_uncertain_result_persists_retryable_submit_failed(api, monkeypatch):
     client, testing_session = api
     _, item_id = _create_item(testing_session)
@@ -315,6 +351,38 @@ def test_uncertain_result_persists_retryable_submit_failed(api, monkeypatch):
         item = db.get(RssItem, item_id)
         assert item.status == "SUBMIT_FAILED"
         assert item.submitted_at is None
+
+
+def test_submitted_item_rejects_recognition_retry_and_preserves_audit_state(
+    api, monkeypatch
+):
+    client, testing_session = api
+    submitted_at = datetime(2026, 9, 21, 1, 2, 3)
+    old_recognition = {"title": "Confirmed Show", "media_type": "电视剧"}
+    _, item_id = _create_item(
+        testing_session,
+        status="SUBMITTED",
+        qb_hash="CONFIRMED-HASH",
+        submitted_at=submitted_at,
+        recognition_data=old_recognition,
+    )
+    monkeypatch.setattr(
+        rss_router,
+        "recognize_torrent_with_mp",
+        lambda title: (_ for _ in ()).throw(
+            AssertionError("submitted item must not be recognized again")
+        ),
+    )
+
+    response = client.post(f"/api/rss/items/{item_id}/recognize")
+
+    assert response.status_code == 409
+    with testing_session() as db:
+        item = db.get(RssItem, item_id)
+        assert item.status == "SUBMITTED"
+        assert item.qb_hash == "CONFIRMED-HASH"
+        assert item.submitted_at == submitted_at
+        assert item.recognition_data == old_recognition
 
 
 def test_uncertain_retry_reconciles_existing_marker_without_second_add(

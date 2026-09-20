@@ -13,7 +13,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import feedparser
 import requests
-from sqlalchemy import and_
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 
 from database import SessionLocal
@@ -210,6 +210,10 @@ class SubmissionValidationError(Exception):
     """The RSS item or feed is missing required submission data."""
 
 
+class RecognitionConflict(Exception):
+    """The RSS item submission audit state forbids recognition changes."""
+
+
 def recognize_item(
     db: Session,
     item: RssItem,
@@ -218,12 +222,27 @@ def recognize_item(
 ) -> tuple[bool, dict[str, Any] | None]:
     """Recognize and evaluate one item while persisting an auditable failure."""
     item_id = item.id
+    claimed = (
+        db.query(RssItem)
+        .filter(
+            RssItem.id == item_id,
+            or_(RssItem.qb_hash.is_(None), RssItem.qb_hash == ""),
+            RssItem.status.notin_(("SUBMITTING", "SUBMITTED")),
+        )
+        .update(
+            {RssItem.status: "RECOGNIZING", RssItem.last_error: None},
+            synchronize_session=False,
+        )
+    )
+    if claimed != 1:
+        db.rollback()
+        raise RecognitionConflict("已提交或正在提交的 RSS 条目不能重新识别")
+    db.commit()
+    db.expire_all()
+    item = db.get(RssItem, item_id)
+    if item is None:
+        raise RecognitionConflict("RSS 条目不存在")
     try:
-        item.status = "RECOGNIZING"
-        item.last_error = None
-        db.commit()
-        db.refresh(item)
-
         recognition = (recognizer or recognize_torrent_with_mp)(item.title or "")
         if recognition is None:
             raise ValueError("MoviePilot recognition returned no result")
@@ -263,10 +282,6 @@ def recognize_item(
 
 def submit_item(db: Session, item: RssItem, feed: RssFeed) -> RssItem:
     """Submit one approved item and persist only a confirmed qB hash as success."""
-    if item.decision != "approve":
-        raise SubmissionConflict("RSS 条目尚未批准")
-    if item.qb_hash or item.status in {"SUBMITTED", "SUBMITTING"}:
-        raise SubmissionConflict("RSS 条目已提交或正在提交")
     if not _usable_url(item.download_url):
         raise SubmissionValidationError("RSS 条目缺少可用下载地址")
     if not feed.qb_config_id:
@@ -275,10 +290,27 @@ def submit_item(db: Session, item: RssItem, feed: RssFeed) -> RssItem:
         raise SubmissionValidationError("RSS 订阅未配置 qB 保存路径")
 
     item_id = item.id
-    item.status = "SUBMITTING"
-    item.last_error = None
+    claimed = (
+        db.query(RssItem)
+        .filter(
+            RssItem.id == item_id,
+            RssItem.decision == "approve",
+            or_(RssItem.qb_hash.is_(None), RssItem.qb_hash == ""),
+            RssItem.status.notin_(("RECOGNIZING", "SUBMITTING", "SUBMITTED")),
+        )
+        .update(
+            {RssItem.status: "SUBMITTING", RssItem.last_error: None},
+            synchronize_session=False,
+        )
+    )
+    if claimed != 1:
+        db.rollback()
+        raise SubmissionConflict("RSS 条目未批准、已提交或正在处理")
     db.commit()
-    db.refresh(item)
+    db.expire_all()
+    item = db.get(RssItem, item_id)
+    if item is None:
+        raise SubmissionValidationError("RSS 条目不存在")
     try:
         result = add_torrent(
             config_id=feed.qb_config_id,
