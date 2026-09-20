@@ -1,0 +1,647 @@
+<script setup lang="ts">
+import { computed, onMounted, reactive, ref } from 'vue'
+import axios from 'axios'
+import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
+import { Edit3, FileSearch, Plus, RefreshCw, Rss, Search, Trash2 } from 'lucide-vue-next'
+
+interface RssFeed {
+  feed_id: number
+  name: string
+  url: string
+  qb_config_id: string | null
+  save_path: string
+  category: string | null
+  tags: unknown
+  filter_rules: unknown
+  enabled: boolean
+  auto_submit: boolean
+  last_fetched_at: string | null
+  last_http_status: number | null
+  last_error: unknown
+  created_at: string | null
+  updated_at: string | null
+}
+
+interface RecognitionData {
+  title?: string | null
+  year?: string | number | null
+  media_type?: string | null
+  media_source?: string | null
+  media_id?: string | number | null
+  tmdb_id?: number | null
+  season?: number | null
+  episodes?: number[]
+  is_complete?: boolean
+  tmdb_name?: string | null
+  source?: string | null
+  success?: boolean
+  raw?: unknown
+  [key: string]: unknown
+}
+
+interface RssItem {
+  item_id: number
+  feed_id: number
+  guid: string | null
+  title: string | null
+  download_url: string | null
+  published_at: string | null
+  raw_data: unknown
+  recognition_data: RecognitionData | null
+  status: string
+  decision: string
+  decision_reason: unknown
+  qb_hash: string | null
+  submitted_at: string | null
+  last_error: unknown
+  created_at: string | null
+  updated_at: string | null
+}
+
+interface PaginatedResponse<T> {
+  items: T[]
+  total: number
+  page: number
+  page_size: number
+}
+
+interface QbConfig {
+  id: string
+  name: string
+  active?: boolean
+}
+
+interface PollResult {
+  feed_id: number
+  fetched: number
+  created: number
+  recognized: number
+  recognition_failed: number
+  skipped: number
+  errors: Array<{ feed_id: number; item_id: number | null; message: string }>
+}
+
+interface FeedForm {
+  name: string
+  url: string
+  qb_config_id: string
+  save_path: string
+  category: string
+  tags: string
+  enabled: boolean
+  auto_submit: boolean
+}
+
+const feeds = ref<RssFeed[]>([])
+const items = ref<RssItem[]>([])
+const qbConfigs = ref<QbConfig[]>([])
+const feedsLoading = ref(false)
+const itemsLoading = ref(false)
+const initialError = ref('')
+const pollLoadingId = ref<number | null>(null)
+const recognizeLoadingId = ref<number | null>(null)
+
+const dialogVisible = ref(false)
+const editingFeed = ref<RssFeed | null>(null)
+const savingFeed = ref(false)
+const feedFormRef = ref<FormInstance>()
+const feedForm = reactive<FeedForm>({
+  name: '',
+  url: '',
+  qb_config_id: '',
+  save_path: '',
+  category: '',
+  tags: '',
+  enabled: true,
+  auto_submit: false,
+})
+
+const detailVisible = ref(false)
+const detailLoading = ref(false)
+const selectedItem = ref<RssItem | null>(null)
+
+const filters = reactive({
+  feed_id: '',
+  status: '',
+  media_type: '',
+  keyword: '',
+})
+const page = ref(1)
+const pageSize = ref(50)
+const total = ref(0)
+
+const feedRules: FormRules<FeedForm> = {
+  name: [{ required: true, message: '请输入订阅名称', trigger: 'blur' }],
+  url: [{ required: true, message: '请输入 RSS 地址', trigger: 'blur' }],
+  save_path: [{ required: true, message: '请输入保存路径', trigger: 'blur' }],
+}
+
+const activeQbConfigs = computed(() => qbConfigs.value.filter(config => config.active !== false))
+
+const getErrorMessage = (error: unknown, fallback: string): string => {
+  if (axios.isAxiosError(error)) {
+    const detail = error.response?.data?.detail
+    if (typeof detail === 'string' && detail) return detail
+    return error.message || fallback
+  }
+  return error instanceof Error ? error.message : fallback
+}
+
+const formatDate = (value: string | null): string => {
+  if (!value) return '—'
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN')
+}
+
+const safeUrlSummary = (value: string | null): string => {
+  if (!value) return '—'
+  try {
+    const url = new URL(value)
+    return `${url.origin}${url.pathname}${url.search ? '?参数已隐藏' : ''}`
+  } catch {
+    return value.replace(/\?.*$/, '?参数已隐藏')
+  }
+}
+
+const stringify = (value: unknown): string => {
+  if (value === null || value === undefined || value === '') return '—'
+  return typeof value === 'string' ? value : JSON.stringify(value, null, 2)
+}
+
+const displayTags = (tags: unknown): string => {
+  if (Array.isArray(tags)) return tags.map(tag => String(tag)).join(', ') || '—'
+  return stringify(tags)
+}
+
+const parseTags = (value: string): string[] => value
+  .split(',')
+  .map(tag => tag.trim())
+  .filter(Boolean)
+
+const feedName = (feedId: number): string => feeds.value.find(feed => feed.feed_id === feedId)?.name || `#${feedId}`
+
+const statusType = (status: string) => {
+  if (status === 'RECOGNIZED') return 'success'
+  if (status === 'RECOGNITION_FAILED') return 'danger'
+  if (status === 'RECOGNIZING') return 'warning'
+  return 'info'
+}
+
+const fetchFeeds = async () => {
+  feedsLoading.value = true
+  try {
+    const response = await axios.get<RssFeed[]>('/api/rss/feeds')
+    feeds.value = response.data || []
+    initialError.value = ''
+  } catch (error) {
+    feeds.value = []
+    initialError.value = getErrorMessage(error, '加载 RSS 订阅失败')
+    ElMessage.error(initialError.value)
+  } finally {
+    feedsLoading.value = false
+  }
+}
+
+const fetchQbConfigs = async () => {
+  try {
+    const response = await axios.get<QbConfig[]>('/api/qb/configs')
+    qbConfigs.value = response.data || []
+  } catch (error) {
+    qbConfigs.value = []
+    ElMessage.error(getErrorMessage(error, '加载 qB 实例失败'))
+  }
+}
+
+const fetchItems = async () => {
+  itemsLoading.value = true
+  try {
+    const params: Record<string, string | number> = { page: page.value, page_size: pageSize.value }
+    if (filters.feed_id) params.feed_id = filters.feed_id
+    if (filters.status) params.status = filters.status
+    if (filters.media_type) params.media_type = filters.media_type
+    if (filters.keyword.trim()) params.keyword = filters.keyword.trim()
+    const response = await axios.get<PaginatedResponse<RssItem>>('/api/rss/items', { params })
+    items.value = response.data.items || []
+    total.value = response.data.total || 0
+    initialError.value = ''
+  } catch (error) {
+    items.value = []
+    total.value = 0
+    initialError.value = getErrorMessage(error, '加载 RSS 条目失败')
+    ElMessage.error(initialError.value)
+  } finally {
+    itemsLoading.value = false
+  }
+}
+
+const refreshAll = async () => {
+  await Promise.all([fetchFeeds(), fetchItems(), fetchQbConfigs()])
+}
+
+const resetForm = () => {
+  Object.assign(feedForm, {
+    name: '',
+    url: '',
+    qb_config_id: '',
+    save_path: '',
+    category: '',
+    tags: '',
+    enabled: true,
+    auto_submit: false,
+  })
+  feedFormRef.value?.clearValidate()
+}
+
+const openCreate = () => {
+  editingFeed.value = null
+  resetForm()
+  dialogVisible.value = true
+}
+
+const openEdit = (feed: RssFeed) => {
+  editingFeed.value = feed
+  Object.assign(feedForm, {
+    name: feed.name,
+    url: '',
+    qb_config_id: feed.qb_config_id || '',
+    save_path: feed.save_path,
+    category: feed.category || '',
+    tags: Array.isArray(feed.tags) ? feed.tags.join(', ') : '',
+    enabled: feed.enabled,
+    auto_submit: false,
+  })
+  dialogVisible.value = true
+}
+
+const saveFeed = async () => {
+  if (!feedFormRef.value || !(await feedFormRef.value.validate().catch(() => false))) return
+  savingFeed.value = true
+  const payload = {
+    name: feedForm.name.trim(),
+    url: feedForm.url.trim(),
+    qb_config_id: feedForm.qb_config_id || null,
+    save_path: feedForm.save_path.trim(),
+    category: feedForm.category.trim() || null,
+    tags: parseTags(feedForm.tags),
+    filter_rules: editingFeed.value?.filter_rules ?? null,
+    enabled: feedForm.enabled,
+    auto_submit: feedForm.auto_submit,
+  }
+  try {
+    if (editingFeed.value) {
+      await axios.put(`/api/rss/feeds/${editingFeed.value.feed_id}`, payload)
+      ElMessage.success('RSS 订阅已更新')
+    } else {
+      await axios.post('/api/rss/feeds', payload)
+      ElMessage.success('RSS 订阅已创建')
+    }
+    dialogVisible.value = false
+    await fetchFeeds()
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '保存 RSS 订阅失败'))
+  } finally {
+    savingFeed.value = false
+  }
+}
+
+const deleteFeed = async (feed: RssFeed) => {
+  try {
+    await ElMessageBox.confirm(`确定删除订阅“${feed.name}”吗？已有条目会保留。`, '删除 RSS 订阅', {
+      type: 'warning',
+      confirmButtonText: '删除',
+      cancelButtonText: '取消',
+    })
+    await axios.delete(`/api/rss/feeds/${feed.feed_id}`)
+    ElMessage.success('RSS 订阅已删除')
+    if (filters.feed_id === String(feed.feed_id)) filters.feed_id = ''
+    await Promise.all([fetchFeeds(), fetchItems()])
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') ElMessage.error(getErrorMessage(error, '删除失败'))
+  }
+}
+
+const pollFeed = async (feed: RssFeed) => {
+  pollLoadingId.value = feed.feed_id
+  try {
+    const response = await axios.post<PollResult>(`/api/rss/feeds/${feed.feed_id}/poll`)
+    const result = response.data
+    const summary = `获取 ${result.fetched}，新增 ${result.created}，识别 ${result.recognized}，失败 ${result.recognition_failed}，跳过 ${result.skipped}`
+    result.errors.length ? ElMessage.warning(`轮询完成：${summary}`) : ElMessage.success(`轮询完成：${summary}`)
+    await Promise.all([fetchFeeds(), fetchItems()])
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '测试/手动轮询失败'))
+  } finally {
+    pollLoadingId.value = null
+  }
+}
+
+const applyFilters = () => {
+  page.value = 1
+  fetchItems()
+}
+
+const resetFilters = () => {
+  Object.assign(filters, { feed_id: '', status: '', media_type: '', keyword: '' })
+  page.value = 1
+  fetchItems()
+}
+
+const openDetail = async (item: RssItem) => {
+  selectedItem.value = item
+  detailVisible.value = true
+  detailLoading.value = true
+  try {
+    const response = await axios.get<RssItem>(`/api/rss/items/${item.item_id}`)
+    selectedItem.value = response.data
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '加载条目详情失败'))
+  } finally {
+    detailLoading.value = false
+  }
+}
+
+const retryRecognition = async (item: RssItem) => {
+  recognizeLoadingId.value = item.item_id
+  try {
+    const response = await axios.post<RssItem>(`/api/rss/items/${item.item_id}/recognize`)
+    selectedItem.value = response.data
+    response.data.status === 'RECOGNIZED'
+      ? ElMessage.success('识别成功')
+      : ElMessage.warning('识别仍未成功，请查看错误摘要')
+    await fetchItems()
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '重试识别失败'))
+  } finally {
+    recognizeLoadingId.value = null
+  }
+}
+
+onMounted(refreshAll)
+</script>
+
+<template>
+  <div class="rss-page">
+    <header class="page-header">
+      <div class="title-wrap">
+        <div class="title-icon"><Rss :size="21" /></div>
+        <div>
+          <h2>RSS 下载</h2>
+          <p>订阅抓取与媒体识别预览；当前阶段不会提交到 qB</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <el-button :loading="feedsLoading || itemsLoading" @click="refreshAll">
+          <RefreshCw :size="15" />刷新
+        </el-button>
+        <el-button type="primary" @click="openCreate"><Plus :size="15" />新建订阅</el-button>
+      </div>
+    </header>
+
+    <el-alert
+      v-if="initialError"
+      class="state-alert"
+      type="error"
+      :title="initialError"
+      show-icon
+      :closable="false"
+    />
+
+    <section class="panel feed-panel" v-loading="feedsLoading">
+      <div class="panel-heading">
+        <div><h3>订阅源</h3><span>{{ feeds.length }} 个订阅</span></div>
+      </div>
+      <el-empty v-if="!feedsLoading && !feeds.length" description="暂无 RSS 订阅">
+        <el-button type="primary" @click="openCreate">创建第一个订阅</el-button>
+      </el-empty>
+      <div v-else class="feed-grid">
+        <article v-for="feed in feeds" :key="feed.feed_id" class="feed-card">
+          <div class="feed-main">
+            <div class="feed-name-row">
+              <span class="feed-name">{{ feed.name }}</span>
+              <el-tag size="small" :type="feed.enabled ? 'success' : 'info'">{{ feed.enabled ? '启用' : '停用' }}</el-tag>
+              <el-tag v-if="feed.auto_submit" size="small" type="danger">自动提交</el-tag>
+            </div>
+            <div class="feed-url">{{ safeUrlSummary(feed.url) }}</div>
+            <div class="feed-meta">
+              <span>qB：{{ qbConfigs.find(qb => qb.id === feed.qb_config_id)?.name || '未选择' }}</span>
+              <span>目录：{{ feed.save_path }}</span>
+              <span>分类：{{ feed.category || '—' }}</span>
+              <span>标签：{{ displayTags(feed.tags) }}</span>
+            </div>
+            <div class="feed-state" :class="{ error: feed.last_error }">
+              上次获取：{{ formatDate(feed.last_fetched_at) }}
+              <template v-if="feed.last_http_status"> · HTTP {{ feed.last_http_status }}</template>
+              <template v-if="feed.last_error"> · {{ stringify(feed.last_error) }}</template>
+            </div>
+          </div>
+          <div class="card-actions">
+            <el-button
+              size="small"
+              :loading="pollLoadingId === feed.feed_id"
+              @click="pollFeed(feed)"
+            ><FileSearch :size="14" />测试/轮询</el-button>
+            <el-button size="small" @click="openEdit(feed)"><Edit3 :size="14" />编辑</el-button>
+            <el-button size="small" type="danger" plain @click="deleteFeed(feed)"><Trash2 :size="14" />删除</el-button>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section class="panel item-panel">
+      <div class="panel-heading item-heading">
+        <div><h3>条目预览</h3><span>共 {{ total }} 条</span></div>
+        <div class="filters">
+          <el-select v-model="filters.feed_id" clearable placeholder="全部订阅" @change="applyFilters">
+            <el-option v-for="feed in feeds" :key="feed.feed_id" :label="feed.name" :value="String(feed.feed_id)" />
+          </el-select>
+          <el-select v-model="filters.status" clearable placeholder="全部状态" @change="applyFilters">
+            <el-option label="待识别" value="DISCOVERED" />
+            <el-option label="识别中" value="RECOGNIZING" />
+            <el-option label="已识别" value="RECOGNIZED" />
+            <el-option label="识别失败" value="RECOGNITION_FAILED" />
+          </el-select>
+          <el-select v-model="filters.media_type" clearable placeholder="全部媒体类型" @change="applyFilters">
+            <el-option label="电影" value="电影" />
+            <el-option label="电视剧" value="电视剧" />
+            <el-option label="纪录片" value="纪录片" />
+            <el-option label="动漫" value="动漫" />
+          </el-select>
+          <el-input v-model="filters.keyword" clearable placeholder="搜索原标题" @keyup.enter="applyFilters">
+            <template #prefix><Search :size="14" /></template>
+          </el-input>
+          <el-button @click="applyFilters">筛选</el-button>
+          <el-button text @click="resetFilters">重置</el-button>
+        </div>
+      </div>
+
+      <el-table v-loading="itemsLoading" :data="items" class="rss-table" empty-text="没有符合条件的 RSS 条目" @row-click="openDetail">
+        <el-table-column prop="title" label="原标题" min-width="220" show-overflow-tooltip />
+        <el-table-column label="来源" width="130">
+          <template #default="{ row }">{{ feedName(row.feed_id) }}</template>
+        </el-table-column>
+        <el-table-column label="发布时间" width="168">
+          <template #default="{ row }">{{ formatDate(row.published_at) }}</template>
+        </el-table-column>
+        <el-table-column label="识别状态" width="105">
+          <template #default="{ row }"><el-tag size="small" :type="statusType(row.status)">{{ row.status }}</el-tag></template>
+        </el-table-column>
+        <el-table-column label="媒体信息" min-width="240">
+          <template #default="{ row }">
+            <div v-if="row.recognition_data" class="media-cell">
+              <strong>{{ row.recognition_data.tmdb_name || row.recognition_data.title || '—' }}</strong>
+              <span>{{ row.recognition_data.media_type || '—' }} · {{ row.recognition_data.year || '年份未知' }} · TMDB {{ row.recognition_data.tmdb_id || '—' }}</span>
+              <span v-if="row.recognition_data.season || row.recognition_data.episodes?.length">
+                S{{ row.recognition_data.season ?? '—' }} · 集 {{ row.recognition_data.episodes?.join(', ') || '—' }}
+              </span>
+            </div>
+            <span v-else class="muted">—</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="decision" label="决策" width="100" />
+        <el-table-column label="qB Hash" width="130" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.qb_hash || '—' }}</template>
+        </el-table-column>
+        <el-table-column label="错误摘要" min-width="180" show-overflow-tooltip>
+          <template #default="{ row }"><span class="error-text">{{ stringify(row.last_error) }}</span></template>
+        </el-table-column>
+        <el-table-column label="操作" fixed="right" width="92">
+          <template #default="{ row }"><el-button link type="primary" @click.stop="openDetail(row)">查看详情</el-button></template>
+        </el-table-column>
+      </el-table>
+
+      <div v-if="total" class="pagination-wrap">
+        <el-pagination
+          v-model:current-page="page"
+          v-model:page-size="pageSize"
+          :total="total"
+          :page-sizes="[20, 50, 100, 200]"
+          layout="total, sizes, prev, pager, next"
+          @current-change="fetchItems"
+          @size-change="applyFilters"
+        />
+      </div>
+    </section>
+
+    <el-dialog v-model="dialogVisible" :title="editingFeed ? '编辑 RSS 订阅' : '新建 RSS 订阅'" width="min(620px, 94vw)">
+      <el-form ref="feedFormRef" :model="feedForm" :rules="feedRules" label-position="top">
+        <div class="form-grid">
+          <el-form-item label="订阅名称" prop="name"><el-input v-model="feedForm.name" /></el-form-item>
+          <el-form-item label="启用状态"><el-switch v-model="feedForm.enabled" /></el-form-item>
+        </div>
+        <el-form-item label="RSS 地址" prop="url">
+          <el-input v-model="feedForm.url" type="password" show-password placeholder="粘贴完整 RSS 地址；凭证不会在页面回显" />
+          <div v-if="editingFeed" class="field-hint">为避免覆盖已保存的密钥，编辑时需要重新粘贴完整 RSS 地址。</div>
+        </el-form-item>
+        <div class="form-grid">
+          <el-form-item label="qB 实例">
+            <el-select v-model="feedForm.qb_config_id" clearable placeholder="选择启用中的 qB 实例">
+              <el-option v-for="config in activeQbConfigs" :key="config.id" :label="config.name" :value="config.id" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="保存路径" prop="save_path"><el-input v-model="feedForm.save_path" /></el-form-item>
+          <el-form-item label="分类"><el-input v-model="feedForm.category" /></el-form-item>
+          <el-form-item label="标签"><el-input v-model="feedForm.tags" placeholder="多个标签用英文逗号分隔" /></el-form-item>
+        </div>
+        <el-form-item label="自动提交">
+          <div class="warning-switch">
+            <el-switch v-model="feedForm.auto_submit" />
+            <span>开启后会产生 qB 下载</span>
+          </div>
+          <div class="field-hint">首阶段后端会强制保持关闭，此开关仅用于明确展示风险。</div>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="dialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="savingFeed" @click="saveFeed">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <el-drawer v-model="detailVisible" title="RSS 条目详情" size="min(680px, 96vw)">
+      <div v-loading="detailLoading" class="detail-content" v-if="selectedItem">
+        <div class="detail-actions">
+          <el-tag :type="statusType(selectedItem.status)">{{ selectedItem.status }}</el-tag>
+          <el-button
+            type="primary"
+            :loading="recognizeLoadingId === selectedItem.item_id"
+            @click="retryRecognition(selectedItem)"
+          >重试识别</el-button>
+        </div>
+        <el-descriptions :column="1" border>
+          <el-descriptions-item label="原标题">{{ selectedItem.title || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="来源">{{ feedName(selectedItem.feed_id) }}</el-descriptions-item>
+          <el-descriptions-item label="发布时间">{{ formatDate(selectedItem.published_at) }}</el-descriptions-item>
+          <el-descriptions-item label="下载地址">{{ safeUrlSummary(selectedItem.download_url) }}</el-descriptions-item>
+          <el-descriptions-item label="GUID">{{ safeUrlSummary(selectedItem.guid) }}</el-descriptions-item>
+          <el-descriptions-item label="决策">{{ selectedItem.decision }}</el-descriptions-item>
+          <el-descriptions-item label="决策原因">{{ stringify(selectedItem.decision_reason) }}</el-descriptions-item>
+          <el-descriptions-item label="qB Hash">{{ selectedItem.qb_hash || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="错误摘要"><span class="error-text">{{ stringify(selectedItem.last_error) }}</span></el-descriptions-item>
+        </el-descriptions>
+        <div class="detail-section">
+          <h4>原始 RSS 字段（已遮罩）</h4>
+          <pre>{{ stringify(selectedItem.raw_data) }}</pre>
+        </div>
+        <div class="detail-section">
+          <h4>标准化 MP 数据</h4>
+          <pre>{{ stringify(selectedItem.recognition_data) }}</pre>
+        </div>
+      </div>
+    </el-drawer>
+  </div>
+</template>
+
+<style scoped>
+.rss-page { min-height: calc(100vh - 96px); padding: 14px 20px 36px; color: #e2e8f0; }
+.page-header, .panel-heading, .feed-name-row, .card-actions, .detail-actions, .warning-switch { display: flex; align-items: center; }
+.page-header { justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+.title-wrap { display: flex; align-items: center; gap: 13px; }
+.title-icon { display: grid; place-items: center; width: 42px; height: 42px; border: 1px solid rgba(59,130,246,.35); border-radius: 12px; color: #60a5fa; background: rgba(59,130,246,.12); box-shadow: 0 0 20px rgba(59,130,246,.13); }
+h2, h3, h4, p { margin: 0; }
+h2 { font-size: 17px; color: #fff; }
+.title-wrap p, .panel-heading span { margin-top: 3px; font-size: 12px; color: #64748b; }
+.header-actions { display: flex; gap: 8px; }
+.header-actions :deep(.el-button) svg, .card-actions :deep(.el-button) svg { margin-right: 5px; }
+.state-alert { margin-bottom: 14px; }
+.panel { overflow: hidden; margin-bottom: 16px; border: 1px solid rgba(148,163,184,.12); border-radius: 14px; background: rgba(15,23,42,.72); box-shadow: 0 10px 35px rgba(2,6,23,.2); }
+.panel-heading { justify-content: space-between; gap: 14px; padding: 14px 16px; border-bottom: 1px solid rgba(148,163,184,.1); }
+.panel-heading h3 { font-size: 14px; color: #f8fafc; }
+.feed-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 10px; padding: 12px; }
+.feed-card { display: flex; flex-direction: column; justify-content: space-between; gap: 14px; min-width: 0; padding: 14px; border: 1px solid rgba(148,163,184,.12); border-radius: 11px; background: rgba(255,255,255,.025); }
+.feed-name-row { gap: 8px; }
+.feed-name { font-weight: 700; color: #f8fafc; }
+.feed-url { overflow: hidden; margin-top: 7px; color: #94a3b8; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; text-overflow: ellipsis; white-space: nowrap; }
+.feed-meta { display: flex; flex-wrap: wrap; gap: 5px 14px; margin-top: 10px; font-size: 12px; color: #94a3b8; }
+.feed-state { margin-top: 9px; font-size: 12px; color: #64748b; }
+.feed-state.error, .error-text { color: #f87171; }
+.card-actions { justify-content: flex-end; flex-wrap: wrap; }
+.item-heading { align-items: flex-start; }
+.filters { display: flex; flex: 1; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.filters :deep(.el-select) { width: 145px; }
+.filters :deep(.el-input) { width: 180px; }
+.rss-table { --el-table-bg-color: transparent; --el-table-tr-bg-color: transparent; --el-table-header-bg-color: rgba(255,255,255,.035); --el-table-border-color: rgba(148,163,184,.1); --el-table-text-color: #cbd5e1; --el-table-header-text-color: #94a3b8; --el-table-row-hover-bg-color: rgba(59,130,246,.08); cursor: pointer; }
+.media-cell { display: flex; flex-direction: column; gap: 3px; }
+.media-cell strong { color: #e2e8f0; }
+.media-cell span, .muted { font-size: 12px; color: #64748b; }
+.pagination-wrap { display: flex; justify-content: flex-end; padding: 14px 16px; }
+.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
+.field-hint { margin-top: 6px; font-size: 12px; color: #64748b; }
+.warning-switch { gap: 10px; color: #f59e0b; font-weight: 600; }
+.detail-content { min-height: 280px; }
+.detail-actions { justify-content: space-between; margin-bottom: 16px; }
+.detail-section { margin-top: 18px; }
+.detail-section h4 { margin-bottom: 8px; color: #cbd5e1; }
+pre { overflow: auto; max-height: 320px; margin: 0; padding: 13px; border: 1px solid rgba(148,163,184,.12); border-radius: 9px; background: #020617; color: #94a3b8; font: 12px/1.65 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+:deep(.el-dialog), :deep(.el-drawer) { --el-dialog-bg-color: #0f172a; --el-drawer-bg-color: #0f172a; color: #cbd5e1; }
+:deep(.el-dialog__title), :deep(.el-drawer__title), :deep(.el-form-item__label), :deep(.el-descriptions__label) { color: #e2e8f0 !important; }
+:deep(.el-descriptions__body), :deep(.el-descriptions__cell) { background: rgba(15,23,42,.75) !important; color: #cbd5e1 !important; }
+@media (max-width: 900px) {
+  .rss-page { padding-inline: 12px; }
+  .page-header, .item-heading { align-items: stretch; flex-direction: column; }
+  .header-actions, .filters { justify-content: flex-start; }
+  .feed-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 600px) {
+  .form-grid { grid-template-columns: 1fr; }
+  .filters :deep(.el-select), .filters :deep(.el-input) { width: 100%; }
+}
+</style>
