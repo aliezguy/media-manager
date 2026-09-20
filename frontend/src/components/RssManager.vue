@@ -97,7 +97,8 @@ const items = ref<RssItem[]>([])
 const qbConfigs = ref<QbConfig[]>([])
 const feedsLoading = ref(false)
 const itemsLoading = ref(false)
-const initialError = ref('')
+const feedsError = ref('')
+const itemsError = ref('')
 const pollLoadingId = ref<number | null>(null)
 const recognizeLoadingId = ref<number | null>(null)
 
@@ -138,6 +139,24 @@ const feedRules: FormRules<FeedForm> = {
 
 const activeQbConfigs = computed(() => qbConfigs.value.filter(config => config.active !== false))
 
+// 后端按 recognition_data.media_type 精确匹配，因此 value 必须保留 MP 的原始值。
+const MEDIA_TYPE_OPTIONS = [
+  { label: '电视剧', value: '电视剧' },
+  { label: '电影', value: '电影' },
+  { label: '综艺', value: '综艺' },
+  { label: '纪录片', value: '纪录片' },
+  { label: '动漫', value: '动漫' },
+  { label: '电视（tv）', value: 'tv' },
+  { label: '电影（movie）', value: 'movie' },
+  { label: '剧集（series）', value: 'series' },
+  { label: '动画（anime）', value: 'anime' },
+] as const satisfies ReadonlyArray<{ label: string; value: string }>
+
+const mediaTypeLabel = (value: string | null | undefined): string => {
+  if (!value) return '—'
+  return MEDIA_TYPE_OPTIONS.find(option => option.value === value)?.label || value
+}
+
 const getErrorMessage = (error: unknown, fallback: string): string => {
   if (axios.isAxiosError(error)) {
     const detail = error.response?.data?.detail
@@ -168,6 +187,23 @@ const stringify = (value: unknown): string => {
   return typeof value === 'string' ? value : JSON.stringify(value, null, 2)
 }
 
+const SENSITIVE_KEY_RE = /^(?:passkey|token|accesstoken|password|apikey|authorization)$/i
+const SENSITIVE_QUERY_RE = /([?&](?:passkey|token|access_token|password|apikey|api_key|authorization)=)[^&#\s]*/gi
+
+const sanitizeForDisplay = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(sanitizeForDisplay)
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => {
+      const normalizedKey = key.replace(/[_-]/g, '')
+      return [key, SENSITIVE_KEY_RE.test(normalizedKey) ? '***' : sanitizeForDisplay(item)]
+    }))
+  }
+  if (typeof value === 'string') return value.replace(SENSITIVE_QUERY_RE, '$1***')
+  return value
+}
+
+const safeStringify = (value: unknown): string => stringify(sanitizeForDisplay(value))
+
 const displayTags = (tags: unknown): string => {
   if (Array.isArray(tags)) return tags.map(tag => String(tag)).join(', ') || '—'
   return stringify(tags)
@@ -192,11 +228,11 @@ const fetchFeeds = async () => {
   try {
     const response = await axios.get<RssFeed[]>('/api/rss/feeds')
     feeds.value = response.data || []
-    initialError.value = ''
+    feedsError.value = ''
   } catch (error) {
     feeds.value = []
-    initialError.value = getErrorMessage(error, '加载 RSS 订阅失败')
-    ElMessage.error(initialError.value)
+    feedsError.value = getErrorMessage(error, '加载 RSS 订阅失败')
+    ElMessage.error(feedsError.value)
   } finally {
     feedsLoading.value = false
   }
@@ -223,12 +259,12 @@ const fetchItems = async () => {
     const response = await axios.get<PaginatedResponse<RssItem>>('/api/rss/items', { params })
     items.value = response.data.items || []
     total.value = response.data.total || 0
-    initialError.value = ''
+    itemsError.value = ''
   } catch (error) {
     items.value = []
     total.value = 0
-    initialError.value = getErrorMessage(error, '加载 RSS 条目失败')
-    ElMessage.error(initialError.value)
+    itemsError.value = getErrorMessage(error, '加载 RSS 条目失败')
+    ElMessage.error(itemsError.value)
   } finally {
     itemsLoading.value = false
   }
@@ -398,10 +434,18 @@ onMounted(refreshAll)
     </header>
 
     <el-alert
-      v-if="initialError"
+      v-if="feedsError"
       class="state-alert"
       type="error"
-      :title="initialError"
+      :title="feedsError"
+      show-icon
+      :closable="false"
+    />
+    <el-alert
+      v-if="itemsError"
+      class="state-alert"
+      type="error"
+      :title="itemsError"
       show-icon
       :closable="false"
     />
@@ -460,11 +504,8 @@ onMounted(refreshAll)
             <el-option label="已识别" value="RECOGNIZED" />
             <el-option label="识别失败" value="RECOGNITION_FAILED" />
           </el-select>
-          <el-select v-model="filters.media_type" clearable placeholder="全部媒体类型" @change="applyFilters">
-            <el-option label="电影" value="电影" />
-            <el-option label="电视剧" value="电视剧" />
-            <el-option label="纪录片" value="纪录片" />
-            <el-option label="动漫" value="动漫" />
+          <el-select v-model="filters.media_type" clearable filterable allow-create placeholder="全部媒体类型" @change="applyFilters">
+            <el-option v-for="option in MEDIA_TYPE_OPTIONS" :key="option.value" :label="option.label" :value="option.value" />
           </el-select>
           <el-input v-model="filters.keyword" clearable placeholder="搜索原标题" @keyup.enter="applyFilters">
             <template #prefix><Search :size="14" /></template>
@@ -489,7 +530,7 @@ onMounted(refreshAll)
           <template #default="{ row }">
             <div v-if="row.recognition_data" class="media-cell">
               <strong>{{ row.recognition_data.tmdb_name || row.recognition_data.title || '—' }}</strong>
-              <span>{{ row.recognition_data.media_type || '—' }} · {{ row.recognition_data.year || '年份未知' }} · TMDB {{ row.recognition_data.tmdb_id || '—' }}</span>
+              <span>{{ mediaTypeLabel(row.recognition_data.media_type) }} · {{ row.recognition_data.year || '年份未知' }} · TMDB {{ row.recognition_data.tmdb_id || '—' }}</span>
               <span v-if="row.recognition_data.season || row.recognition_data.episodes?.length">
                 S{{ row.recognition_data.season ?? '—' }} · 集 {{ row.recognition_data.episodes?.join(', ') || '—' }}
               </span>
@@ -579,11 +620,11 @@ onMounted(refreshAll)
         </el-descriptions>
         <div class="detail-section">
           <h4>原始 RSS 字段（已遮罩）</h4>
-          <pre>{{ stringify(selectedItem.raw_data) }}</pre>
+          <pre>{{ safeStringify(selectedItem.raw_data) }}</pre>
         </div>
         <div class="detail-section">
           <h4>标准化 MP 数据</h4>
-          <pre>{{ stringify(selectedItem.recognition_data) }}</pre>
+          <pre>{{ safeStringify(selectedItem.recognition_data) }}</pre>
         </div>
       </div>
     </el-drawer>
