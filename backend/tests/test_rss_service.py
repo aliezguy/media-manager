@@ -1,0 +1,246 @@
+"""RSS/Atom parsing, safe diagnostics, and idempotent persistence tests."""
+import os
+import sys
+from datetime import datetime
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import pytest
+import requests
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from database import Base
+from models import RssFeed, RssItem
+from services import rss_service
+
+
+RSS_DOCUMENT = b"""<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>Tracker</title>
+  <item>
+    <guid>rss-guid-1</guid><title>Magnet release</title>
+    <pubDate>Sat, 20 Sep 2025 08:30:00 GMT</pubDate>
+    <link>https://tracker.test/details/1</link>
+    <enclosure url="https://tracker.test/file.torrent?passkey=enclosure-secret" type="application/x-bittorrent" />
+    <link>magnet:?xt=urn:btih:ABCDEF&amp;dn=Release</link>
+  </item>
+  <item>
+    <guid>rss-guid-2</guid><title>Enclosure release</title>
+    <link>https://tracker.test/details/2</link>
+    <enclosure url="https://tracker.test/file.torrent?passkey=download-secret" type="application/x-bittorrent" />
+  </item>
+  <item>
+    <title>Ordinary link release</title>
+    <link>https://tracker.test/download?id=3</link>
+  </item>
+  <item><guid>skip-no-title</guid><link>https://tracker.test/download?id=4&amp;passkey=hidden</link></item>
+  <item><guid>skip-no-link</guid><title>No link</title></item>
+</channel></rss>"""
+
+
+ATOM_DOCUMENT = b"""<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Atom Tracker</title>
+  <entry>
+    <id>tag:tracker.test,2025:item-1</id><title>Atom release</title>
+    <updated>2025-09-20T08:30:00Z</updated>
+    <link rel="alternate" href="https://tracker.test/details/atom" />
+    <link rel="enclosure" type="application/x-bittorrent" href="https://tracker.test/atom.torrent?token=secret" />
+  </entry>
+</feed>"""
+
+
+class FakeResponse:
+    def __init__(self, status_code=200, content=b"", headers=None, text=None):
+        self.status_code = status_code
+        self.content = content
+        self.headers = headers or {}
+        self.text = text if text is not None else content.decode("utf-8", errors="replace")
+
+
+@pytest.fixture
+def db_session():
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(bind=engine)
+    session = sessionmaker(bind=engine)()
+    try:
+        yield session
+    finally:
+        session.close()
+        engine.dispose()
+
+
+def _feed(db_session, **values):
+    feed = RssFeed(name="Tracker", url="https://tracker.test/rss?passkey=feed-secret", **values)
+    db_session.add(feed)
+    db_session.commit()
+    return feed
+
+
+def test_parse_rss_selects_magnet_then_torrent_enclosure_then_link():
+    entries = rss_service.parse_feed_document(RSS_DOCUMENT)
+
+    assert [entry["download_url"] for entry in entries[:3]] == [
+        "magnet:?xt=urn:btih:ABCDEF&dn=Release",
+        "https://tracker.test/file.torrent?passkey=download-secret",
+        "https://tracker.test/download?id=3",
+    ]
+    assert entries[0]["guid"] == "rss-guid-1"
+    assert entries[0]["published_at"] == datetime(2025, 9, 20, 8, 30)
+    assert entries[2]["guid"] is None
+
+
+def test_parse_atom_supports_id_updated_and_enclosure():
+    entry = rss_service.parse_feed_document(ATOM_DOCUMENT)[0]
+
+    assert entry["guid"] == "tag:tracker.test,2025:item-1"
+    assert entry["title"] == "Atom release"
+    assert entry["published_at"] == datetime(2025, 9, 20, 8, 30)
+    assert entry["download_url"] == "https://tracker.test/atom.torrent?token=secret"
+
+
+def test_fingerprint_without_guid_is_stable_after_whitespace_normalization():
+    published = datetime(2025, 9, 20, 8, 30)
+
+    first = rss_service.build_fingerprint(
+        None, "https://tracker.test/a.torrent?b=2&a=1", "  A   Release  ", published
+    )
+    second = rss_service.build_fingerprint(
+        "", "https://TRACKER.test/a.torrent?a=1&b=2", "A Release", published
+    )
+
+    assert first == second
+    assert len(first) == 64
+    assert rss_service.build_fingerprint("guid-1", "ignored", "ignored", None) == \
+        rss_service.build_fingerprint("guid-1", "different", "different", published)
+
+
+def test_redact_url_masks_sensitive_query_and_json_values():
+    value = (
+        'request https://tracker.test/rss?passkey=abc&token=def&ok=1 '
+        '{"password":"pw","apikey":"key","api_key":"key2"}'
+    )
+
+    redacted = rss_service.redact_url(value)
+
+    assert "abc" not in redacted
+    assert "def" not in redacted
+    assert "pw" not in redacted
+    assert "key2" not in redacted
+    assert "ok=1" in redacted
+    assert redacted.count("***") == 5
+
+
+def test_fetch_feed_sends_conditional_headers_and_splits_invalid_entries(monkeypatch, db_session):
+    feed = _feed(db_session, etag='"old"', last_modified="Fri, 19 Sep 2025 00:00:00 GMT")
+    observed = {}
+
+    def fake_get(url, **kwargs):
+        observed.update(url=url, **kwargs)
+        return FakeResponse(
+            200,
+            RSS_DOCUMENT,
+            {"ETag": '"new"', "Last-Modified": "Sat, 20 Sep 2025 00:00:00 GMT"},
+        )
+
+    monkeypatch.setattr(rss_service.requests, "get", fake_get)
+
+    result = rss_service.fetch_feed(feed, db_session)
+
+    assert observed == {
+        "url": feed.url,
+        "headers": {
+            "If-None-Match": '"old"',
+            "If-Modified-Since": "Fri, 19 Sep 2025 00:00:00 GMT",
+        },
+        "timeout": (5, 30),
+    }
+    assert len(result.entries) == 3
+    assert len(result.skipped) == 2
+    assert all("hidden" not in item["reason"] for item in result.skipped)
+    assert feed.last_http_status == 200
+    assert feed.etag == '"new"'
+    assert feed.last_modified == "Sat, 20 Sep 2025 00:00:00 GMT"
+    assert feed.last_fetched_at is not None
+    assert feed.last_error is None
+
+
+def test_fetch_feed_treats_304_as_successful_noop(monkeypatch, db_session):
+    feed = _feed(db_session, etag='"same"')
+    monkeypatch.setattr(
+        rss_service.requests, "get", lambda *args, **kwargs: FakeResponse(304, headers={"ETag": '"same"'})
+    )
+
+    result = rss_service.fetch_feed(feed, db_session)
+
+    assert result.entries == []
+    assert result.skipped == []
+    assert feed.last_http_status == 304
+    assert feed.last_error is None
+    assert feed.last_fetched_at is not None
+
+
+def test_fetch_feed_records_redacted_truncated_http_error(monkeypatch, db_session):
+    feed = _feed(db_session)
+    body = '{"passkey":"body-secret","token":"token-secret","detail":"' + ("x" * 5000) + '"}'
+    monkeypatch.setattr(
+        rss_service.requests, "get", lambda *args, **kwargs: FakeResponse(500, text=body)
+    )
+
+    result = rss_service.fetch_feed(feed, db_session)
+
+    assert result.entries == []
+    assert feed.last_http_status == 500
+    assert feed.last_fetched_at is not None
+    assert len(feed.last_error) <= 4096
+    assert "body-secret" not in feed.last_error
+    assert "token-secret" not in feed.last_error
+
+
+def test_fetch_feed_records_redacted_timeout(monkeypatch, db_session):
+    feed = _feed(db_session)
+
+    def raise_timeout(*args, **kwargs):
+        raise requests.Timeout("timed out token=timeout-secret")
+
+    monkeypatch.setattr(rss_service.requests, "get", raise_timeout)
+
+    result = rss_service.fetch_feed(feed, db_session)
+
+    assert result.entries == []
+    assert feed.last_http_status is None
+    assert feed.last_fetched_at is not None
+    assert "timeout-secret" not in feed.last_error
+
+
+def test_fetch_feed_records_malformed_xml_without_raising(monkeypatch, db_session):
+    feed = _feed(db_session)
+    monkeypatch.setattr(
+        rss_service.requests, "get", lambda *args, **kwargs: FakeResponse(200, b"<rss><broken>")
+    )
+
+    result = rss_service.fetch_feed(feed, db_session)
+
+    assert result.entries == []
+    assert result.skipped == []
+    assert feed.last_http_status == 200
+    assert feed.last_error
+    assert len(feed.last_error) <= 4096
+
+
+def test_upsert_is_idempotent_and_preserves_existing_decision_and_qb_hash(db_session):
+    feed = _feed(db_session)
+    parsed = rss_service.parse_feed_document(RSS_DOCUMENT)
+    entries = [parsed[0], parsed[2]]
+
+    first = rss_service.upsert_entries(db_session, feed, entries)
+    first[0].decision = "approve"
+    first[0].qb_hash = "existing-qb-hash"
+    db_session.commit()
+    second = rss_service.upsert_entries(db_session, feed, entries)
+
+    assert len(first) == 2
+    assert [item.id for item in second] == [item.id for item in first]
+    assert db_session.query(RssItem).count() == 2
+    assert second[0].decision == "approve"
+    assert second[0].qb_hash == "existing-qb-hash"

@@ -1,0 +1,271 @@
+"""RSS/Atom fetching and idempotent item persistence."""
+from __future__ import annotations
+
+import calendar
+import hashlib
+import json
+import re
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Any
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+import feedparser
+import requests
+from sqlalchemy import and_
+from sqlalchemy.orm import Session
+
+from models import RssFeed, RssItem
+
+
+_ERROR_LIMIT = 4096
+_SENSITIVE_KEY = r"(?:passkey|token|password|apikey|api_key)"
+_QUERY_SECRET_RE = re.compile(rf"(?i)({_SENSITIVE_KEY})(\s*=\s*)([^&\s]+)")
+_JSON_SECRET_RE = re.compile(
+    rf'''(?i)(["']{_SENSITIVE_KEY}["']\s*:\s*["'])(.*?)(["'])'''
+)
+
+
+@dataclass
+class FetchResult:
+    entries: list[dict[str, Any]] = field(default_factory=list)
+    skipped: list[dict[str, str]] = field(default_factory=list)
+
+
+def redact_url(value: str) -> str:
+    """Mask known credentials in URLs and JSON-like diagnostic text."""
+    text = str(value or "")
+    text = _QUERY_SECRET_RE.sub(lambda match: f"{match.group(1)}{match.group(2)}***", text)
+    return _JSON_SECRET_RE.sub(
+        lambda match: f"{match.group(1)}***{match.group(3)}", text
+    )
+
+
+def _usable_url(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    candidate = value.strip()
+    if not candidate:
+        return None
+    scheme = urlsplit(candidate).scheme.lower()
+    return candidate if scheme in {"magnet", "http", "https"} else None
+
+
+def _entry_links(entry: Any) -> list[tuple[str, str]]:
+    links: list[tuple[str, str]] = []
+    for link in entry.get("links", []) or []:
+        if not hasattr(link, "get"):
+            continue
+        href = _usable_url(link.get("href") or link.get("url"))
+        if href:
+            links.append((str(link.get("rel") or "alternate").lower(), href))
+    direct = _usable_url(entry.get("link"))
+    if direct and all(href != direct for _, href in links):
+        links.append(("alternate", direct))
+    return links
+
+
+def normalize_download_url(entry: Any) -> str | None:
+    """Choose a qB-usable URL in magnet, torrent enclosure, link order."""
+    links = _entry_links(entry)
+    enclosures: list[str] = []
+    for enclosure in entry.get("enclosures", []) or []:
+        if not hasattr(enclosure, "get"):
+            continue
+        url = _usable_url(enclosure.get("href") or enclosure.get("url"))
+        if url:
+            enclosures.append(url)
+
+    candidates = [href for _, href in links] + enclosures
+    for candidate in candidates:
+        if urlsplit(candidate).scheme.lower() == "magnet":
+            return candidate
+    for candidate in enclosures + [href for rel, href in links if rel == "enclosure"]:
+        if urlsplit(candidate).path.lower().endswith(".torrent"):
+            return candidate
+    for rel, candidate in links:
+        if rel != "enclosure":
+            return candidate
+    return links[0][1] if links else None
+
+
+def _normalize_fingerprint_url(value: str | None) -> str:
+    if not value:
+        return ""
+    parsed = urlsplit(value.strip())
+    if parsed.scheme.lower() == "magnet":
+        query = urlencode(sorted(parse_qsl(parsed.query, keep_blank_values=True)))
+        return urlunsplit(("magnet", "", parsed.path, query, ""))
+    query = urlencode(sorted(parse_qsl(parsed.query, keep_blank_values=True)))
+    hostname = (parsed.hostname or "").lower()
+    if parsed.port:
+        hostname = f"{hostname}:{parsed.port}"
+    return urlunsplit((parsed.scheme.lower(), hostname, parsed.path, query, ""))
+
+
+def build_fingerprint(
+    guid: str | None,
+    download_url: str | None,
+    title: str | None,
+    published_at: datetime | None,
+) -> str:
+    """Build a stable SHA-256 identity, preferring an explicit feed GUID."""
+    normalized_guid = str(guid or "").strip()
+    if normalized_guid:
+        source = f"guid\n{normalized_guid}"
+    else:
+        normalized_title = " ".join(str(title or "").split()).casefold()
+        published = published_at.isoformat() if published_at else ""
+        source = "\n".join(
+            ("fallback", _normalize_fingerprint_url(download_url), normalized_title, published)
+        )
+    return hashlib.sha256(source.encode("utf-8")).hexdigest()
+
+
+def _published_at(entry: Any) -> datetime | None:
+    parsed = entry.get("published_parsed") or entry.get("updated_parsed")
+    if not parsed:
+        return None
+    try:
+        return datetime.fromtimestamp(calendar.timegm(parsed), timezone.utc).replace(tzinfo=None)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _raw_entry(entry: Any) -> dict[str, Any]:
+    enclosures = []
+    for enclosure in entry.get("enclosures", []) or []:
+        if hasattr(enclosure, "get"):
+            enclosures.append(
+                {
+                    "url": enclosure.get("href") or enclosure.get("url"),
+                    "type": enclosure.get("type"),
+                }
+            )
+    return {
+        "guid": entry.get("id") or entry.get("guid"),
+        "title": entry.get("title"),
+        "published": entry.get("published") or entry.get("updated"),
+        "link": entry.get("link"),
+        "enclosures": enclosures,
+    }
+
+
+def parse_feed_document(content: bytes) -> list[dict[str, Any]]:
+    """Parse RSS or Atom bytes into a common entry representation."""
+    parsed = feedparser.parse(content)
+    if parsed.bozo and not parsed.entries:
+        raise ValueError(f"RSS parse error: {redact_url(str(parsed.bozo_exception))}")
+
+    result: list[dict[str, Any]] = []
+    for entry in parsed.entries:
+        title = " ".join(str(entry.get("title") or "").split()) or None
+        download_url = normalize_download_url(entry)
+        item = {
+            "guid": str(entry.get("id") or entry.get("guid") or "").strip() or None,
+            "title": title,
+            "published_at": _published_at(entry),
+            "download_url": download_url,
+            "raw_data": _raw_entry(entry),
+        }
+        if not title:
+            item["skip_reason"] = redact_url(
+                f"missing title for {download_url or item['guid'] or 'unknown entry'}"
+            )
+        elif not download_url:
+            item["skip_reason"] = redact_url(f"missing usable link for {title}")
+        result.append(item)
+    return result
+
+
+def _safe_error(value: Any) -> str:
+    if isinstance(value, (dict, list)):
+        value = json.dumps(value, ensure_ascii=False)
+    return redact_url(str(value or ""))[:_ERROR_LIMIT]
+
+
+def fetch_feed(feed: RssFeed, db: Session) -> FetchResult:
+    """Fetch one feed, persist fetch metadata, and return valid/skipped entries."""
+    headers = {}
+    if feed.etag:
+        headers["If-None-Match"] = feed.etag
+    if feed.last_modified:
+        headers["If-Modified-Since"] = feed.last_modified
+
+    feed.last_fetched_at = datetime.now()
+    try:
+        response = requests.get(feed.url, headers=headers, timeout=(5, 30))
+        feed.last_http_status = response.status_code
+        if response.headers.get("ETag"):
+            feed.etag = response.headers["ETag"]
+        if response.headers.get("Last-Modified"):
+            feed.last_modified = response.headers["Last-Modified"]
+
+        if response.status_code == 304:
+            feed.last_error = None
+            db.commit()
+            return FetchResult()
+        if not 200 <= response.status_code < 300:
+            feed.last_error = _safe_error(
+                f"HTTP {response.status_code}: {response.text[:_ERROR_LIMIT]}"
+            )
+            db.commit()
+            return FetchResult()
+
+        parsed_entries = parse_feed_document(response.content)
+        valid = []
+        skipped = []
+        for entry in parsed_entries:
+            reason = entry.pop("skip_reason", None)
+            if reason:
+                skipped.append({"reason": _safe_error(reason)})
+            else:
+                valid.append(entry)
+        feed.last_error = None
+        db.commit()
+        return FetchResult(entries=valid, skipped=skipped)
+    except requests.RequestException as exc:
+        feed.last_http_status = None
+        feed.last_error = _safe_error(exc)
+    except Exception as exc:
+        feed.last_error = _safe_error(exc)
+    db.commit()
+    return FetchResult()
+
+
+def upsert_entries(
+    db: Session, feed: RssFeed, entries: list[dict[str, Any]]
+) -> list[RssItem]:
+    """Insert new feed entries and return existing rows unchanged on repeats."""
+    items: list[RssItem] = []
+    for entry in entries:
+        guid = str(entry.get("guid") or "").strip() or None
+        fingerprint = build_fingerprint(
+            guid,
+            entry.get("download_url"),
+            entry.get("title"),
+            entry.get("published_at"),
+        )
+        item = None
+        if guid:
+            item = db.query(RssItem).filter(
+                and_(RssItem.feed_id == feed.id, RssItem.guid == guid)
+            ).first()
+        if item is None:
+            item = db.query(RssItem).filter(
+                and_(RssItem.feed_id == feed.id, RssItem.fingerprint == fingerprint)
+            ).first()
+        if item is None:
+            item = RssItem(
+                feed_id=feed.id,
+                guid=guid,
+                fingerprint=fingerprint,
+                title=entry.get("title"),
+                download_url=entry.get("download_url"),
+                published_at=entry.get("published_at"),
+                raw_data=entry.get("raw_data"),
+            )
+            db.add(item)
+            db.flush()
+        items.append(item)
+    return items
