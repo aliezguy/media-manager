@@ -282,6 +282,7 @@ class RssItem(Base):
     published_at = Column(DateTime)
     raw_data = Column(JSON)
     recognition_data = Column(JSON)
+    recognition_version = Column(Integer, nullable=False, default=0)
     status = Column(String(64), nullable=False, default="DISCOVERED")
     decision = Column(String(32), nullable=False, default="pending")
     decision_reason = Column(Text)

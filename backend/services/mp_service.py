@@ -220,8 +220,12 @@ def get_subscription(sub_id):
 _RESPONSE_BODY_LIMIT = 4096
 _TRUNCATION_MARKER = "...[TRUNCATED]"
 _SENSITIVE_RESPONSE_KEYS = {
-    "token", "access_token", "password", "cookie",
-    "api_key", "apikey", "authorization", "passkey",
+    "token", "access_token", "accessToken", "password", "cookie",
+    "api_key", "api-key", "apikey", "authorization", "passkey",
+}
+_NORMALIZED_SENSITIVE_RESPONSE_KEYS = {
+    key.casefold().replace("_", "").replace("-", "")
+    for key in _SENSITIVE_RESPONSE_KEYS
 }
 
 
@@ -239,7 +243,9 @@ class WashSubscriptionResult:
 def _redact_json_value(value: Any) -> Any:
     if isinstance(value, dict):
         return {
-            key: "[REDACTED]" if str(key).lower() in _SENSITIVE_RESPONSE_KEYS
+            key: "[REDACTED]"
+            if str(key).casefold().replace("_", "").replace("-", "")
+            in _NORMALIZED_SENSITIVE_RESPONSE_KEYS
             else _redact_json_value(item)
             for key, item in value.items()
         }

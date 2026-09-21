@@ -158,6 +158,14 @@ def evaluate_item(item: Any, rules: Any) -> dict[str, str]:
     if not any(normalized[key] for key in _ARRAY_RULE_KEYS):
         return {"decision": "pending", "reason": "未配置筛选条件"}
 
+    def result(decision: str, reason: str) -> dict[str, str]:
+        if normalized["mode"] == "manual" and decision in {"approve", "reject"}:
+            return {
+                "decision": "pending",
+                "reason": f"手动审核模式，规则预览：{reason}",
+            }
+        return {"decision": decision, "reason": reason}
+
     media_type = str(recognition.get("media_type") or "").strip()
     if not media_type:
         return {"decision": "pending", "reason": "媒体类型缺失，等待人工确认"}
@@ -168,25 +176,22 @@ def evaluate_item(item: Any, rules: Any) -> dict[str, str]:
     folded_title = title.casefold()
     for keyword in normalized["exclude_keywords"]:
         if keyword.casefold() in folded_title:
-            return {"decision": "reject", "reason": f"命中排除关键词：{keyword}"}
+            return result("reject", f"命中排除关键词：{keyword}")
 
     includes = normalized["include_keywords"]
     if includes and not any(keyword.casefold() in folded_title for keyword in includes):
-        return {
-            "decision": "reject",
-            "reason": f"未命中包含关键词：{'、'.join(includes)}",
-        }
+        return result("reject", f"未命中包含关键词：{'、'.join(includes)}")
 
     if normalized["media_types"] and media_type.casefold() not in {
         value.casefold() for value in normalized["media_types"]
     }:
-        return {"decision": "reject", "reason": f"媒体类型不匹配：{media_type}"}
+        return result("reject", f"媒体类型不匹配：{media_type}")
 
     year = str(recognition.get("year") or "").strip()
     if normalized["years"] and year.casefold() not in {
         value.casefold() for value in normalized["years"]
     }:
-        return {"decision": "reject", "reason": f"年份不匹配：{year or '未知'}"}
+        return result("reject", f"年份不匹配：{year or '未知'}")
 
     resolutions = _resolution_values(item, recognition)
     if normalized["resolutions"]:
@@ -195,14 +200,14 @@ def evaluate_item(item: Any, rules: Any) -> dict[str, str]:
             _resolution_key(value) for value in normalized["resolutions"]
         }
         if actual_resolution_keys.isdisjoint(expected_resolution_keys):
-            return {
-                "decision": "reject",
-                "reason": f"分辨率不匹配：{resolutions[0] if resolutions else '未知'}",
-            }
+            return result(
+                "reject",
+                f"分辨率不匹配：{resolutions[0] if resolutions else '未知'}",
+            )
 
     actual_tags = {value.casefold() for value in _tag_values(item, recognition)}
     for required_tag in normalized["required_tags"]:
         if required_tag.casefold() not in actual_tags:
-            return {"decision": "reject", "reason": f"缺少必需标签：{required_tag}"}
+            return result("reject", f"缺少必需标签：{required_tag}")
 
-    return {"decision": "approve", "reason": "符合全部筛选规则"}
+    return result("approve", "符合全部筛选规则")

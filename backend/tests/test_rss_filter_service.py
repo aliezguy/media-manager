@@ -67,7 +67,7 @@ def test_supported_tv_variety_and_documentary_match_without_requiring_season(
                 "raw": {},
             }
         ),
-        {"media_types": [media_type], "years": [2026]},
+        {"media_types": [media_type], "years": [2026], "mode": "auto"},
     )
 
     assert result == {"decision": "approve", "reason": "符合全部筛选规则"}
@@ -82,6 +82,7 @@ def test_exclude_keyword_wins_over_an_include_keyword_match():
         {
             "include_keywords": ["Example"],
             "exclude_keywords": ["DV"],
+            "mode": "auto",
         },
     )
 
@@ -109,7 +110,7 @@ def test_first_non_matching_condition_has_a_stable_reject_reason(rules, reason):
                 "raw": {},
             }
         ),
-        rules,
+        {**rules, "mode": "auto"},
     )
 
     assert result == {"decision": "reject", "reason": reason}
@@ -133,6 +134,7 @@ def test_resolution_and_tags_are_read_from_recognition_raw_data():
         {
             "resolutions": ["4K"],
             "required_tags": ["hdr", "Dolby Vision"],
+            "mode": "auto",
         },
     )
 
@@ -142,7 +144,7 @@ def test_resolution_and_tags_are_read_from_recognition_raw_data():
 def test_unknown_media_type_stays_pending_instead_of_being_rejected():
     result = evaluate_item(
         _item(recognition_data={"media_type": "未知类型", "year": "2026"}),
-        {"media_types": ["电视剧"]},
+        {"media_types": ["电视剧"], "mode": "auto"},
     )
 
     assert result == {
@@ -160,6 +162,7 @@ def test_unknown_media_type_stays_pending_even_when_keyword_rules_would_reject()
         {
             "include_keywords": ["WEB-DL"],
             "exclude_keywords": ["BANNED"],
+            "mode": "auto",
         },
     )
 
@@ -175,7 +178,7 @@ def test_missing_media_type_stays_pending_even_when_excluded_keyword_matches():
             title="Unclassified.Show.BANNED",
             recognition_data={"title": "Unclassified Show", "year": "2026"},
         ),
-        {"exclude_keywords": ["BANNED"]},
+        {"exclude_keywords": ["BANNED"], "mode": "auto"},
     )
 
     assert result == {
@@ -197,5 +200,23 @@ def test_evaluation_never_calls_qb(monkeypatch):
 
     assert evaluate_item(
         _item(recognition_data={"media_type": "电视剧"}),
-        {"media_types": ["电视剧"]},
+        {"media_types": ["电视剧"], "mode": "auto"},
     )["decision"] == "approve"
+
+
+@pytest.mark.parametrize(
+    ("rules", "preview"),
+    [
+        ({"media_types": ["电视剧"]}, "符合全部筛选规则"),
+        ({"exclude_keywords": ["Example"]}, "命中排除关键词：Example"),
+    ],
+)
+def test_manual_mode_keeps_rule_results_pending_as_preview(rules, preview):
+    result = evaluate_item(
+        _item(recognition_data={"media_type": "电视剧"}),
+        {**rules, "mode": "manual"},
+    )
+
+    assert result["decision"] == "pending"
+    assert "手动审核模式" in result["reason"]
+    assert preview in result["reason"]

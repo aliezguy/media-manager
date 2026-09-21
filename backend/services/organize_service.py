@@ -117,6 +117,8 @@ def parse_torrent_name_mp(name: str) -> Optional[dict]:
         from services.mp_service import recognize_torrent_with_mp
         result = recognize_torrent_with_mp(name)
         if result and result.get("title"):
+            if not result.get("season"):
+                result["season"] = 1
             result["source"] = "mp"
             return result
         return None

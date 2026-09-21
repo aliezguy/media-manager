@@ -150,7 +150,7 @@ def _item_dict(item: RssItem) -> dict[str, Any]:
     return {
         "item_id": item.id,
         "feed_id": item.feed_id,
-        "guid": item.guid,
+        "guid": _safe_value(item.guid),
         "title": item.title,
         "download_url": redact_url(item.download_url or "") if item.download_url else None,
         "published_at": item.published_at,
@@ -282,7 +282,11 @@ def poll_feed(feed_id: int, db: Session = Depends(get_db)):
         success, error = _recognize_item(db, item, feed.filter_rules)
         if success:
             recognized += 1
-            if feed.auto_submit and item.decision == "approve":
+            if (
+                feed.auto_submit
+                and normalize_filter_rules(feed.filter_rules)["mode"] == "auto"
+                and item.decision == "approve"
+            ):
                 try:
                     submitted = submit_item(db, item, feed)
                     if submitted.status == "SUBMIT_FAILED":

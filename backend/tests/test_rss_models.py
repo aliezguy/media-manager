@@ -5,11 +5,11 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
-from database import Base
+from database import Base, _run_migrations
 from models import RssFeed, RssItem
 
 
@@ -38,6 +38,20 @@ def test_rss_tables_insert_defaults_and_schema(db_session):
     assert feed.auto_submit is False
     assert item.status == "DISCOVERED"
     assert item.decision == "pending"
+    assert item.recognition_version == 0
+
+
+def test_existing_rss_items_table_gets_recognition_version_migration():
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(bind=engine)
+    with engine.begin() as connection:
+        connection.execute(text("ALTER TABLE rss_items DROP COLUMN recognition_version"))
+
+    _run_migrations(engine)
+
+    columns = {column["name"] for column in inspect(engine).get_columns("rss_items")}
+    assert "recognition_version" in columns
+    engine.dispose()
 
 
 def test_rss_item_rejects_duplicate_fingerprint_for_same_feed(db_session):

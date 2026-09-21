@@ -423,7 +423,7 @@ def test_poll_auto_submits_only_approved_items_when_explicitly_enabled(
             url="https://tracker.test/rss",
             qb_config_id="qb-main",
             save_path="/downloads/tv",
-            filter_rules={"media_types": ["电视剧"]},
+            filter_rules={"media_types": ["电视剧"], "mode": "auto"},
             auto_submit=True,
         )
         db.add(feed)
@@ -479,7 +479,7 @@ def test_scheduled_poll_recognizes_but_does_not_submit_when_default_is_off(
             url="https://tracker.test/rss",
             qb_config_id="qb-main",
             save_path="/downloads/tv",
-            filter_rules={"media_types": ["电视剧"]},
+            filter_rules={"media_types": ["电视剧"], "mode": "auto"},
         )
         db.add(feed)
         db.commit()
@@ -522,3 +522,152 @@ def test_scheduled_poll_recognizes_but_does_not_submit_when_default_is_off(
         assert item.decision == "approve"
         assert item.status == "RECOGNIZED"
         assert item.qb_hash is None
+
+
+@pytest.mark.parametrize("poll_path", ["manual", "scheduler"])
+@pytest.mark.parametrize(
+    ("mode", "expected_calls", "expected_decision"),
+    [("manual", 0, "pending"), ("auto", 1, "approve")],
+)
+def test_poll_requires_auto_rule_mode_for_qb_submission(
+    api, monkeypatch, poll_path, mode, expected_calls, expected_decision
+):
+    client, testing_session = api
+    with testing_session() as db:
+        feed = RssFeed(
+            name=f"{poll_path}-{mode}",
+            url="https://tracker.test/rss",
+            qb_config_id="qb-main",
+            save_path="/downloads/tv",
+            filter_rules={"media_types": ["电视剧"], "mode": mode},
+            auto_submit=True,
+        )
+        db.add(feed)
+        db.commit()
+        feed_id = feed.id
+
+    target_module = rss_router if poll_path == "manual" else rss_service
+    monkeypatch.setattr(
+        target_module,
+        "fetch_feed",
+        lambda feed, db: FetchResult(
+            entries=[
+                {
+                    "guid": f"{poll_path}-{mode}-guid",
+                    "title": "Mode Guard Show",
+                    "download_url": "magnet:?xt=urn:btih:mode-guard",
+                    "published_at": None,
+                    "raw_data": {},
+                }
+            ]
+        ),
+    )
+    monkeypatch.setattr(
+        target_module,
+        "recognize_torrent_with_mp",
+        lambda title: {"title": title, "media_type": "电视剧", "raw": {}},
+    )
+    calls = []
+
+    def submit(**kwargs):
+        calls.append(kwargs)
+        return {
+            "status": "submitted",
+            "qb_hash": f"{poll_path}-{mode}-hash",
+            "http_status": 200,
+            "error": None,
+        }
+
+    monkeypatch.setattr(rss_service, "add_torrent", submit)
+
+    if poll_path == "manual":
+        response = client.post(f"/api/rss/feeds/{feed_id}/poll")
+        assert response.status_code == 200
+    else:
+        with testing_session() as db:
+            rss_service.poll_feed(db.get(RssFeed, feed_id), db)
+
+    assert len(calls) == expected_calls
+    with testing_session() as db:
+        item = db.query(RssItem).one()
+        assert item.decision == expected_decision
+        assert item.status == ("SUBMITTED" if expected_calls else "RECOGNIZED")
+
+
+def test_two_stale_sessions_cannot_replace_a_successful_recognition_with_failure(
+    api,
+):
+    _client, testing_session = api
+    _, item_id = _create_item(
+        testing_session,
+        status="RECOGNIZED",
+        recognition_data={"title": "Old", "media_type": "电视剧"},
+    )
+    first_db = testing_session()
+    second_db = testing_session()
+    try:
+        first_item = first_db.get(RssItem, item_id)
+        second_item = second_db.get(RssItem, item_id)
+
+        success, error = rss_service.recognize_item(
+            first_db,
+            first_item,
+            recognizer=lambda title: {"title": "Fresh", "media_type": "电视剧"},
+        )
+        assert success is True
+        assert error is None
+
+        with pytest.raises(rss_service.RecognitionConflict):
+            rss_service.recognize_item(
+                second_db,
+                second_item,
+                recognizer=lambda title: (_ for _ in ()).throw(
+                    AssertionError("stale recognizer must not run")
+                ),
+            )
+    finally:
+        first_db.close()
+        second_db.close()
+
+    with testing_session() as db:
+        item = db.get(RssItem, item_id)
+        assert item.status == "RECOGNIZED"
+        assert item.recognition_data["title"] == "Fresh"
+        assert item.last_error is None
+
+
+@pytest.mark.parametrize("recognizer_fails", [False, True])
+def test_recognition_finalizer_does_not_overwrite_a_concurrent_submission(
+    api, recognizer_fails
+):
+    _client, testing_session = api
+    submitted_at = datetime(2026, 9, 21, 3, 4, 5)
+    old_recognition = {"title": "Accepted", "media_type": "电视剧"}
+    _, item_id = _create_item(
+        testing_session,
+        status="RECOGNIZED",
+        recognition_data=old_recognition,
+    )
+
+    def recognize(_title):
+        with testing_session() as other_db:
+            item = other_db.get(RssItem, item_id)
+            item.status = "SUBMITTED"
+            item.qb_hash = "CONCURRENT-HASH"
+            item.submitted_at = submitted_at
+            other_db.commit()
+        if recognizer_fails:
+            raise RuntimeError("late recognition failure")
+        return {"title": "Late Result", "media_type": "电视剧"}
+
+    with testing_session() as db:
+        item = db.get(RssItem, item_id)
+        with pytest.raises(rss_service.RecognitionConflict):
+            rss_service.recognize_item(db, item, recognizer=recognize)
+
+    with testing_session() as db:
+        item = db.get(RssItem, item_id)
+        assert item.status == "SUBMITTED"
+        assert item.qb_hash == "CONCURRENT-HASH"
+        assert item.submitted_at == submitted_at
+        assert item.recognition_data == old_recognition

@@ -215,6 +215,15 @@ def _run_migrations(eng=None):
                     ))
                     logger.info("📦 [Migration] media_metadata 添加字段: %s", col_name)
 
+            # ---- rss_items: 识别任务乐观锁版本 ----
+            rss_item_cols = _get_table_columns(eng, "rss_items")
+            if rss_item_cols and "recognition_version" not in rss_item_cols:
+                conn.execute(text(
+                    "ALTER TABLE rss_items ADD COLUMN recognition_version "
+                    "INTEGER NOT NULL DEFAULT 0"
+                ))
+                logger.info("📦 [Migration] rss_items 添加字段: recognition_version")
+
             conn.commit()
     except Exception as e:
         logger.debug("   [Migration] 跳过（表尚未创建或已是最新）: %s", e)

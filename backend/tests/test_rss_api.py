@@ -513,6 +513,7 @@ def test_poll_persists_each_rule_decision_and_keeps_unknown_types_pending(
             filter_rules={
                 "media_types": ["电视剧"],
                 "include_keywords": ["WEB-DL"],
+                "mode": "auto",
             }
         ),
     ).json()["feed_id"]
@@ -632,3 +633,27 @@ def test_explicit_decision_validates_input_updates_only_db_and_masks_item(
     )
     assert rejected.status_code == 200
     assert rejected.json()["decision_reason"] == "不需要该版本"
+
+
+def test_item_guid_is_masked_without_changing_ordinary_text(api):
+    client, testing_session = api
+    feed_id = client.post("/api/rss/feeds", json=_feed_payload()).json()["feed_id"]
+    with testing_session() as db:
+        item = RssItem(
+            feed_id=feed_id,
+            guid="https://tracker.test/item?passkey=guid-secret&label=ordinary",
+            fingerprint="9" * 64,
+            title="Ordinary title",
+        )
+        db.add(item)
+        db.commit()
+        item_id = item.id
+
+    response = client.get(f"/api/rss/items/{item_id}")
+
+    assert response.status_code == 200
+    assert "guid-secret" not in response.text
+    assert response.json()["guid"] == (
+        "https://tracker.test/item?passkey=***&label=ordinary"
+    )
+    assert response.json()["title"] == "Ordinary title"

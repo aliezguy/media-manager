@@ -20,7 +20,11 @@ from database import SessionLocal
 from models import RssFeed, RssItem
 from services.mp_service import recognize_torrent_with_mp
 from services.qb_service import add_torrent
-from services.rss_filter_service import evaluate_item, has_configured_rules
+from services.rss_filter_service import (
+    evaluate_item,
+    has_configured_rules,
+    normalize_filter_rules,
+)
 
 
 _ERROR_LIMIT = 4096
@@ -222,21 +226,28 @@ def recognize_item(
 ) -> tuple[bool, dict[str, Any] | None]:
     """Recognize and evaluate one item while persisting an auditable failure."""
     item_id = item.id
+    expected_version = item.recognition_version or 0
+    claim_version = expected_version + 1
     claimed = (
         db.query(RssItem)
         .filter(
             RssItem.id == item_id,
+            RssItem.recognition_version == expected_version,
             or_(RssItem.qb_hash.is_(None), RssItem.qb_hash == ""),
-            RssItem.status.notin_(("SUBMITTING", "SUBMITTED")),
+            RssItem.status.notin_(("RECOGNIZING", "SUBMITTING", "SUBMITTED")),
         )
         .update(
-            {RssItem.status: "RECOGNIZING", RssItem.last_error: None},
+            {
+                RssItem.status: "RECOGNIZING",
+                RssItem.last_error: None,
+                RssItem.recognition_version: claim_version,
+            },
             synchronize_session=False,
         )
     )
     if claimed != 1:
         db.rollback()
-        raise RecognitionConflict("已提交或正在提交的 RSS 条目不能重新识别")
+        raise RecognitionConflict("RSS 条目状态已变化、已提交或正在处理")
     db.commit()
     db.expire_all()
     item = db.get(RssItem, item_id)
@@ -246,29 +257,68 @@ def recognize_item(
         recognition = (recognizer or recognize_torrent_with_mp)(item.title or "")
         if recognition is None:
             raise ValueError("MoviePilot recognition returned no result")
-        item.recognition_data = recognition
-        item.status = "RECOGNIZED"
-        item.last_error = None
+        values: dict[Any, Any] = {
+            RssItem.recognition_data: recognition,
+            RssItem.status: "RECOGNIZED",
+            RssItem.last_error: None,
+            RssItem.updated_at: datetime.now(),
+        }
         if has_configured_rules(rules):
-            result = evaluate_item(item, rules)
-            item.decision = result["decision"]
-            item.decision_reason = result["reason"]
+            preview_item = {
+                "title": item.title,
+                "raw_data": item.raw_data,
+                "recognition_data": recognition,
+            }
+            decision = evaluate_item(preview_item, rules)
+            values[RssItem.decision] = decision["decision"]
+            values[RssItem.decision_reason] = decision["reason"]
+        finalized = (
+            db.query(RssItem)
+            .filter(
+                RssItem.id == item_id,
+                RssItem.status == "RECOGNIZING",
+                RssItem.recognition_version == claim_version,
+                or_(RssItem.qb_hash.is_(None), RssItem.qb_hash == ""),
+            )
+            .update(values, synchronize_session=False)
+        )
+        if finalized != 1:
+            db.rollback()
+            raise RecognitionConflict("RSS 条目状态已变化，识别结果未写入")
         db.commit()
+        return True, None
+    except RecognitionConflict:
+        raise
     except Exception as exc:
         db.rollback()
-        persisted = db.get(RssItem, item_id)
-        if persisted is None:
-            raise
         error = {
-            "feed_id": persisted.feed_id,
-            "item_id": persisted.id,
+            "feed_id": item.feed_id,
+            "item_id": item_id,
             "message": _safe_error(exc),
         }
-        persisted.status = "RECOGNITION_FAILED"
-        persisted.recognition_data = None
-        persisted.decision = "pending"
-        persisted.decision_reason = "媒体识别失败，等待重新识别"
-        persisted.last_error = json.dumps(error, ensure_ascii=False)
+        finalized = (
+            db.query(RssItem)
+            .filter(
+                RssItem.id == item_id,
+                RssItem.status == "RECOGNIZING",
+                RssItem.recognition_version == claim_version,
+                or_(RssItem.qb_hash.is_(None), RssItem.qb_hash == ""),
+            )
+            .update(
+                {
+                    RssItem.status: "RECOGNITION_FAILED",
+                    RssItem.recognition_data: None,
+                    RssItem.decision: "pending",
+                    RssItem.decision_reason: "媒体识别失败，等待重新识别",
+                    RssItem.last_error: json.dumps(error, ensure_ascii=False),
+                    RssItem.updated_at: datetime.now(),
+                },
+                synchronize_session=False,
+            )
+        )
+        if finalized != 1:
+            db.rollback()
+            raise RecognitionConflict("RSS 条目状态已变化，识别失败未覆盖现有状态") from exc
         db.commit()
         logger.warning(
             "RSS recognition failed | feed_id=%s item_id=%s error=%s",
@@ -277,7 +327,6 @@ def recognize_item(
             error["message"],
         )
         return False, error
-    return True, None
 
 
 def submit_item(db: Session, item: RssItem, feed: RssFeed) -> RssItem:
@@ -456,7 +505,12 @@ def poll_feed(feed: RssFeed, db: Session) -> FetchResult:
     db.commit()
     for item in (item for item in items if item.id not in existing_ids):
         success, _error = recognize_item(db, item, feed.filter_rules)
-        if success and feed.auto_submit and item.decision == "approve":
+        if (
+            success
+            and feed.auto_submit
+            and normalize_filter_rules(feed.filter_rules)["mode"] == "auto"
+            and item.decision == "approve"
+        ):
             try:
                 submit_item(db, item, feed)
             except (SubmissionConflict, SubmissionValidationError) as exc:

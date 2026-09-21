@@ -119,6 +119,7 @@ const itemsError = ref('')
 const pollLoadingId = ref<number | null>(null)
 const recognizeLoadingId = ref<number | null>(null)
 const submitLoadingId = ref<number | null>(null)
+const decisionLoadingId = ref<number | null>(null)
 
 const dialogVisible = ref(false)
 const editingFeed = ref<RssFeed | null>(null)
@@ -316,6 +317,9 @@ const canSubmit = (item: RssItem): boolean => item.decision === 'approve'
 
 const canRecognize = (item: RssItem): boolean => !item.qb_hash
   && !['SUBMITTED', 'SUBMITTING'].includes(item.status)
+
+const canReview = (item: RssItem): boolean => !item.qb_hash
+  && !['RECOGNIZING', 'SUBMITTED', 'SUBMITTING'].includes(item.status)
 
 const fetchFeeds = async () => {
   feedsLoading.value = true
@@ -546,6 +550,45 @@ const submitItem = async (item: RssItem) => {
     ElMessage.error(getErrorMessage(error, '提交 qB 失败'))
   } finally {
     submitLoadingId.value = null
+  }
+}
+
+const decideItem = async (item: RssItem, decision: 'approve' | 'reject' | 'pending') => {
+  let reason: string | undefined
+  if (decision === 'reject') {
+    try {
+      const prompt = await ElMessageBox.prompt('请输入拒绝原因', '拒绝 RSS 条目', {
+        confirmButtonText: '确认拒绝',
+        cancelButtonText: '取消',
+        inputType: 'textarea',
+        inputValidator: value => Boolean(value.trim()) || '拒绝原因不能为空',
+      })
+      reason = prompt.value.trim()
+    } catch (error) {
+      if (error !== 'cancel' && error !== 'close') {
+        ElMessage.error(getErrorMessage(error, '填写拒绝原因失败'))
+      }
+      return
+    }
+  }
+
+  decisionLoadingId.value = item.item_id
+  try {
+    const response = await axios.post<RssItem>(`/api/rss/items/${item.item_id}/decision`, {
+      decision,
+      reason,
+    })
+    const message = decision === 'approve'
+      ? '条目已批准'
+      : decision === 'reject'
+        ? '条目已拒绝'
+        : '条目已恢复待审'
+    ElMessage.success(message)
+    await Promise.all([fetchItems(), openDetail(response.data)])
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '更新审核决定失败'))
+  } finally {
+    decisionLoadingId.value = null
   }
 }
 
@@ -784,6 +827,27 @@ onMounted(refreshAll)
         <div class="detail-actions">
           <el-tag :type="statusType(selectedItem)">{{ statusLabel(selectedItem) }}</el-tag>
           <div class="detail-action-buttons">
+            <template v-if="canReview(selectedItem)">
+              <el-button
+                type="success"
+                plain
+                :disabled="selectedItem.decision === 'approve'"
+                :loading="decisionLoadingId === selectedItem.item_id"
+                @click="decideItem(selectedItem, 'approve')"
+              >批准</el-button>
+              <el-button
+                type="danger"
+                plain
+                :disabled="selectedItem.decision === 'reject'"
+                :loading="decisionLoadingId === selectedItem.item_id"
+                @click="decideItem(selectedItem, 'reject')"
+              >拒绝</el-button>
+              <el-button
+                :disabled="selectedItem.decision === 'pending'"
+                :loading="decisionLoadingId === selectedItem.item_id"
+                @click="decideItem(selectedItem, 'pending')"
+              >恢复待审</el-button>
+            </template>
             <el-button
               v-if="canSubmit(selectedItem)"
               type="warning"
@@ -869,7 +933,7 @@ h2 { font-size: 17px; color: #fff; }
 .warning-switch { gap: 10px; color: #f59e0b; font-weight: 600; }
 .detail-content { min-height: 280px; }
 .detail-actions { justify-content: space-between; margin-bottom: 16px; }
-.detail-action-buttons { display: flex; gap: 8px; }
+.detail-action-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .detail-action-buttons :deep(.el-button) svg { margin-right: 5px; }
 .detail-section { margin-top: 18px; }
 .detail-section h4 { margin-bottom: 8px; color: #cbd5e1; }

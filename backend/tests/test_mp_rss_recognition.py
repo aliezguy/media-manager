@@ -6,6 +6,7 @@ import logging
 import pytest
 
 from services import mp_service
+from services import organize_service
 
 
 class FakeResponse:
@@ -204,6 +205,53 @@ def test_recognize_success_log_masks_secret_in_returned_title(monkeypatch, caplo
 
     assert result is not None
     assert "result-secret" not in caplog.text
+
+
+def test_json_secret_key_variants_are_redacted_from_result_and_log(
+    monkeypatch, caplog
+):
+    caplog.set_level(logging.INFO, logger=mp_service.__name__)
+    _configure_mp(
+        monkeypatch,
+        FakeResponse(
+            {
+                "meta_info": {
+                    "name": "Example",
+                    "type": "电视剧",
+                    "accessToken": "camel-secret",
+                    "api-key": "dash-secret",
+                    "description": "ordinary diagnostic text",
+                }
+            }
+        ),
+    )
+
+    result = mp_service.recognize_torrent_with_mp("Safe.Name")
+
+    assert result is not None
+    assert "camel-secret" not in str(result["raw"])
+    assert "dash-secret" not in str(result["raw"])
+    assert "ordinary diagnostic text" in str(result["raw"])
+    assert "camel-secret" not in caplog.text
+    assert "dash-secret" not in caplog.text
+    assert "ordinary diagnostic text" in caplog.text
+
+
+def test_organize_mp_parser_keeps_legacy_default_season(monkeypatch):
+    monkeypatch.setattr(
+        mp_service,
+        "recognize_torrent_with_mp",
+        lambda _name: {
+            "title": "Seasonless Show",
+            "media_type": "电视剧",
+            "season": None,
+        },
+    )
+
+    result = organize_service.parse_torrent_name_mp("Seasonless.Show")
+
+    assert result is not None
+    assert result["season"] == 1
 
 
 def test_recognize_returns_none_for_invalid_json(monkeypatch):
