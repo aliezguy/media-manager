@@ -383,6 +383,45 @@ def extract_free_info(entry: Any, now: datetime | None = None) -> dict[str, Any]
     }
 
 
+def free_info_for_item(item: Any, now: datetime | None = None) -> dict[str, Any]:
+    """Return safe, current freeleech metadata for a persisted RSS item."""
+    raw_data = (
+        item.get("raw_data")
+        if isinstance(item, dict)
+        else getattr(item, "raw_data", None)
+    )
+    stored = raw_data.get("free_info") if isinstance(raw_data, dict) else None
+    if not isinstance(stored, dict):
+        return {
+            "status": "unknown",
+            "free_until": None,
+            "remaining_seconds": None,
+            "discount_percent": None,
+            "source": None,
+        }
+
+    status = stored.get("status")
+    if status not in {"free", "not_free", "unknown"}:
+        status = "unknown"
+    free_until = stored.get("free_until")
+    parsed_until = _parse_free_until(free_until)
+    remaining_seconds = None
+    if parsed_until is not None:
+        reference = _as_aware(now or datetime.now(timezone.utc))
+        remaining = (parsed_until - reference).total_seconds()
+        remaining_seconds = max(0, int(remaining))
+        if remaining <= 0 and status == "free":
+            status = "not_free"
+
+    return {
+        "status": status,
+        "free_until": free_until if isinstance(free_until, str) else None,
+        "remaining_seconds": remaining_seconds,
+        "discount_percent": stored.get("discount_percent"),
+        "source": stored.get("source"),
+    }
+
+
 def _raw_entry(entry: Any) -> dict[str, Any]:
     enclosures = []
     for enclosure in entry.get("enclosures", []) or []:
@@ -455,6 +494,24 @@ class SubmissionConflict(Exception):
 
 class SubmissionValidationError(Exception):
     """The RSS item or feed is missing required submission data."""
+
+
+def require_free_item(item: Any, now: datetime | None = None) -> None:
+    """Reject an item unless its explicit freeleech status is currently free."""
+    raw_data = (
+        item.get("raw_data")
+        if isinstance(item, dict)
+        else getattr(item, "raw_data", None)
+    )
+    stored = raw_data.get("free_info") if isinstance(raw_data, dict) else None
+    stored_status = stored.get("status") if isinstance(stored, dict) else None
+    info = free_info_for_item(item, now=now)
+    if stored_status == "free" and info["status"] == "not_free" and info["free_until"]:
+        raise SubmissionValidationError("免费已过期")
+    if info["status"] == "unknown":
+        raise SubmissionValidationError("免费状态未知")
+    if info["status"] != "free":
+        raise SubmissionValidationError("资源非免费")
 
 
 class RecognitionConflict(Exception):
@@ -574,6 +631,8 @@ def recognize_item(
 
 def submit_item(db: Session, item: RssItem, feed: RssFeed) -> RssItem:
     """Submit one approved item and persist only a confirmed qB hash as success."""
+    if normalize_filter_rules(feed.filter_rules)["free_only"]:
+        require_free_item(item)
     if not _usable_url(item.download_url):
         raise SubmissionValidationError("RSS 条目缺少可用下载地址")
     if not feed.qb_config_id:
@@ -763,6 +822,8 @@ def poll_feed(feed: RssFeed, db: Session) -> FetchResult:
             and item.decision == "approve"
         ):
             try:
+                if normalize_filter_rules(feed.filter_rules)["free_only"]:
+                    require_free_item(item)
                 submit_item(db, item, feed)
             except (SubmissionConflict, SubmissionValidationError) as exc:
                 logger.warning(

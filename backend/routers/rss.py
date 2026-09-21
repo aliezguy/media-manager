@@ -22,8 +22,10 @@ from services.rss_service import (
     SubmissionConflict,
     SubmissionValidationError,
     fetch_feed,
+    free_info_for_item,
     recognize_item as recognize_rss_item,
     redact_url,
+    require_free_item,
     submit_item,
     upsert_entries,
 )
@@ -155,6 +157,7 @@ def _item_dict(item: RssItem) -> dict[str, Any]:
         "download_url": redact_url(item.download_url or "") if item.download_url else None,
         "published_at": item.published_at,
         "raw_data": _safe_value(item.raw_data),
+        "free_info": free_info_for_item(item),
         "recognition_data": _safe_value(item.recognition_data),
         "status": item.status,
         "decision": item.decision,
@@ -288,6 +291,8 @@ def poll_feed(feed_id: int, db: Session = Depends(get_db)):
                 and item.decision == "approve"
             ):
                 try:
+                    if normalize_filter_rules(feed.filter_rules)["free_only"]:
+                        require_free_item(item)
                     submitted = submit_item(db, item, feed)
                     if submitted.status == "SUBMIT_FAILED":
                         submit_error = _error_summary(

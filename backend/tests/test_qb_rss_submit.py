@@ -222,6 +222,7 @@ def api(tmp_path, monkeypatch):
 
 def _create_item(testing_session, *, decision="approve", status="RECOGNIZED", **updates):
     with testing_session() as db:
+        feed_filter_rules = updates.pop("feed_filter_rules", None)
         feed = RssFeed(
             name="Tracker",
             url="https://tracker.test/rss?passkey=feed-secret",
@@ -229,6 +230,7 @@ def _create_item(testing_session, *, decision="approve", status="RECOGNIZED", **
             save_path="/downloads/tv",
             category="rss",
             tags=["tv"],
+            filter_rules=feed_filter_rules,
             auto_submit=True,
         )
         db.add(feed)
@@ -290,6 +292,116 @@ def test_submit_endpoint_persists_confirmed_hash_and_safe_timestamp(api, monkeyp
     assert observed["marker_tag"] == f"rss-item-{item_id}"
     assert observed["title"] == "Example Show"
     assert "item-secret" not in response.text
+
+
+@pytest.mark.parametrize(
+    ("free_info", "reason"),
+    [
+        ({"status": "unknown"}, "免费状态未知"),
+        ({"status": "not_free"}, "资源非免费"),
+        (
+            {
+                "status": "free",
+                "free_until": "2000-01-01T00:00:00+00:00",
+            },
+            "免费已过期",
+        ),
+    ],
+)
+def test_manual_submit_rejects_non_free_items_when_free_only_enabled(
+    api, monkeypatch, free_info, reason
+):
+    client, testing_session = api
+    _, item_id = _create_item(
+        testing_session,
+        feed_filter_rules={"free_only": True},
+        raw_data={"free_info": free_info},
+    )
+    calls = []
+    monkeypatch.setattr(rss_service, "add_torrent", lambda **kwargs: calls.append(kwargs))
+
+    response = client.post(f"/api/rss/items/{item_id}/submit")
+
+    assert response.status_code == 400
+    assert reason in response.json()["detail"]
+    assert calls == []
+    assert "item-secret" not in response.text
+
+
+def test_manual_submit_accepts_unexpired_free_item_when_free_only_enabled(
+    api, monkeypatch
+):
+    client, testing_session = api
+    _, item_id = _create_item(
+        testing_session,
+        feed_filter_rules={"free_only": True},
+        raw_data={
+            "free_info": {
+                "status": "free",
+                "free_until": "2999-01-01T00:00:00+00:00",
+            }
+        },
+    )
+    monkeypatch.setattr(
+        rss_service,
+        "add_torrent",
+        lambda **kwargs: {
+            "status": "submitted",
+            "qb_hash": "FREE-HASH",
+            "http_status": 200,
+            "error": None,
+        },
+    )
+
+    response = client.post(f"/api/rss/items/{item_id}/submit")
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "SUBMITTED"
+
+
+def test_auto_poll_skips_non_free_item_when_free_only_enabled(api, monkeypatch):
+    client, testing_session = api
+    with testing_session() as db:
+        feed = RssFeed(
+            name="Free only auto",
+            url="https://tracker.test/rss",
+            qb_config_id="qb-main",
+            save_path="/downloads/tv",
+            filter_rules={"media_types": ["电视剧"], "mode": "auto", "free_only": True},
+            auto_submit=True,
+        )
+        db.add(feed)
+        db.commit()
+        feed_id = feed.id
+
+    monkeypatch.setattr(
+        rss_router,
+        "fetch_feed",
+        lambda feed, db: FetchResult(
+            entries=[
+                {
+                    "guid": "paid-auto-guid",
+                    "title": "Paid Auto Show",
+                    "download_url": "magnet:?xt=urn:btih:paid-auto",
+                    "published_at": None,
+                    "raw_data": {"free_info": {"status": "not_free"}},
+                }
+            ]
+        ),
+    )
+    monkeypatch.setattr(
+        rss_router,
+        "recognize_torrent_with_mp",
+        lambda title: {"title": title, "media_type": "电视剧", "raw": {}},
+    )
+    calls = []
+    monkeypatch.setattr(rss_service, "add_torrent", lambda **kwargs: calls.append(kwargs))
+
+    response = client.post(f"/api/rss/feeds/{feed_id}/poll")
+
+    assert response.status_code == 200
+    assert calls == []
+    assert any("资源非免费" in error["message"] for error in response.json()["errors"])
 
 
 def test_two_stale_sessions_atomically_claim_only_one_qb_submission(api, monkeypatch):

@@ -495,12 +495,52 @@ def test_feed_rules_are_normalized_and_unknown_keys_are_not_persisted(api):
         "years": [],
         "resolutions": [],
         "required_tags": [],
+        "free_only": False,
         "mode": "auto",
     }
     with testing_session() as db:
         assert db.get(RssFeed, response.json()["feed_id"]).filter_rules == response.json()[
             "filter_rules"
         ]
+
+
+def test_item_api_serializes_dynamic_free_info_without_operational_url(api):
+    client, testing_session = api
+    feed_id = client.post("/api/rss/feeds", json=_feed_payload()).json()["feed_id"]
+    with testing_session() as db:
+        item = RssItem(
+            feed_id=feed_id,
+            guid="free-api-guid",
+            fingerprint="f" * 64,
+            title="Free API Item",
+            download_url="https://tracker.test/release.torrent?passkey=item-secret",
+            raw_data={
+                "link": "https://tracker.test/rss?passkey=raw-secret",
+                "free_info": {
+                    "status": "free",
+                    "free_until": "2000-01-01T00:00:00+00:00",
+                    "remaining_seconds": 999999,
+                    "discount_percent": 100,
+                    "source": "field",
+                },
+            },
+        )
+        db.add(item)
+        db.commit()
+        item_id = item.id
+
+    response = client.get(f"/api/rss/items/{item_id}")
+
+    assert response.status_code == 200
+    assert response.json()["free_info"] == {
+        "status": "not_free",
+        "free_until": "2000-01-01T00:00:00+00:00",
+        "remaining_seconds": 0,
+        "discount_percent": 100,
+        "source": "field",
+    }
+    assert "raw-secret" not in response.text
+    assert "item-secret" not in response.text
 
 
 def test_poll_persists_each_rule_decision_and_keeps_unknown_types_pending(

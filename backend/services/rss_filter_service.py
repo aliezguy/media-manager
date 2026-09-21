@@ -63,13 +63,14 @@ def normalize_filter_rules(rules: Any) -> dict[str, Any]:
         key: _normalized_list(source.get(key))
         for key in _ARRAY_RULE_KEYS
     }
+    normalized["free_only"] = source.get("free_only") is True
     normalized["mode"] = "auto" if source.get("mode") == "auto" else "manual"
     return normalized
 
 
 def has_configured_rules(rules: Any) -> bool:
     normalized = normalize_filter_rules(rules)
-    return any(normalized[key] for key in _ARRAY_RULE_KEYS)
+    return any(normalized[key] for key in _ARRAY_RULE_KEYS) or normalized["free_only"]
 
 
 def _item_value(item: Any, key: str) -> Any:
@@ -155,7 +156,7 @@ def evaluate_item(item: Any, rules: Any) -> dict[str, str]:
         return {"decision": "pending", "reason": "缺少媒体识别结果"}
 
     normalized = normalize_filter_rules(rules)
-    if not any(normalized[key] for key in _ARRAY_RULE_KEYS):
+    if not any(normalized[key] for key in _ARRAY_RULE_KEYS) and not normalized["free_only"]:
         return {"decision": "pending", "reason": "未配置筛选条件"}
 
     def result(decision: str, reason: str) -> dict[str, str]:
