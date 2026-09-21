@@ -135,6 +135,15 @@ def test_extract_free_info_does_not_treat_ordinary_free_title_as_free():
     assert info["status"] == "unknown"
 
 
+def test_extract_free_info_detects_exact_free_tag_among_other_tags():
+    info = rss_service.extract_free_info(
+        {"tags": [{"term": "TV"}, {"term": "FREE"}]}
+    )
+
+    assert info["status"] == "free"
+    assert info["source"] == "tag"
+
+
 @pytest.mark.parametrize(
     ("entry", "source"),
     [

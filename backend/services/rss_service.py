@@ -245,22 +245,25 @@ def _text_values(value: Any) -> list[str]:
 
 
 def _free_text_signal(value: Any) -> str | None:
-    text = " ".join(_text_values(value)).strip()
-    if not text:
+    parts = [text.strip() for text in _text_values(value) if text.strip()]
+    if not parts:
         return None
-    folded = text.casefold()
-    positive = (
-        "免费" in text
-        or re.search(r"\bfree\s*[-_ ]?leech\b", folded) is not None
-        or re.search(r"\b100\s*%\s*free\b", folded) is not None
-        or folded == "free"
-    )
-    negative = (
-        "非免费" in text
-        or "付费" in text
-        or re.search(r"\b(?:not|non)[\s-]+free\b", folded) is not None
-        or re.search(r"\bpaid\b", folded) is not None
-    )
+    positive = False
+    negative = False
+    for text in parts:
+        folded = text.casefold()
+        positive = positive or (
+            "免费" in text
+            or re.search(r"\bfree\s*[-_ ]?leech\b", folded) is not None
+            or re.search(r"\b100\s*%\s*free\b", folded) is not None
+            or folded == "free"
+        )
+        negative = negative or (
+            "非免费" in text
+            or "付费" in text
+            or re.search(r"\b(?:not|non)[\s-]+free\b", folded) is not None
+            or re.search(r"\bpaid\b", folded) is not None
+        )
     if positive and negative:
         return "unknown"
     if positive:
@@ -698,7 +701,7 @@ def fetch_feed(feed: RssFeed, db: Session) -> FetchResult:
 def upsert_entries(
     db: Session, feed: RssFeed, entries: list[dict[str, Any]]
 ) -> list[RssItem]:
-    """Insert new feed entries and return existing rows unchanged on repeats."""
+    """Insert entries or refresh RSS metadata while preserving audit fields."""
     items: list[RssItem] = []
     for entry in entries:
         guid = str(entry.get("guid") or "").strip() or None
