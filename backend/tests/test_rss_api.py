@@ -697,3 +697,117 @@ def test_item_guid_is_masked_without_changing_ordinary_text(api):
         "https://tracker.test/item?passkey=***&label=ordinary"
     )
     assert response.json()["title"] == "Ordinary title"
+
+
+def test_batch_recognize_processes_items_in_order_and_isolates_failure(
+    api, monkeypatch
+):
+    client, testing_session = api
+    feed_id = client.post("/api/rss/feeds", json=_feed_payload()).json()["feed_id"]
+    with testing_session() as db:
+        db.add_all(
+            [
+                RssItem(
+                    feed_id=feed_id,
+                    guid=f"batch-{index}",
+                    fingerprint=str(index) * 64,
+                    title=f"Batch {index}",
+                )
+                for index in range(1, 4)
+            ]
+        )
+        db.commit()
+        item_ids = [item.id for item in db.query(RssItem).order_by(RssItem.id).all()]
+
+    calls = []
+
+    def fake_recognize(db, item, rules=None):
+        calls.append(item.id)
+        if item.id == item_ids[1]:
+            raise RuntimeError("recognition failed")
+        return True, None
+
+    monkeypatch.setattr(rss_router, "_recognize_item", fake_recognize)
+
+    response = client.post(
+        "/api/rss/items/batch-recognize",
+        json={"item_ids": item_ids},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["recognized"] == 2
+    assert response.json()["failed"] == 1
+    assert response.json()["skipped"] == 0
+    assert [entry["item_id"] for entry in response.json()["results"]] == item_ids
+    assert calls == item_ids
+
+
+def test_batch_recognize_rejects_more_than_50_ids(api):
+    client, _testing_session = api
+
+    response = client.post(
+        "/api/rss/items/batch-recognize",
+        json={"item_ids": list(range(1, 52))},
+    )
+
+    assert response.status_code == 422
+
+
+def test_batch_recognize_skips_missing_submitted_and_recognizing_items(
+    api, monkeypatch
+):
+    client, testing_session = api
+    feed_id = client.post("/api/rss/feeds", json=_feed_payload()).json()["feed_id"]
+    with testing_session() as db:
+        db.add_all(
+            [
+                RssItem(
+                    feed_id=feed_id,
+                    guid="submitted",
+                    fingerprint="s" * 64,
+                    title="Submitted",
+                    status="SUBMITTED",
+                ),
+                RssItem(
+                    feed_id=feed_id,
+                    guid="recognizing",
+                    fingerprint="r" * 64,
+                    title="Recognizing",
+                    status="RECOGNIZING",
+                ),
+                RssItem(
+                    feed_id=feed_id,
+                    guid="eligible",
+                    fingerprint="e" * 64,
+                    title="Eligible",
+                ),
+            ]
+        )
+        db.commit()
+        items = db.query(RssItem).order_by(RssItem.id).all()
+        submitted_id, recognizing_id, eligible_id = [item.id for item in items]
+
+    calls = []
+
+    def fake_recognize(db, item, rules=None):
+        calls.append(item.id)
+        return True, None
+
+    monkeypatch.setattr(rss_router, "_recognize_item", fake_recognize)
+
+    response = client.post(
+        "/api/rss/items/batch-recognize",
+        json={"item_ids": [9999, submitted_id, recognizing_id, eligible_id]},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["recognized"] == 1
+    assert response.json()["failed"] == 0
+    assert response.json()["skipped"] == 3
+    assert [entry["item_id"] for entry in response.json()["results"]] == [
+        9999,
+        submitted_id,
+        recognizing_id,
+        eligible_id,
+    ]
+    assert calls == [eligible_id]

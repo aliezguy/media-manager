@@ -7,7 +7,7 @@ import re
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, StrictBool
+from pydantic import BaseModel, Field, StrictBool, field_validator
 from sqlalchemy.orm import Session
 
 from config.settings import load_config
@@ -74,6 +74,17 @@ class FeedPayload(BaseModel):
 class DecisionPayload(BaseModel):
     decision: Literal["approve", "reject", "pending"]
     reason: str | None = None
+
+
+class BatchRecognizePayload(BaseModel):
+    item_ids: list[int] = Field(min_length=1, max_length=50)
+
+    @field_validator("item_ids")
+    @classmethod
+    def validate_unique_item_ids(cls, value: list[int]) -> list[int]:
+        if len(set(value)) != len(value):
+            raise ValueError("item_ids must be unique")
+        return value
 
 
 def _safe_value(value: Any) -> Any:
@@ -376,6 +387,97 @@ def recognize_item(item_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=409, detail=_safe_error(exc)) from exc
     refreshed = db.get(RssItem, item_id)
     return _item_dict(refreshed)
+
+
+@router.post("/rss/items/batch-recognize")
+def batch_recognize_items(
+    payload: BatchRecognizePayload,
+    db: Session = Depends(get_db),
+):
+    requested_ids = list(dict.fromkeys(payload.item_ids))
+    items = {
+        item.id: item
+        for item in db.query(RssItem)
+        .filter(RssItem.id.in_(requested_ids))
+        .all()
+    }
+    results: list[dict[str, Any]] = []
+    recognized = 0
+    failed = 0
+    skipped = 0
+    non_recognizable_statuses = {"SUBMITTED", "SUBMITTING", "RECOGNIZING"}
+
+    for item_id in requested_ids:
+        item = items.get(item_id)
+        if item is None:
+            skipped += 1
+            results.append(
+                {"item_id": item_id, "status": "skipped", "reason": "not_found"}
+            )
+            continue
+
+        if item.status in non_recognizable_statuses or item.qb_hash:
+            skipped += 1
+            results.append(
+                {
+                    "item_id": item_id,
+                    "status": "skipped",
+                    "reason": str(item.status or "submitted").lower(),
+                }
+            )
+            continue
+
+        feed = db.get(RssFeed, item.feed_id)
+        try:
+            success, error = _recognize_item(
+                db,
+                item,
+                feed.filter_rules if feed else None,
+            )
+        except RecognitionConflict as exc:
+            db.rollback()
+            skipped += 1
+            results.append(
+                {
+                    "item_id": item_id,
+                    "status": "skipped",
+                    "reason": _safe_error(exc),
+                }
+            )
+            continue
+        except Exception as exc:
+            db.rollback()
+            failed += 1
+            results.append(
+                {
+                    "item_id": item_id,
+                    "status": "failed",
+                    "error": _safe_error(exc),
+                }
+            )
+            continue
+
+        if success:
+            recognized += 1
+            results.append({"item_id": item_id, "status": "recognized"})
+        else:
+            failed += 1
+            results.append(
+                {
+                    "item_id": item_id,
+                    "status": "failed",
+                    "error": _safe_error(error) if error else None,
+                }
+            )
+
+        db.get(RssItem, item_id)
+
+    return {
+        "recognized": recognized,
+        "failed": failed,
+        "skipped": skipped,
+        "results": results,
+    }
 
 
 @router.post("/rss/items/{item_id}/decision")
