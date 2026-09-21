@@ -131,6 +131,20 @@ def test_redact_url_masks_sensitive_query_and_json_values():
     assert redacted.count("***") == 5
 
 
+def test_redact_url_masks_api_key_query_parameter_variants():
+    value = (
+        "https://tracker.test/item?api-key=hyphen&API-KEY=upper&"
+        "api_key=underscore&apikey=compact"
+    )
+
+    redacted = rss_service.redact_url(value)
+
+    assert redacted == (
+        "https://tracker.test/item?api-key=***&API-KEY=***&"
+        "api_key=***&apikey=***"
+    )
+
+
 def test_fetch_feed_sends_conditional_headers_and_splits_invalid_entries(monkeypatch, db_session):
     feed = _feed(db_session, etag='"old"', last_modified="Fri, 19 Sep 2025 00:00:00 GMT")
     observed = {}

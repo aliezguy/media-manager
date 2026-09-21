@@ -28,7 +28,7 @@ from services.rss_filter_service import (
 
 
 _ERROR_LIMIT = 4096
-_SENSITIVE_KEY = r"(?:passkey|token|password|apikey|api_key)"
+_SENSITIVE_KEY = r"(?:passkey|token|password|api[-_]?key)"
 _QUERY_SECRET_RE = re.compile(rf"(?i)({_SENSITIVE_KEY})(\s*=\s*)([^&\s]+)")
 _JSON_SECRET_RE = re.compile(
     rf'''(?i)(["']{_SENSITIVE_KEY}["']\s*:\s*["'])(.*?)(["'])'''
