@@ -336,6 +336,7 @@ def list_items(
     feed_id: int | None = None,
     status: str | None = None,
     media_type: str | None = None,
+    free_status: Literal["all", "free", "not_free", "unknown"] | None = None,
     keyword: str | None = None,
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=200),
@@ -355,6 +356,12 @@ def list_items(
             for item in items
             if isinstance(item.recognition_data, dict)
             and item.recognition_data.get("media_type") == media_type
+        ]
+    if free_status and free_status != "all":
+        items = [
+            item
+            for item in items
+            if free_info_for_item(item)["status"] == free_status
         ]
     total = len(items)
     start = (page - 1) * page_size

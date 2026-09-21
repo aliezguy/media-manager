@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from 'vue'
 import axios from 'axios'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules, type TableInstance } from 'element-plus'
 import { Download, Edit3, FileSearch, Plus, RefreshCw, Rss, Search, Trash2 } from 'lucide-vue-next'
@@ -143,6 +143,7 @@ const batchRecognizeLoading = ref(false)
 const selectedItems = ref<RssItem[]>([])
 const itemsTableRef = ref<TableInstance>()
 const countdownNow = ref(Date.now())
+let selectionAdjusting = false
 let countdownTimer: ReturnType<typeof setInterval> | undefined
 
 const dialogVisible = ref(false)
@@ -406,13 +407,25 @@ const canRecognize = (item: RssItem): boolean => !item.qb_hash
 const canReview = (item: RssItem): boolean => !item.qb_hash
   && !['RECOGNIZING', 'SUBMITTED', 'SUBMITTING'].includes(item.status)
 
-const displayedItems = computed(() => filters.free_status
-  ? items.value.filter(item => effectiveFreeStatus(item.free_info) === filters.free_status)
-  : items.value)
-
-const isRowSelectable = (item: RssItem): boolean => !['SUBMITTED', 'SUBMITTING', 'RECOGNIZING'].includes(item.status)
+const isRowSelectable = (item: RssItem): boolean => {
+  if (['SUBMITTED', 'SUBMITTING', 'RECOGNIZING'].includes(item.status)) return false
+  return selectedItems.value.some(selected => selected.item_id === item.item_id) || selectedItems.value.length < 50
+}
 
 const handleSelectionChange = (rows: RssItem[]) => {
+  if (selectionAdjusting) return
+  if (rows.length > 50) {
+    const limitedRows = rows.slice(0, 50)
+    selectionAdjusting = true
+    itemsTableRef.value?.clearSelection()
+    nextTick(() => {
+      limitedRows.forEach(row => itemsTableRef.value?.toggleRowSelection(row, true))
+      selectedItems.value = limitedRows
+      selectionAdjusting = false
+    })
+    ElMessage.warning('批量识别最多选择 50 条，已保留前 50 条')
+    return
+  }
   selectedItems.value = rows
 }
 
@@ -828,6 +841,7 @@ onUnmounted(() => {
             <el-option :label="STATUS_LABELS.SUBMIT_FAILED + ' / 结果不确定'" value="SUBMIT_FAILED" />
           </el-select>
           <el-select v-model="filters.free_status" clearable placeholder="全部免费状态" @change="applyFilters">
+            <el-option label="全部" value="all" />
             <el-option label="免费" value="free" />
             <el-option label="非免费" value="not_free" />
             <el-option label="未知" value="unknown" />
@@ -847,7 +861,7 @@ onUnmounted(() => {
       <el-table
         ref="itemsTableRef"
         v-loading="itemsLoading"
-        :data="displayedItems"
+        :data="items"
         class="rss-table"
         empty-text="没有符合条件的 RSS 条目"
         @row-click="openDetail"

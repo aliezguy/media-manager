@@ -543,6 +543,33 @@ def test_item_api_serializes_dynamic_free_info_without_operational_url(api):
     assert "item-secret" not in response.text
 
 
+def test_item_list_filters_free_status_before_pagination(api):
+    client, testing_session = api
+    feed_id = client.post("/api/rss/feeds", json=_feed_payload()).json()["feed_id"]
+    with testing_session() as db:
+        for index, status in enumerate(("free", "not_free", "unknown", "free")):
+            db.add(
+                RssItem(
+                    feed_id=feed_id,
+                    guid=f"free-filter-{index}",
+                    fingerprint=f"{index + 1}" * 64,
+                    title=f"Free filter {status}",
+                    raw_data={"free_info": {"status": status}},
+                )
+            )
+        db.commit()
+
+    response = client.get(
+        "/api/rss/items",
+        params={"free_status": "free", "page": 1, "page_size": 1},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["total"] == 2
+    assert len(response.json()["items"]) == 1
+    assert response.json()["items"][0]["free_info"]["status"] == "free"
+
+
 def test_poll_persists_each_rule_decision_and_keeps_unknown_types_pending(
     api, monkeypatch
 ):

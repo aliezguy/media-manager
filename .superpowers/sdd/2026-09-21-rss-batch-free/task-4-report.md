@@ -7,24 +7,34 @@
 - 增加 `STATUS_LABELS`、`DECISION_LABELS`，列表、详情和状态筛选使用中文标签。
 - 接入 `free_info`：列表和详情展示免费状态、剩余时间、截止时间；组件挂载期间每分钟刷新倒计时。
 - 订阅表单增加“仅下载免费资源”开关，保存到 `filter_rules.free_only`，并提示未知/过期资源会被拦截。
-- 增加免费状态筛选（全部、免费、非免费、未知）；当前后端列表接口未声明该筛选参数，组件同时对已加载当前页做本地过滤。
+- 增加免费状态筛选（全部、免费、非免费、未知）；后端在分页前按 `free_status` 过滤并返回正确 `total`，前端只传参、不再做当前页本地过滤。
+- 选择上限固定为 50 条；第 51 条会被禁用，批量选择超过上限时提示并保留前 50 条。
 
 ## 验证
 
 - `cd frontend && npm run type-check`：通过。
 - `cd frontend && npm run build`：通过。
+- `cd backend && venv/bin/python -m pytest -q tests/test_rss_api.py tests/test_rss_service.py tests/test_rss_filter_service.py tests/test_qb_rss_submit.py`：103 passed，2 个已有 Pydantic 弃用警告。
 - `git diff --check`：通过。
 
 构建仅输出现有的产物 chunk 体积提示（最大 chunk 超过 500 kB），未出现编译错误。
 
 ## 变更范围
 
-仅修改 `frontend/src/components/RssManager.vue` 和本报告；未改后端、qB 投递或审核决策逻辑。
+修改 RSS 路由、API 回归测试、`frontend/src/components/RssManager.vue` 和本报告；未改 qB 投递或审核决策逻辑。
 
 ## Commit
 
-`feat: add RSS batch recognition and free status UI`（最终提交哈希由任务结果返回）
+初始功能：`feat: add RSS batch recognition and free status UI`
+
+修复提交：`fix: support RSS free status filtering and cap batch selection`（最终提交哈希由任务结果返回）
+
+## Fix round 1
+
+- 修复 `/api/rss/items?free_status=...` 未生效及分页 `total` 不准确问题。
+- 修复批量选择超过 50 条时的静默截断问题。
+- 新增 `test_item_list_filters_free_status_before_pagination`，完成 RED→GREEN 验证。
 
 ## Concerns
 
-- 免费状态筛选目前由前端对当前已加载页过滤；若需要跨页精确筛选，应后续在后端 `/api/rss/items` 增加并实现 `free_status` 查询参数。
+- 构建仅有项目既有的 chunk 体积提示；无新增编译错误。
