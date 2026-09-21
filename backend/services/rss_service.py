@@ -256,6 +256,7 @@ def _free_text_signal(value: Any) -> str | None:
             "免费" in text
             or re.search(r"\bfree\s*[-_ ]?leech\b", folded) is not None
             or re.search(r"\b100\s*%\s*free\b", folded) is not None
+            or re.search(r"\bfree\s+(?:until|through)\b", folded) is not None
             or folded == "free"
         )
         negative = negative or (

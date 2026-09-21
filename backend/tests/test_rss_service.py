@@ -158,6 +158,24 @@ def test_extract_free_info_normalizes_text_sources(entry, source):
     assert info["source"] == source
 
 
+@pytest.mark.parametrize(
+    ("field", "marker"),
+    [
+        ("description", "FREE until 2026-09-22 00:00:00"),
+        ("summary", "FREE through 2026-09-22 00:00:00"),
+    ],
+)
+def test_extract_free_info_detects_english_free_deadline_context(field, marker):
+    info = rss_service.extract_free_info(
+        {field: marker},
+        now=datetime(2026, 9, 21, tzinfo=timezone.utc),
+    )
+
+    assert info["status"] == "free"
+    assert info["free_until"] == "2026-09-22T00:00:00+00:00"
+    assert info["remaining_seconds"] == 86400
+
+
 def test_extract_free_info_marks_explicit_text_free_signal():
     info = rss_service.extract_free_info(
         {"description": "本资源 FREELEECH，免费至 2026-09-22 00:00:00"},
