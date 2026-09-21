@@ -440,6 +440,81 @@ def test_auto_poll_skips_non_free_item_when_free_only_enabled(api, monkeypatch):
     assert any("资源非免费" in error["message"] for error in response.json()["errors"])
 
 
+def test_manual_submit_blocks_not_freeleech_text_when_free_only_enabled(
+    api, monkeypatch
+):
+    client, testing_session = api
+    _, item_id = _create_item(
+        testing_session,
+        feed_filter_rules={"free_only": True},
+        raw_data={
+            "description": "NOT FREELEECH",
+            "free_info": rss_service.extract_free_info(
+                {"description": "NOT FREELEECH"}
+            ),
+        },
+    )
+    calls = []
+    monkeypatch.setattr(rss_service, "add_torrent", lambda **kwargs: calls.append(kwargs))
+
+    response = client.post(f"/api/rss/items/{item_id}/submit")
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == "资源非免费"
+    assert calls == []
+
+
+def test_auto_poll_blocks_not_freeleech_text_when_free_only_enabled(api, monkeypatch):
+    _client, testing_session = api
+    with testing_session() as db:
+        feed = RssFeed(
+            name="Negative freeleech auto",
+            url="https://tracker.test/rss",
+            qb_config_id="qb-main",
+            save_path="/downloads/tv",
+            filter_rules={"media_types": ["电视剧"], "mode": "auto", "free_only": True},
+            auto_submit=True,
+        )
+        db.add(feed)
+        db.commit()
+        feed_id = feed.id
+
+    negative_entry = {"description": "NOT FREELEECH"}
+    monkeypatch.setattr(
+        rss_service,
+        "fetch_feed",
+        lambda feed, db: FetchResult(
+            entries=[
+                {
+                    "guid": "negative-freeleech-auto-guid",
+                    "title": "Negative Freeleech Auto Show",
+                    "download_url": "magnet:?xt=urn:btih:negative-freeleech-auto",
+                    "published_at": None,
+                    "raw_data": {
+                        "description": negative_entry["description"],
+                        "free_info": rss_service.extract_free_info(negative_entry),
+                    },
+                }
+            ]
+        ),
+    )
+    monkeypatch.setattr(
+        rss_service,
+        "recognize_torrent_with_mp",
+        lambda title: {"title": title, "media_type": "电视剧", "raw": {}},
+    )
+    calls = []
+    monkeypatch.setattr(rss_service, "add_torrent", lambda **kwargs: calls.append(kwargs))
+
+    with testing_session() as db:
+        rss_service.poll_feed(db.get(RssFeed, feed_id), db)
+
+    assert calls == []
+    with testing_session() as db:
+        item = db.query(RssItem).one()
+        assert item.status == "RECOGNIZED"
+
+
 def test_manual_submit_rechecks_free_status_before_qb_call(api, monkeypatch):
     client, testing_session = api
     _, item_id = _create_item(

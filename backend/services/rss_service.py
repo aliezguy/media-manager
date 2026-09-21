@@ -252,18 +252,31 @@ def _free_text_signal(value: Any) -> str | None:
     negative = False
     for text in parts:
         folded = text.casefold()
-        positive = positive or (
-            "免费" in text
-            or re.search(r"\bfree\s*[-_ ]?leech\b", folded) is not None
-            or re.search(r"\b100\s*%\s*free\b", folded) is not None
-            or re.search(r"\bfree\s+(?:until|through)\b", folded) is not None
-            or folded == "free"
+        negative_patterns = (
+            r"\b(?:not|non)[\s_-]*free(?:[\s_-]*leech)?\b",
+            r"\bfree[\s_-]*leech\s*[:=]\s*(?:false|no|0)\b",
+            r"(?:非|不|不是)\s*(?:免费|free[\s_-]*leech)",
+            r"免费(?:状态)?\s*(?:是|为|[:=：])?\s*(?:否|false|no|0)",
+            r"\bpaid\b",
         )
-        negative = negative or (
-            "非免费" in text
-            or "付费" in text
-            or re.search(r"\b(?:not|non)[\s-]+free\b", folded) is not None
-            or re.search(r"\bpaid\b", folded) is not None
+        negative_match = any(
+            re.search(pattern, folded)
+            for pattern in negative_patterns
+        )
+        negative = negative or negative_match or "非免费" in text or "付费" in text
+
+        # Remove a negated marker before checking positive markers. This keeps
+        # ``freeleech=false`` from matching the bare ``freeleech`` pattern,
+        # while still treating contradictory text as unknown.
+        positive_text = folded
+        for pattern in negative_patterns:
+            positive_text = re.sub(pattern, " ", positive_text)
+        positive = positive or (
+            "免费" in positive_text
+            or re.search(r"\bfree\s*[-_ ]?leech\b", positive_text) is not None
+            or re.search(r"\b100\s*%\s*free\b", positive_text) is not None
+            or re.search(r"\bfree\s+(?:until|through)\b", positive_text) is not None
+            or positive_text.strip() == "free"
         )
     if positive and negative:
         return "unknown"

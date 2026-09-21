@@ -55,9 +55,9 @@ FREE_RSS_DOCUMENT = b"""<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0"><channel><title>Tracker</title>
   <item>
     <guid>free-guid-1</guid><title>Free release</title>
-    <description>FREELEECH until 2026-09-22 00:00:00</description>
+    <description>FREELEECH until 2099-09-22 00:00:00</description>
     <freeleech>true</freeleech>
-    <free_until>2026-09-22T00:00:00+08:00</free_until>
+    <free_until>2099-09-22T00:00:00+08:00</free_until>
     <link>https://tracker.test/details/free</link>
     <enclosure url="https://tracker.test/free.torrent?passkey=download-secret" type="application/x-bittorrent" />
   </item>
@@ -187,6 +187,34 @@ def test_extract_free_info_marks_explicit_text_free_signal():
     assert info["source"] == "description"
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "NOT FREELEECH",
+        "NON-FREELEECH",
+        "NON FREELEECH",
+        "freeleech=false",
+        "freeleech=no",
+        "freeleech=0",
+        "本资源非免费",
+        "不是免费资源",
+        "免费=否",
+    ],
+)
+def test_extract_free_info_rejects_explicit_negative_text_signal(text):
+    info = rss_service.extract_free_info({"description": text})
+
+    assert info["status"] == "not_free"
+
+
+def test_extract_free_info_marks_conflicting_text_signals_unknown():
+    info = rss_service.extract_free_info(
+        {"description": "FREELEECH, but NOT FREELEECH"}
+    )
+
+    assert info["status"] == "unknown"
+
+
 def test_expired_free_info_is_not_free():
     info = rss_service.extract_free_info(
         {"free": True, "free_until": "2026-09-20T00:00:00+00:00"},
@@ -234,7 +262,7 @@ def test_parse_and_upsert_persist_free_info_and_keep_download_url(db_session):
 
     assert item.download_url == entry["download_url"]
     assert item.raw_data["free_info"]["status"] == "free"
-    assert item.raw_data["free_info"]["free_until"] == "2026-09-22T00:00:00+08:00"
+    assert item.raw_data["free_info"]["free_until"] == "2099-09-22T00:00:00+08:00"
 
 
 def test_repeated_upsert_refreshes_rss_metadata_but_preserves_audit_fields(db_session):
