@@ -24,6 +24,7 @@ interface RssFeed {
 
 interface RecognitionData {
   title?: string | null
+  category?: string | null
   year?: string | number | null
   media_type?: string | null
   media_source?: string | null
@@ -714,7 +715,7 @@ onMounted(refreshAll)
           <template #default="{ row }">
             <div v-if="row.recognition_data" class="media-cell">
               <strong>{{ row.recognition_data.tmdb_name || row.recognition_data.title || '—' }}</strong>
-              <span>{{ mediaTypeLabel(row.recognition_data.media_type) }} · {{ row.recognition_data.year || '年份未知' }} · TMDB {{ row.recognition_data.tmdb_id || '—' }}</span>
+              <span>{{ mediaTypeLabel(row.recognition_data.media_type) }} · {{ row.recognition_data.category || '未分类' }} · {{ row.recognition_data.year || '年份未知' }} · TMDB {{ row.recognition_data.tmdb_id || '—' }}</span>
               <span v-if="row.recognition_data.season || row.recognition_data.episodes?.length">
                 S{{ row.recognition_data.season ?? '—' }} · 集 {{ row.recognition_data.episodes?.join(', ') || '—' }}
               </span>
@@ -864,6 +865,8 @@ onMounted(refreshAll)
         </div>
         <el-descriptions :column="1" border>
           <el-descriptions-item label="原标题">{{ selectedItem.title || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="识别标题">{{ selectedItem.recognition_data?.tmdb_name || selectedItem.recognition_data?.title || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="媒体分类">{{ selectedItem.recognition_data?.category || '未分类' }}</el-descriptions-item>
           <el-descriptions-item label="来源">{{ feedName(selectedItem.feed_id) }}</el-descriptions-item>
           <el-descriptions-item label="发布时间">{{ formatDate(selectedItem.published_at) }}</el-descriptions-item>
           <el-descriptions-item label="下载地址">{{ safeUrlSummary(selectedItem.download_url) }}</el-descriptions-item>

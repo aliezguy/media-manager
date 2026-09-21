@@ -86,6 +86,40 @@ def test_v2_meta_info_and_v3_media_info_share_the_normalized_contract(monkeypatc
         assert "v3-secret" not in str(result["raw"])
 
 
+def test_media_info_title_and_category_are_preserved_for_rss_recognition():
+    payload = {
+        "success": True,
+        "data": {
+            "meta_info": {
+                "name": "Spring Of The Blade",
+                "cn_name": None,
+                "type": "电视剧",
+            },
+            "media_info": {
+                "title": "一瓯春",
+                "category": "国产剧",
+            },
+        },
+    }
+
+    result = mp_service.normalize_mp_recognition(payload, "Spring.Of.The.Blade")
+
+    assert result is not None
+    assert result["title"] == "一瓯春"
+    assert result["tmdb_name"] == "一瓯春"
+    assert result["category"] == "国产剧"
+
+
+def test_missing_category_is_normalized_to_none_without_guessing():
+    result = mp_service.normalize_mp_recognition(
+        {"meta_info": {"name": "Unclassified Show", "type": "电视剧"}},
+        "Unclassified.Show",
+    )
+
+    assert result is not None
+    assert result["category"] is None
+
+
 @pytest.mark.parametrize(
     ("episode_fields", "expected"),
     [

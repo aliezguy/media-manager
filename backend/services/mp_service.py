@@ -866,6 +866,7 @@ def normalize_mp_recognition(payload: object, torrent_name: str) -> dict | None:
         return None
 
     sources: list[dict[str, Any]] = [payload]
+    preferred_media_info: dict[str, Any] = {}
     data = payload.get("data")
     if isinstance(data, dict):
         sources.append(data)
@@ -876,12 +877,20 @@ def normalize_mp_recognition(payload: object, torrent_name: str) -> dict | None:
         media_info = container.get("media_info")
         if isinstance(media_info, dict):
             sources.append(media_info)
+            preferred_media_info.update(media_info)
 
     media: dict[str, Any] = {}
     for source in sources:
         media.update(source)
 
-    title_value = media.get("cn_name") or media.get("name") or media.get("title")
+    title_value = (
+        preferred_media_info.get("cn_name")
+        or preferred_media_info.get("title")
+        or preferred_media_info.get("name")
+        or media.get("cn_name")
+        or media.get("name")
+        or media.get("title")
+    )
     title = str(title_value).strip() if title_value is not None else ""
     if not title:
         return None
@@ -932,6 +941,10 @@ def normalize_mp_recognition(payload: object, torrent_name: str) -> dict | None:
     if media_source is None and tmdb_id is not None:
         media_source = "themoviedb"
 
+    category_value = media.get("category")
+    category = str(category_value).strip() if category_value is not None else None
+    category = category or None
+
     complete_value = media.get("is_complete")
     if complete_value is None:
         complete_value = media.get("complete")
@@ -950,6 +963,7 @@ def normalize_mp_recognition(payload: object, torrent_name: str) -> dict | None:
         "media_type": media_type,
         "media_source": media_source,
         "media_id": media_id,
+        "category": category,
         "episodes": _recognition_episodes(media),
         "is_complete": is_complete,
         "raw": _redact_json_value(payload),
