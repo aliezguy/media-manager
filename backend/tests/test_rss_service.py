@@ -1,7 +1,7 @@
 """RSS/Atom parsing, safe diagnostics, and idempotent persistence tests."""
 import os
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -48,6 +48,19 @@ ATOM_DOCUMENT = b"""<?xml version="1.0" encoding="utf-8"?>
     <link rel="enclosure" type="application/x-bittorrent" href="https://tracker.test/atom.torrent?token=secret" />
   </entry>
 </feed>"""
+
+
+FREE_RSS_DOCUMENT = b"""<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>Tracker</title>
+  <item>
+    <guid>free-guid-1</guid><title>Free release</title>
+    <description>FREELEECH until 2026-09-22 00:00:00</description>
+    <freeleech>true</freeleech>
+    <free_until>2026-09-22T00:00:00+08:00</free_until>
+    <link>https://tracker.test/details/free</link>
+    <enclosure url="https://tracker.test/free.torrent?passkey=download-secret" type="application/x-bittorrent" />
+  </item>
+</channel></rss>"""
 
 
 class FakeResponse:
@@ -97,6 +110,60 @@ def test_parse_atom_supports_id_updated_and_enclosure():
     assert entry["title"] == "Atom release"
     assert entry["published_at"] == datetime(2025, 9, 20, 8, 30)
     assert entry["download_url"] == "https://tracker.test/atom.torrent?token=secret"
+
+
+def test_extract_free_info_from_structured_fields():
+    info = rss_service.extract_free_info(
+        {"freeleech": True, "free_until": "2026-09-22T00:00:00+08:00"},
+        now=datetime(2026, 9, 21, tzinfo=timezone.utc),
+    )
+
+    assert info["status"] == "free"
+    assert info["free_until"] == "2026-09-22T00:00:00+08:00"
+    assert info["remaining_seconds"] == 57600
+    assert info["discount_percent"] == 100
+    assert info["source"] == "field"
+
+
+def test_extract_free_info_marks_unknown_when_no_explicit_signal():
+    assert rss_service.extract_free_info({"title": "Example 1080p"})["status"] == "unknown"
+
+
+def test_extract_free_info_marks_explicit_text_free_signal():
+    info = rss_service.extract_free_info(
+        {"description": "本资源 FREELEECH，免费至 2026-09-22 00:00:00"},
+        now=datetime(2026, 9, 21, tzinfo=timezone.utc),
+    )
+
+    assert info["status"] == "free"
+    assert info["source"] == "description"
+
+
+def test_expired_free_info_is_not_free():
+    info = rss_service.extract_free_info(
+        {"free": True, "free_until": "2026-09-20T00:00:00+00:00"},
+        now=datetime(2026, 9, 21, tzinfo=timezone.utc),
+    )
+
+    assert info["status"] == "not_free"
+    assert info["remaining_seconds"] == 0
+
+
+def test_parse_and_upsert_persist_free_info_and_keep_download_url(db_session):
+    feed = _feed(db_session)
+    entry = rss_service.parse_feed_document(FREE_RSS_DOCUMENT)[0]
+
+    assert entry["download_url"] == "https://tracker.test/free.torrent?passkey=download-secret"
+    assert entry["raw_data"]["freeleech"] == "true"
+    assert entry["raw_data"]["free_info"]["status"] == "free"
+
+    item = rss_service.upsert_entries(db_session, feed, [entry])[0]
+    db_session.commit()
+    db_session.refresh(item)
+
+    assert item.download_url == entry["download_url"]
+    assert item.raw_data["free_info"]["status"] == "free"
+    assert item.raw_data["free_info"]["free_until"] == "2026-09-22T00:00:00+08:00"
 
 
 def test_fingerprint_without_guid_is_stable_after_whitespace_normalization():

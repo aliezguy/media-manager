@@ -43,6 +43,29 @@ _STANDALONE_BEARER_RE = re.compile(
 logger = logging.getLogger(__name__)
 
 
+_FREE_STATUS_FIELDS = (
+    "freeleech",
+    "free",
+    "discount",
+    "download_factor",
+)
+_FREE_EXPIRY_FIELDS = ("free_until", "expires", "expiration", "promotion_end")
+_FREE_TEXT_FIELDS = ("description", "summary", "title", "tags", "category")
+_FREE_KEYS = {"free", "freeleech", "免费", "100%free", "100%freeleech"}
+_NOT_FREE_KEYS = {
+    "false",
+    "no",
+    "off",
+    "0",
+    "0%",
+    "paid",
+    "notfree",
+    "not free",
+    "非免费",
+    "付费",
+}
+
+
 @dataclass
 class FetchResult:
     entries: list[dict[str, Any]] = field(default_factory=list)
@@ -154,6 +177,203 @@ def _published_at(entry: Any) -> datetime | None:
         return None
 
 
+def _normalized_key(value: Any) -> str:
+    return re.sub(r"[_\-\s]", "", str(value or "").casefold())
+
+
+def _entry_values(entry: Any) -> dict[str, Any]:
+    if not hasattr(entry, "items"):
+        return {}
+    return {_normalized_key(key): value for key, value in entry.items()}
+
+
+def _as_aware(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value
+
+
+def _parse_free_until(value: Any) -> datetime | None:
+    if isinstance(value, datetime):
+        return _as_aware(value)
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text:
+        return None
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        parsed = None
+        for format_text in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
+            try:
+                parsed = datetime.strptime(text, format_text)
+                break
+            except ValueError:
+                continue
+        if parsed is None:
+            return None
+    return _as_aware(parsed)
+
+
+def _free_until_from_text(value: Any) -> datetime | None:
+    text = " ".join(_text_values(value))
+    match = re.search(
+        r"\b\d{4}-\d{2}-\d{2}(?:T|\s+)\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?",
+        text,
+    )
+    return _parse_free_until(match.group(0)) if match else None
+
+
+def _text_values(value: Any) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, (list, tuple, set)):
+        result: list[str] = []
+        for item in value:
+            result.extend(_text_values(item))
+        return result
+    if hasattr(value, "get"):
+        result = []
+        for key in ("term", "name", "label", "value"):
+            if value.get(key) is not None:
+                result.extend(_text_values(value.get(key)))
+        return result
+    return [str(value)]
+
+
+def _free_text_signal(value: Any) -> str | None:
+    text = " ".join(_text_values(value)).strip()
+    if not text:
+        return None
+    folded = text.casefold()
+    positive = (
+        "免费" in text
+        or re.search(r"\bfree\s*[-_ ]?leech\b", folded) is not None
+        or re.search(r"\b100\s*%\s*free\b", folded) is not None
+        or re.search(r"(?<![\w])free(?![\w])", folded) is not None
+    )
+    negative = (
+        "非免费" in text
+        or "付费" in text
+        or re.search(r"\b(?:not|non)[\s-]+free\b", folded) is not None
+        or re.search(r"\bpaid\b", folded) is not None
+    )
+    if positive and negative:
+        return "unknown"
+    if positive:
+        return "free"
+    if negative:
+        return "not_free"
+    return None
+
+
+def _structured_free_signal(value: Any, field: str) -> tuple[str, int | None] | None:
+    if isinstance(value, bool):
+        return ("free" if value else "not_free", 100 if value else 0)
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if value == 100:
+            return "free", 100
+        if value == 0:
+            return "not_free", 0
+        if field == "discount":
+            return "not_free", int(value) if 0 <= value <= 100 else None
+        return None
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text:
+        return None
+    folded = text.casefold()
+    compact = re.sub(r"[\s_-]+", "", folded)
+    if compact in _FREE_KEYS or compact in {"true", "yes", "on", "1", "100", "100%"}:
+        return "free", 100
+    if compact in _NOT_FREE_KEYS:
+        return "not_free", 0
+    try:
+        numeric = float(compact.rstrip("%"))
+    except ValueError:
+        return None
+    if numeric == 100:
+        return "free", 100
+    if numeric == 0:
+        return "not_free", 0
+    if field == "discount" and 0 < numeric < 100:
+        return "not_free", int(numeric)
+    return None
+
+
+def extract_free_info(entry: Any, now: datetime | None = None) -> dict[str, Any]:
+    """Extract explicit freeleech metadata without guessing missing signals."""
+    values = _entry_values(entry)
+    status_signals: list[tuple[str, str, int | None]] = []
+    for field in _FREE_STATUS_FIELDS:
+        key = _normalized_key(field)
+        if key not in values:
+            continue
+        signal = _structured_free_signal(values[key], key)
+        if signal:
+            status_signals.append((signal[0], "field", signal[1]))
+
+    for field in _FREE_TEXT_FIELDS:
+        key = _normalized_key(field)
+        if key not in values:
+            continue
+        signal = _free_text_signal(values[key])
+        if signal:
+            status_signals.append(
+                (signal, "tag" if key == "tags" else field, 100 if signal == "free" else None)
+            )
+
+    statuses = {signal[0] for signal in status_signals}
+    if len(statuses) == 1 and "unknown" not in statuses:
+        status = statuses.pop()
+    elif statuses:
+        status = "unknown"
+    else:
+        status = "unknown"
+
+    free_until = None
+    for field in _FREE_EXPIRY_FIELDS:
+        key = _normalized_key(field)
+        if key in values:
+            free_until = _parse_free_until(values[key])
+            if free_until is not None:
+                break
+    if free_until is None:
+        for field in _FREE_TEXT_FIELDS:
+            key = _normalized_key(field)
+            if key not in values or _free_text_signal(values[key]) != "free":
+                continue
+            free_until = _free_until_from_text(values[key])
+            if free_until is not None:
+                break
+    free_until_text = free_until.isoformat() if free_until else None
+    remaining_seconds = None
+    if free_until is not None:
+        reference = _as_aware(now or datetime.now(timezone.utc))
+        remaining = (free_until - reference).total_seconds()
+        remaining_seconds = max(0, int(remaining))
+        if remaining <= 0:
+            status = "not_free"
+
+    source = status_signals[0][1] if status_signals else None
+    discount_percent = None
+    for signal_status, _signal_source, discount in status_signals:
+        if discount is not None:
+            discount_percent = discount
+            break
+    return {
+        "status": status,
+        "free_until": free_until_text,
+        "remaining_seconds": remaining_seconds,
+        "discount_percent": discount_percent,
+        "source": source,
+    }
+
+
 def _raw_entry(entry: Any) -> dict[str, Any]:
     enclosures = []
     for enclosure in entry.get("enclosures", []) or []:
@@ -164,13 +384,27 @@ def _raw_entry(entry: Any) -> dict[str, Any]:
                     "type": enclosure.get("type"),
                 }
             )
-    return {
+    raw_data = {
         "guid": entry.get("id") or entry.get("guid"),
         "title": entry.get("title"),
         "published": entry.get("published") or entry.get("updated"),
         "link": entry.get("link"),
         "enclosures": enclosures,
     }
+    source_values = _entry_values(entry)
+    for field in (
+        "description",
+        "summary",
+        "tags",
+        "category",
+        *_FREE_STATUS_FIELDS,
+        *_FREE_EXPIRY_FIELDS,
+    ):
+        key = _normalized_key(field)
+        if key in source_values:
+            raw_data[field] = source_values[key]
+    raw_data["free_info"] = extract_free_info(entry)
+    return raw_data
 
 
 def parse_feed_document(content: bytes) -> list[dict[str, Any]]:
