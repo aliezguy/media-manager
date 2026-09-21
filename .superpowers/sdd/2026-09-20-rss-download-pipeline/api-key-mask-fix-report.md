@@ -34,7 +34,7 @@ AssertionError: api-key=hyphen 和 API-KEY=upper 未被遮罩
 
 ## 提交
 
-Commit: pending
+Code/test commit: `800924c` (`fix: mask RSS api-key variants`)
 
 ## Concerns
 
