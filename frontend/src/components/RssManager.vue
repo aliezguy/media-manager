@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import axios from 'axios'
-import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
+import { ElMessage, ElMessageBox, type FormInstance, type FormRules, type TableInstance } from 'element-plus'
 import { Download, Edit3, FileSearch, Plus, RefreshCw, Rss, Search, Trash2 } from 'lucide-vue-next'
 
 interface RssFeed {
@@ -20,6 +20,14 @@ interface RssFeed {
   last_error: unknown
   created_at: string | null
   updated_at: string | null
+}
+
+interface FreeInfo {
+  status: 'free' | 'not_free' | 'unknown' | string
+  free_until: string | null
+  remaining_seconds: number | null
+  discount_percent: number | null
+  source: string | null
 }
 
 interface RecognitionData {
@@ -48,6 +56,7 @@ interface RssItem {
   download_url: string | null
   published_at: string | null
   raw_data: unknown
+  free_info: FreeInfo | null
   recognition_data: RecognitionData | null
   status: string
   decision: string
@@ -82,6 +91,13 @@ interface PollResult {
   errors: Array<{ feed_id: number; item_id: number | null; message: string }>
 }
 
+interface BatchRecognizeResult {
+  recognized: number
+  failed: number
+  skipped: number
+  results: Array<{ item_id: number; status: string; reason?: string; error?: string | null }>
+}
+
 interface FilterRules {
   media_types: string[]
   include_keywords: string[]
@@ -89,6 +105,7 @@ interface FilterRules {
   years: string[]
   resolutions: string[]
   required_tags: string[]
+  free_only: boolean
   mode: 'manual' | 'auto'
 }
 
@@ -106,6 +123,7 @@ interface FeedForm {
   resolutions: string
   required_tags: string
   filter_mode: 'manual' | 'auto'
+  free_only: boolean
   enabled: boolean
   auto_submit: boolean
 }
@@ -121,6 +139,11 @@ const pollLoadingId = ref<number | null>(null)
 const recognizeLoadingId = ref<number | null>(null)
 const submitLoadingId = ref<number | null>(null)
 const decisionLoadingId = ref<number | null>(null)
+const batchRecognizeLoading = ref(false)
+const selectedItems = ref<RssItem[]>([])
+const itemsTableRef = ref<TableInstance>()
+const countdownNow = ref(Date.now())
+let countdownTimer: ReturnType<typeof setInterval> | undefined
 
 const dialogVisible = ref(false)
 const editingFeed = ref<RssFeed | null>(null)
@@ -140,6 +163,7 @@ const feedForm = reactive<FeedForm>({
   resolutions: '',
   required_tags: '',
   filter_mode: 'manual',
+  free_only: false,
   enabled: true,
   auto_submit: false,
 })
@@ -153,6 +177,7 @@ const filters = reactive({
   status: '',
   media_type: '',
   keyword: '',
+  free_status: '',
 })
 const page = ref(1)
 const pageSize = ref(50)
@@ -184,6 +209,36 @@ const mediaTypeLabel = (value: string | null | undefined): string => {
   return MEDIA_TYPE_OPTIONS.find(option => option.value === value)?.label || value
 }
 
+const STATUS_LABELS: Record<string, string> = {
+  DISCOVERED: '待识别',
+  RECOGNIZING: '识别中',
+  RECOGNIZED: '已识别',
+  RECOGNITION_FAILED: '识别失败',
+  SUBMITTING: '投递中',
+  SUBMITTED: '已提交',
+  SUBMIT_FAILED: '投递失败',
+}
+
+const DECISION_LABELS: Record<string, string> = {
+  pending: '待审核',
+  approve: '已批准',
+  reject: '已拒绝',
+}
+
+const FREE_STATUS_LABELS: Record<string, string> = {
+  free: '免费',
+  not_free: '非免费',
+  unknown: '未知',
+}
+
+const freeStatusLabel = (status: string | null | undefined): string => FREE_STATUS_LABELS[status || 'unknown'] || '未知'
+
+const freeStatusType = (status: string | null | undefined) => {
+  if (status === 'free') return 'success'
+  if (status === 'not_free') return 'danger'
+  return 'info'
+}
+
 const getErrorMessage = (error: unknown, fallback: string): string => {
   if (axios.isAxiosError(error)) {
     const detail = error.response?.data?.detail
@@ -198,6 +253,35 @@ const formatDate = (value: string | null): string => {
   const date = new Date(value)
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN')
 }
+
+const freeRemainingSeconds = (info: FreeInfo | null | undefined): number | null => {
+  if (!info) return null
+  if (!info.free_until) return info.remaining_seconds
+  const deadline = new Date(info.free_until).getTime()
+  if (Number.isNaN(deadline)) return info.remaining_seconds
+  return Math.max(0, Math.floor((deadline - countdownNow.value) / 1000))
+}
+
+const effectiveFreeStatus = (info: FreeInfo | null | undefined): string => {
+  if (!info) return 'unknown'
+  return info.status === 'free' && info.free_until && freeRemainingSeconds(info) === 0
+    ? 'not_free'
+    : info.status
+}
+
+const formatRemaining = (info: FreeInfo | null | undefined): string => {
+  const seconds = freeRemainingSeconds(info)
+  if (seconds === null) return info?.status === 'free' ? '截止时间未知' : '—'
+  if (seconds <= 0) return '已结束'
+  const days = Math.floor(seconds / 86400)
+  const hours = Math.floor((seconds % 86400) / 3600)
+  const minutes = Math.floor((seconds % 3600) / 60)
+  if (days) return `剩余 ${days}天${hours}小时`
+  if (hours) return `剩余 ${hours}小时${minutes}分钟`
+  return `剩余 ${Math.max(1, minutes)}分钟`
+}
+
+const decisionLabel = (decision: string | null | undefined): string => DECISION_LABELS[decision || ''] || '未知'
 
 const safeUrlSummary = (value: string | null): string => {
   if (!value) return '—'
@@ -255,6 +339,7 @@ const normalizeFilterRules = (value: unknown): FilterRules => {
     years: array('years'),
     resolutions: array('resolutions'),
     required_tags: array('required_tags'),
+    free_only: source.free_only === true,
     mode: source.mode === 'auto' ? 'auto' : 'manual',
   }
 }
@@ -268,6 +353,7 @@ const ruleSummary = (value: unknown): string => {
     rules.years.length ? `年份 ${rules.years.join('/')}` : '',
     rules.resolutions.length ? `清晰度 ${rules.resolutions.join('/')}` : '',
     rules.required_tags.length ? `标签 ${rules.required_tags.join('/')}` : '',
+    rules.free_only ? '仅免费资源' : '',
   ].filter(Boolean)
   return parts.length ? `${rules.mode === 'auto' ? '自动' : '手动'} · ${parts.join(' · ')}` : '未配置筛选条件'
 }
@@ -279,6 +365,7 @@ const formRulePreview = computed(() => ruleSummary({
   years: parseList(feedForm.years),
   resolutions: parseList(feedForm.resolutions),
   required_tags: parseList(feedForm.required_tags),
+  free_only: feedForm.free_only,
   mode: feedForm.filter_mode,
 }))
 
@@ -297,10 +384,7 @@ const isUncertainResult = (item: RssItem): boolean => item.status === 'SUBMIT_FA
 
 const statusLabel = (item: RssItem): string => {
   if (isUncertainResult(item)) return '结果不确定'
-  if (item.status === 'SUBMIT_FAILED') return '投递失败'
-  if (item.status === 'SUBMITTING') return '投递中'
-  if (item.status === 'SUBMITTED') return '已提交'
-  return item.status
+  return STATUS_LABELS[item.status] || item.status || '未知状态'
 }
 
 const statusType = (item: RssItem) => {
@@ -321,6 +405,21 @@ const canRecognize = (item: RssItem): boolean => !item.qb_hash
 
 const canReview = (item: RssItem): boolean => !item.qb_hash
   && !['RECOGNIZING', 'SUBMITTED', 'SUBMITTING'].includes(item.status)
+
+const displayedItems = computed(() => filters.free_status
+  ? items.value.filter(item => effectiveFreeStatus(item.free_info) === filters.free_status)
+  : items.value)
+
+const isRowSelectable = (item: RssItem): boolean => !['SUBMITTED', 'SUBMITTING', 'RECOGNIZING'].includes(item.status)
+
+const handleSelectionChange = (rows: RssItem[]) => {
+  selectedItems.value = rows
+}
+
+const clearItemSelection = () => {
+  selectedItems.value = []
+  itemsTableRef.value?.clearSelection()
+}
 
 const fetchFeeds = async () => {
   feedsLoading.value = true
@@ -348,6 +447,7 @@ const fetchQbConfigs = async () => {
 }
 
 const fetchItems = async () => {
+  clearItemSelection()
   itemsLoading.value = true
   try {
     const params: Record<string, string | number> = { page: page.value, page_size: pageSize.value }
@@ -355,6 +455,7 @@ const fetchItems = async () => {
     if (filters.status) params.status = filters.status
     if (filters.media_type) params.media_type = filters.media_type
     if (filters.keyword.trim()) params.keyword = filters.keyword.trim()
+    if (filters.free_status) params.free_status = filters.free_status
     const response = await axios.get<PaginatedResponse<RssItem>>('/api/rss/items', { params })
     items.value = response.data.items || []
     total.value = response.data.total || 0
@@ -388,6 +489,7 @@ const resetForm = () => {
     resolutions: '',
     required_tags: '',
     filter_mode: 'manual',
+    free_only: false,
     enabled: true,
     auto_submit: false,
   })
@@ -417,6 +519,7 @@ const openEdit = (feed: RssFeed) => {
     resolutions: rules.resolutions.join(', '),
     required_tags: rules.required_tags.join(', '),
     filter_mode: rules.mode,
+    free_only: rules.free_only,
     enabled: feed.enabled,
     auto_submit: feed.auto_submit,
   })
@@ -440,6 +543,7 @@ const saveFeed = async () => {
       years: parseList(feedForm.years),
       resolutions: parseList(feedForm.resolutions),
       required_tags: parseList(feedForm.required_tags),
+      free_only: feedForm.free_only,
       mode: feedForm.filter_mode,
     },
     enabled: feedForm.enabled,
@@ -459,6 +563,24 @@ const saveFeed = async () => {
     ElMessage.error(getErrorMessage(error, '保存 RSS 订阅失败'))
   } finally {
     savingFeed.value = false
+  }
+}
+
+const batchRecognize = async () => {
+  const itemIds = selectedItems.value.slice(0, 50).map(item => item.item_id)
+  if (!itemIds.length) return
+  batchRecognizeLoading.value = true
+  try {
+    const response = await axios.post<BatchRecognizeResult>('/api/rss/items/batch-recognize', { item_ids: itemIds })
+    const result = response.data
+    const summary = `成功 ${result.recognized}，失败 ${result.failed}，跳过 ${result.skipped}`
+    result.failed || result.skipped ? ElMessage.warning(`批量识别完成：${summary}`) : ElMessage.success(`批量识别完成：${summary}`)
+    clearItemSelection()
+    await fetchItems()
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '批量识别失败'))
+  } finally {
+    batchRecognizeLoading.value = false
   }
 }
 
@@ -499,7 +621,7 @@ const applyFilters = () => {
 }
 
 const resetFilters = () => {
-  Object.assign(filters, { feed_id: '', status: '', media_type: '', keyword: '' })
+  Object.assign(filters, { feed_id: '', status: '', media_type: '', keyword: '', free_status: '' })
   page.value = 1
   fetchItems()
 }
@@ -593,7 +715,16 @@ const decideItem = async (item: RssItem, decision: 'approve' | 'reject' | 'pendi
   }
 }
 
-onMounted(refreshAll)
+onMounted(() => {
+  countdownTimer = setInterval(() => {
+    countdownNow.value = Date.now()
+  }, 60_000)
+  refreshAll()
+})
+
+onUnmounted(() => {
+  if (countdownTimer) clearInterval(countdownTimer)
+})
 </script>
 
 <template>
@@ -676,18 +807,30 @@ onMounted(refreshAll)
     <section class="panel item-panel">
       <div class="panel-heading item-heading">
         <div><h3>条目预览</h3><span>共 {{ total }} 条</span></div>
-        <div class="filters">
+        <div class="item-heading-actions">
+          <el-button
+            type="primary"
+            :loading="batchRecognizeLoading"
+            :disabled="!selectedItems.length"
+            @click="batchRecognize"
+          >批量识别（{{ selectedItems.length }}）</el-button>
+          <div class="filters">
           <el-select v-model="filters.feed_id" clearable placeholder="全部订阅" @change="applyFilters">
             <el-option v-for="feed in feeds" :key="feed.feed_id" :label="feed.name" :value="String(feed.feed_id)" />
           </el-select>
           <el-select v-model="filters.status" clearable placeholder="全部状态" @change="applyFilters">
-            <el-option label="待识别" value="DISCOVERED" />
-            <el-option label="识别中" value="RECOGNIZING" />
-            <el-option label="已识别" value="RECOGNIZED" />
-            <el-option label="识别失败" value="RECOGNITION_FAILED" />
-            <el-option label="投递中" value="SUBMITTING" />
-            <el-option label="已提交" value="SUBMITTED" />
-            <el-option label="投递失败/结果不确定" value="SUBMIT_FAILED" />
+            <el-option :label="STATUS_LABELS.DISCOVERED" value="DISCOVERED" />
+            <el-option :label="STATUS_LABELS.RECOGNIZING" value="RECOGNIZING" />
+            <el-option :label="STATUS_LABELS.RECOGNIZED" value="RECOGNIZED" />
+            <el-option :label="STATUS_LABELS.RECOGNITION_FAILED" value="RECOGNITION_FAILED" />
+            <el-option :label="STATUS_LABELS.SUBMITTING" value="SUBMITTING" />
+            <el-option :label="STATUS_LABELS.SUBMITTED" value="SUBMITTED" />
+            <el-option :label="STATUS_LABELS.SUBMIT_FAILED + ' / 结果不确定'" value="SUBMIT_FAILED" />
+          </el-select>
+          <el-select v-model="filters.free_status" clearable placeholder="全部免费状态" @change="applyFilters">
+            <el-option label="免费" value="free" />
+            <el-option label="非免费" value="not_free" />
+            <el-option label="未知" value="unknown" />
           </el-select>
           <el-select v-model="filters.media_type" clearable filterable allow-create placeholder="全部媒体类型" @change="applyFilters">
             <el-option v-for="option in MEDIA_TYPE_OPTIONS" :key="option.value" :label="option.label" :value="option.value" />
@@ -697,10 +840,20 @@ onMounted(refreshAll)
           </el-input>
           <el-button @click="applyFilters">筛选</el-button>
           <el-button text @click="resetFilters">重置</el-button>
+          </div>
         </div>
       </div>
 
-      <el-table v-loading="itemsLoading" :data="items" class="rss-table" empty-text="没有符合条件的 RSS 条目" @row-click="openDetail">
+      <el-table
+        ref="itemsTableRef"
+        v-loading="itemsLoading"
+        :data="displayedItems"
+        class="rss-table"
+        empty-text="没有符合条件的 RSS 条目"
+        @row-click="openDetail"
+        @selection-change="handleSelectionChange"
+      >
+        <el-table-column type="selection" width="48" :selectable="isRowSelectable" />
         <el-table-column prop="title" label="原标题" min-width="220" show-overflow-tooltip />
         <el-table-column label="来源" width="130">
           <template #default="{ row }">{{ feedName(row.feed_id) }}</template>
@@ -710,6 +863,14 @@ onMounted(refreshAll)
         </el-table-column>
         <el-table-column label="处理状态" width="115">
           <template #default="{ row }"><el-tag size="small" :type="statusType(row)">{{ statusLabel(row) }}</el-tag></template>
+        </el-table-column>
+        <el-table-column label="免费状态" width="142">
+          <template #default="{ row }">
+            <div class="free-cell">
+              <el-tag size="small" :type="freeStatusType(effectiveFreeStatus(row.free_info))">{{ freeStatusLabel(effectiveFreeStatus(row.free_info)) }}</el-tag>
+              <span v-if="row.free_info?.free_until">{{ formatRemaining(row.free_info) }}</span>
+            </div>
+          </template>
         </el-table-column>
         <el-table-column label="媒体信息" min-width="240">
           <template #default="{ row }">
@@ -723,7 +884,9 @@ onMounted(refreshAll)
             <span v-else class="muted">—</span>
           </template>
         </el-table-column>
-        <el-table-column prop="decision" label="决策" width="100" />
+        <el-table-column label="决策" width="100">
+          <template #default="{ row }">{{ decisionLabel(row.decision) }}</template>
+        </el-table-column>
         <el-table-column label="qB Hash" width="130" show-overflow-tooltip>
           <template #default="{ row }">{{ row.qb_hash || '—' }}</template>
         </el-table-column>
@@ -816,6 +979,13 @@ onMounted(refreshAll)
           </div>
           <div class="field-hint">默认关闭；只有规则或人工明确批准的条目才允许自动或手动投递。</div>
         </el-form-item>
+        <el-form-item label="仅下载免费资源">
+          <div class="warning-switch">
+            <el-switch v-model="feedForm.free_only" />
+            <span>只允许免费状态的资源投递</span>
+          </div>
+          <div class="field-hint warning-hint">开启后，免费状态未知或已过期的资源会被拦截。</div>
+        </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="dialogVisible = false">取消</el-button>
@@ -871,8 +1041,13 @@ onMounted(refreshAll)
           <el-descriptions-item label="发布时间">{{ formatDate(selectedItem.published_at) }}</el-descriptions-item>
           <el-descriptions-item label="下载地址">{{ safeUrlSummary(selectedItem.download_url) }}</el-descriptions-item>
           <el-descriptions-item label="GUID">{{ safeUrlSummary(selectedItem.guid) }}</el-descriptions-item>
-          <el-descriptions-item label="决策">{{ selectedItem.decision }}</el-descriptions-item>
+          <el-descriptions-item label="决策">{{ decisionLabel(selectedItem.decision) }}</el-descriptions-item>
           <el-descriptions-item label="决策原因">{{ stringify(selectedItem.decision_reason) }}</el-descriptions-item>
+          <el-descriptions-item label="免费状态">
+            <el-tag size="small" :type="freeStatusType(effectiveFreeStatus(selectedItem.free_info))">{{ freeStatusLabel(effectiveFreeStatus(selectedItem.free_info)) }}</el-tag>
+          </el-descriptions-item>
+          <el-descriptions-item label="免费剩余时间">{{ formatRemaining(selectedItem.free_info) }}</el-descriptions-item>
+          <el-descriptions-item label="免费截止时间">{{ formatDate(selectedItem.free_info?.free_until || null) }}</el-descriptions-item>
           <el-descriptions-item label="qB Hash">{{ selectedItem.qb_hash || '—' }}</el-descriptions-item>
           <el-descriptions-item label="错误摘要"><span class="error-text">{{ stringify(selectedItem.last_error) }}</span></el-descriptions-item>
         </el-descriptions>
@@ -904,6 +1079,7 @@ h2 { font-size: 17px; color: #fff; }
 .panel { overflow: hidden; margin-bottom: 16px; border: 1px solid rgba(148,163,184,.12); border-radius: 14px; background: rgba(15,23,42,.72); box-shadow: 0 10px 35px rgba(2,6,23,.2); }
 .panel-heading { justify-content: space-between; gap: 14px; padding: 14px 16px; border-bottom: 1px solid rgba(148,163,184,.1); }
 .panel-heading h3 { font-size: 14px; color: #f8fafc; }
+.item-heading-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 9px; }
 .feed-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 10px; padding: 12px; }
 .feed-card { display: flex; flex-direction: column; justify-content: space-between; gap: 14px; min-width: 0; padding: 14px; border: 1px solid rgba(148,163,184,.12); border-radius: 11px; background: rgba(255,255,255,.025); }
 .feed-name-row { gap: 8px; }
@@ -922,6 +1098,8 @@ h2 { font-size: 17px; color: #fff; }
 .media-cell { display: flex; flex-direction: column; gap: 3px; }
 .media-cell strong { color: #e2e8f0; }
 .media-cell span, .muted { font-size: 12px; color: #64748b; }
+.free-cell { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
+.free-cell span { color: #64748b; font-size: 11px; }
 .pagination-wrap { display: flex; justify-content: flex-end; padding: 14px 16px; }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
 .rule-editor { margin: 4px 0 18px; padding: 13px; border: 1px solid rgba(59,130,246,.2); border-radius: 10px; background: rgba(59,130,246,.045); }
@@ -933,6 +1111,7 @@ h2 { font-size: 17px; color: #fff; }
 .match-preview { padding: 9px 10px; border-radius: 7px; background: rgba(15,23,42,.7); color: #94a3b8; font-size: 12px; line-height: 1.55; }
 .match-preview span { margin-right: 8px; color: #38bdf8; font-weight: 700; }
 .field-hint { margin-top: 6px; font-size: 12px; color: #64748b; }
+.warning-hint { color: #f59e0b; }
 .warning-switch { gap: 10px; color: #f59e0b; font-weight: 600; }
 .detail-content { min-height: 280px; }
 .detail-actions { justify-content: space-between; margin-bottom: 16px; }
@@ -948,6 +1127,7 @@ pre { overflow: auto; max-height: 320px; margin: 0; padding: 13px; border: 1px s
   .rss-page { padding-inline: 12px; }
   .page-header, .item-heading { align-items: stretch; flex-direction: column; }
   .header-actions, .filters { justify-content: flex-start; }
+  .item-heading-actions { align-items: stretch; }
   .feed-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 600px) {
