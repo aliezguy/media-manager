@@ -129,6 +129,26 @@ def test_extract_free_info_marks_unknown_when_no_explicit_signal():
     assert rss_service.extract_free_info({"title": "Example 1080p"})["status"] == "unknown"
 
 
+def test_extract_free_info_does_not_treat_ordinary_free_title_as_free():
+    info = rss_service.extract_free_info({"title": "Free Guy 2021 1080p"})
+
+    assert info["status"] == "unknown"
+
+
+@pytest.mark.parametrize(
+    ("entry", "source"),
+    [
+        ({"summary": "FREE"}, "description"),
+        ({"category": "FREE"}, "tag"),
+    ],
+)
+def test_extract_free_info_normalizes_text_sources(entry, source):
+    info = rss_service.extract_free_info(entry)
+
+    assert info["status"] == "free"
+    assert info["source"] == source
+
+
 def test_extract_free_info_marks_explicit_text_free_signal():
     info = rss_service.extract_free_info(
         {"description": "本资源 FREELEECH，免费至 2026-09-22 00:00:00"},
@@ -164,6 +184,51 @@ def test_parse_and_upsert_persist_free_info_and_keep_download_url(db_session):
     assert item.download_url == entry["download_url"]
     assert item.raw_data["free_info"]["status"] == "free"
     assert item.raw_data["free_info"]["free_until"] == "2026-09-22T00:00:00+08:00"
+
+
+def test_repeated_upsert_refreshes_rss_metadata_but_preserves_audit_fields(db_session):
+    feed = _feed(db_session)
+    first_entry = {
+        "guid": "refresh-guid",
+        "title": "Free release",
+        "download_url": "https://tracker.test/first.torrent",
+        "published_at": datetime(2026, 9, 21, 8, 0),
+        "raw_data": {
+            "guid": "refresh-guid",
+            "title": "Free release",
+            "link": "https://tracker.test/first",
+            "freeleech": True,
+            "free_info": {"status": "free", "free_until": "2026-09-22T00:00:00+00:00"},
+        },
+    }
+    item = rss_service.upsert_entries(db_session, feed, [first_entry])[0]
+    item.decision = "approve"
+    item.qb_hash = "existing-qb-hash"
+    item.status = "SUBMITTED"
+    db_session.commit()
+
+    second_entry = {
+        **first_entry,
+        "title": "Paid release",
+        "download_url": "https://tracker.test/second.torrent",
+        "raw_data": {
+            "guid": "refresh-guid",
+            "title": "Paid release",
+            "link": "https://tracker.test/second",
+            "free": False,
+            "free_info": {"status": "not_free", "free_until": None},
+        },
+    }
+    refreshed = rss_service.upsert_entries(db_session, feed, [second_entry])[0]
+    db_session.commit()
+    db_session.refresh(refreshed)
+
+    assert refreshed.title == "Paid release"
+    assert refreshed.download_url == "https://tracker.test/second.torrent"
+    assert refreshed.raw_data["free_info"]["status"] == "not_free"
+    assert refreshed.decision == "approve"
+    assert refreshed.qb_hash == "existing-qb-hash"
+    assert refreshed.status == "SUBMITTED"
 
 
 def test_fingerprint_without_guid_is_stable_after_whitespace_normalization():

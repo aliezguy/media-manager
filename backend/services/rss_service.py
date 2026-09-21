@@ -253,7 +253,7 @@ def _free_text_signal(value: Any) -> str | None:
         "免费" in text
         or re.search(r"\bfree\s*[-_ ]?leech\b", folded) is not None
         or re.search(r"\b100\s*%\s*free\b", folded) is not None
-        or re.search(r"(?<![\w])free(?![\w])", folded) is not None
+        or folded == "free"
     )
     negative = (
         "非免费" in text
@@ -323,8 +323,13 @@ def extract_free_info(entry: Any, now: datetime | None = None) -> dict[str, Any]
             continue
         signal = _free_text_signal(values[key])
         if signal:
+            source = {
+                "summary": "description",
+                "tags": "tag",
+                "category": "tag",
+            }.get(key, field)
             status_signals.append(
-                (signal, "tag" if key == "tags" else field, 100 if signal == "free" else None)
+                (signal, source, 100 if signal == "free" else None)
             )
 
     statuses = {signal[0] for signal in status_signals}
@@ -724,6 +729,14 @@ def upsert_entries(
             )
             db.add(item)
             db.flush()
+        else:
+            item.guid = guid
+            item.fingerprint = fingerprint
+            item.title = entry.get("title")
+            item.download_url = entry.get("download_url")
+            item.published_at = entry.get("published_at")
+            if "raw_data" in entry:
+                item.raw_data = entry.get("raw_data")
         items.append(item)
     return items
 
