@@ -2,6 +2,7 @@
 import os
 import sys
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -194,6 +195,29 @@ def test_expired_free_info_is_not_free():
 
     assert info["status"] == "not_free"
     assert info["remaining_seconds"] == 0
+
+
+def test_free_info_for_item_drops_untrusted_history_fields():
+    item = SimpleNamespace(
+        raw_data={
+            "free_info": {
+                "status": "free",
+                "free_until": "not-a-time",
+                "remaining_seconds": 999999,
+                "discount_percent": "100",
+                "source": "attacker-url",
+                "download_url": "https://tracker.test/secret?passkey=secret",
+            }
+        }
+    )
+
+    assert rss_service.free_info_for_item(item) == {
+        "status": "free",
+        "free_until": None,
+        "remaining_seconds": None,
+        "discount_percent": None,
+        "source": None,
+    }
 
 
 def test_parse_and_upsert_persist_free_info_and_keep_download_url(db_session):

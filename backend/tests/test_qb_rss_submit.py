@@ -223,6 +223,7 @@ def api(tmp_path, monkeypatch):
 def _create_item(testing_session, *, decision="approve", status="RECOGNIZED", **updates):
     with testing_session() as db:
         feed_filter_rules = updates.pop("feed_filter_rules", None)
+        feed_updates = updates.pop("feed_updates", {})
         feed = RssFeed(
             name="Tracker",
             url="https://tracker.test/rss?passkey=feed-secret",
@@ -233,6 +234,8 @@ def _create_item(testing_session, *, decision="approve", status="RECOGNIZED", **
             filter_rules=feed_filter_rules,
             auto_submit=True,
         )
+        for key, value in feed_updates.items():
+            setattr(feed, key, value)
         db.add(feed)
         db.flush()
         values = {
@@ -328,6 +331,39 @@ def test_manual_submit_rejects_non_free_items_when_free_only_enabled(
     assert "item-secret" not in response.text
 
 
+@pytest.mark.parametrize(
+    ("item_updates", "feed_updates", "expected_status", "expected_detail"),
+    [
+        ({}, {}, 409, "RSS 条目未批准"),
+        ({"status": "SUBMITTED", "qb_hash": "OLD-HASH"}, {}, 409, "RSS 条目未批准"),
+        ({"download_url": None}, {}, 400, "缺少可用下载地址"),
+        ({}, {"qb_config_id": None}, 400, "未配置 qB 实例"),
+        ({}, {"save_path": ""}, 400, "未配置 qB 保存路径"),
+    ],
+)
+def test_free_guard_preserves_existing_submission_validation_priority(
+    api, monkeypatch, item_updates, feed_updates, expected_status, expected_detail
+):
+    client, testing_session = api
+    _, item_id = _create_item(
+        testing_session,
+        decision="pending" if not item_updates else "approve",
+        feed_filter_rules={"free_only": True},
+        feed_updates=feed_updates,
+        raw_data={"free_info": {"status": "unknown"}},
+        **item_updates,
+    )
+    calls = []
+    monkeypatch.setattr(rss_service, "add_torrent", lambda **kwargs: calls.append(kwargs))
+
+    response = client.post(f"/api/rss/items/{item_id}/submit")
+
+    assert response.status_code == expected_status
+    assert expected_detail in response.json()["detail"]
+    assert "免费状态未知" not in response.text
+    assert calls == []
+
+
 def test_manual_submit_accepts_unexpired_free_item_when_free_only_enabled(
     api, monkeypatch
 ):
@@ -402,6 +438,103 @@ def test_auto_poll_skips_non_free_item_when_free_only_enabled(api, monkeypatch):
     assert response.status_code == 200
     assert calls == []
     assert any("资源非免费" in error["message"] for error in response.json()["errors"])
+
+
+def test_manual_submit_rechecks_free_status_before_qb_call(api, monkeypatch):
+    client, testing_session = api
+    _, item_id = _create_item(
+        testing_session,
+        feed_filter_rules={"free_only": True},
+        raw_data={"free_info": {"status": "free"}},
+    )
+    calls = []
+    guard_calls = []
+    original_guard = rss_service.require_free_item
+
+    def guard(item, now=None):
+        guard_calls.append(item.id)
+        if len(guard_calls) == 1:
+            with testing_session() as concurrent_db:
+                concurrent_item = concurrent_db.get(RssItem, item_id)
+                concurrent_item.raw_data = {"free_info": {"status": "not_free"}}
+                concurrent_db.commit()
+        return original_guard(item, now=now)
+
+    monkeypatch.setattr(rss_service, "require_free_item", guard)
+    monkeypatch.setattr(rss_service, "add_torrent", lambda **kwargs: calls.append(kwargs))
+
+    response = client.post(f"/api/rss/items/{item_id}/submit")
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == "资源非免费"
+    assert len(guard_calls) == 2
+    assert calls == []
+    with testing_session() as db:
+        item = db.get(RssItem, item_id)
+        assert item.status == "SUBMIT_FAILED"
+        assert item.last_error == "资源非免费"
+
+
+def test_auto_poll_rechecks_free_status_after_concurrent_update(api, monkeypatch):
+    _client, testing_session = api
+    with testing_session() as db:
+        feed = RssFeed(
+            name="Concurrent free only",
+            url="https://tracker.test/rss",
+            qb_config_id="qb-main",
+            save_path="/downloads/tv",
+            filter_rules={"media_types": ["电视剧"], "mode": "auto", "free_only": True},
+            auto_submit=True,
+        )
+        db.add(feed)
+        db.commit()
+        feed_id = feed.id
+
+    monkeypatch.setattr(
+        rss_service,
+        "fetch_feed",
+        lambda feed, db: FetchResult(
+            entries=[
+                {
+                    "guid": "concurrent-free-guid",
+                    "title": "Concurrent Free Show",
+                    "download_url": "magnet:?xt=urn:btih:concurrent-free",
+                    "published_at": None,
+                    "raw_data": {"free_info": {"status": "free"}},
+                }
+            ]
+        ),
+    )
+    monkeypatch.setattr(
+        rss_service,
+        "recognize_torrent_with_mp",
+        lambda title: {"title": title, "media_type": "电视剧", "raw": {}},
+    )
+    calls = []
+    monkeypatch.setattr(rss_service, "add_torrent", lambda **kwargs: calls.append(kwargs))
+    guard_calls = []
+    original_guard = rss_service.require_free_item
+
+    def guard(item, now=None):
+        guard_calls.append(item.id)
+        if len(guard_calls) == 1:
+            with testing_session() as concurrent_db:
+                concurrent_item = concurrent_db.get(RssItem, item.id)
+                concurrent_item.raw_data = {"free_info": {"status": "not_free"}}
+                concurrent_db.commit()
+        return original_guard(item, now=now)
+
+    monkeypatch.setattr(rss_service, "require_free_item", guard)
+
+    with testing_session() as db:
+        rss_service.poll_feed(db.get(RssFeed, feed_id), db)
+
+    assert len(guard_calls) == 3
+    assert calls == []
+    with testing_session() as db:
+        item = db.query(RssItem).one()
+        assert item.status == "SUBMIT_FAILED"
+        assert item.last_error == "资源非免费"
 
 
 def test_two_stale_sessions_atomically_claim_only_one_qb_submission(api, monkeypatch):

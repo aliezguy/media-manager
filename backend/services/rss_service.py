@@ -405,6 +405,7 @@ def free_info_for_item(item: Any, now: datetime | None = None) -> dict[str, Any]
         status = "unknown"
     free_until = stored.get("free_until")
     parsed_until = _parse_free_until(free_until)
+    free_until_text = parsed_until.isoformat() if parsed_until else None
     remaining_seconds = None
     if parsed_until is not None:
         reference = _as_aware(now or datetime.now(timezone.utc))
@@ -415,10 +416,21 @@ def free_info_for_item(item: Any, now: datetime | None = None) -> dict[str, Any]
 
     return {
         "status": status,
-        "free_until": free_until if isinstance(free_until, str) else None,
+        "free_until": free_until_text,
         "remaining_seconds": remaining_seconds,
-        "discount_percent": stored.get("discount_percent"),
-        "source": stored.get("source"),
+        "discount_percent": (
+            int(stored["discount_percent"])
+            if isinstance(stored.get("discount_percent"), (int, float))
+            and not isinstance(stored.get("discount_percent"), bool)
+            and 0 <= stored["discount_percent"] <= 100
+            and float(stored["discount_percent"]).is_integer()
+            else None
+        ),
+        "source": (
+            stored["source"]
+            if stored.get("source") in {"field", "description", "tag", "title"}
+            else None
+        ),
     }
 
 
@@ -631,14 +643,27 @@ def recognize_item(
 
 def submit_item(db: Session, item: RssItem, feed: RssFeed) -> RssItem:
     """Submit one approved item and persist only a confirmed qB hash as success."""
-    if normalize_filter_rules(feed.filter_rules)["free_only"]:
-        require_free_item(item)
     if not _usable_url(item.download_url):
         raise SubmissionValidationError("RSS 条目缺少可用下载地址")
     if not feed.qb_config_id:
         raise SubmissionValidationError("RSS 订阅未配置 qB 实例")
     if not str(feed.save_path or "").strip():
         raise SubmissionValidationError("RSS 订阅未配置 qB 保存路径")
+    free_only = normalize_filter_rules(feed.filter_rules)["free_only"]
+    eligible = (
+        db.query(RssItem.id)
+        .filter(
+            RssItem.id == item.id,
+            RssItem.decision == "approve",
+            or_(RssItem.qb_hash.is_(None), RssItem.qb_hash == ""),
+            RssItem.status.notin_(("RECOGNIZING", "SUBMITTING", "SUBMITTED")),
+        )
+        .first()
+    )
+    if eligible is None:
+        raise SubmissionConflict("RSS 条目未批准、已提交或正在处理")
+    if free_only:
+        require_free_item(item)
 
     item_id = item.id
     claimed = (
@@ -662,6 +687,19 @@ def submit_item(db: Session, item: RssItem, feed: RssFeed) -> RssItem:
     item = db.get(RssItem, item_id)
     if item is None:
         raise SubmissionValidationError("RSS 条目不存在")
+    if free_only:
+        try:
+            require_free_item(item)
+        except SubmissionValidationError as exc:
+            db.rollback()
+            persisted = db.get(RssItem, item_id)
+            if persisted is not None and persisted.status == "SUBMITTING":
+                persisted.status = "SUBMIT_FAILED"
+                persisted.qb_hash = None
+                persisted.submitted_at = None
+                persisted.last_error = _safe_error(exc)
+                db.commit()
+            raise
     try:
         result = add_torrent(
             config_id=feed.qb_config_id,
