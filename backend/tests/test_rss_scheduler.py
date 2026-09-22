@@ -77,7 +77,7 @@ def test_scheduler_registers_single_rss_job_with_serial_options(monkeypatch):
     rss_jobs = [kwargs for _func, kwargs in jobs if kwargs.get("id") == "rss_poll_all"]
     assert len(rss_jobs) == 1
     assert rss_jobs[0]["trigger"] == "interval"
-    assert rss_jobs[0]["minutes"] == 5
+    assert rss_jobs[0]["minutes"] == 30
     assert rss_jobs[0]["replace_existing"] is True
     assert rss_jobs[0]["max_instances"] == 1
     assert rss_jobs[0]["coalesce"] is True
