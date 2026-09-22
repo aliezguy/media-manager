@@ -96,6 +96,12 @@ DEFAULT_CONFIG = {
         "is_active": False,
         "last_run_at": None,
     },
+    # RSS 非免费记录清理（默认关闭，避免自动删除历史记录）
+    "rss_cleanup_job": {
+        "cron_expression": "0 3 * * *",
+        "is_active": False,
+        "last_run_at": None,
+    },
 
     # ★ 全库简介（Overview）汉化 — 本地 qwen 优先，云端兜底
     #   overview_job 定时触发 scan_and_translate；overview_* 为翻译链路调参

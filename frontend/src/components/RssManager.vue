@@ -149,6 +149,7 @@ const recognizeLoadingId = ref<number | null>(null)
 const submitLoadingId = ref<number | null>(null)
 const decisionLoadingId = ref<number | null>(null)
 const batchRecognizeLoading = ref(false)
+const cleanupLoading = ref(false)
 const selectedItems = ref<RssItem[]>([])
 const itemsTableRef = ref<TableInstance>()
 const countdownNow = ref(Date.now())
@@ -645,6 +646,24 @@ const deleteFeed = async (feed: RssFeed) => {
   }
 }
 
+const cleanupNonFreeItems = async () => {
+  try {
+    await ElMessageBox.confirm(
+      '只会删除已确认非免费、未提交且没有 qB Hash 的 RSS 条目，未知和已下载记录会保留。继续吗？',
+      '清理非免费 RSS 条目',
+      { type: 'warning', confirmButtonText: '清理', cancelButtonText: '取消' },
+    )
+    cleanupLoading.value = true
+    const response = await axios.post<{ deleted: number; skipped: number }>('/api/rss/items/cleanup-non-free')
+    ElMessage.success(`已清理 ${response.data.deleted} 条，保留 ${response.data.skipped} 条`)
+    await fetchItems()
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') ElMessage.error(getErrorMessage(error, '清理非免费条目失败'))
+  } finally {
+    cleanupLoading.value = false
+  }
+}
+
 const pollFeed = async (feed: RssFeed) => {
   pollLoadingId.value = feed.feed_id
   try {
@@ -785,6 +804,9 @@ onUnmounted(() => {
       <div class="header-actions">
         <el-button :loading="feedsLoading || itemsLoading" @click="refreshAll">
           <RefreshCw :size="15" />刷新
+        </el-button>
+        <el-button :loading="cleanupLoading" @click="cleanupNonFreeItems">
+          <Trash2 :size="15" />清理非免费
         </el-button>
         <el-button type="primary" @click="openCreate"><Plus :size="15" />新建订阅</el-button>
       </div>

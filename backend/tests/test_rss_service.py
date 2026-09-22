@@ -348,6 +348,81 @@ def test_poll_feed_backfills_legacy_item_without_free_info(monkeypatch, db_sessi
     assert refreshed.raw_data["detail_fetch"]["status"] == "ok"
 
 
+def test_extract_free_info_infers_current_free_status_from_deadline():
+    info = rss_service.extract_free_info(
+        {"free_until": "2026-09-23T08:45:17+00:00"},
+        now=datetime(2026, 9, 22, 9, 0, tzinfo=timezone.utc),
+    )
+
+    assert info["status"] == "free"
+    assert info["remaining_seconds"] == 85517
+    assert info["source"] == "field"
+
+
+def test_enrich_entries_skips_detail_when_rss_deadline_is_current(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        rss_service,
+        "fetch_detail_metadata",
+        lambda detail_url: calls.append(detail_url),
+    )
+    entry = {
+        "raw_data": {
+            "link": "https://tracker.test/details/current",
+            "free_info": {
+                "status": "unknown",
+                "free_until": "2099-09-22T00:00:00+00:00",
+                "remaining_seconds": None,
+                "discount_percent": None,
+                "download_factor": None,
+                "source": "field",
+            },
+        }
+    }
+
+    rss_service.enrich_entries_with_detail([entry])
+
+    assert calls == []
+
+
+def test_cleanup_non_free_items_deletes_only_safe_items(db_session):
+    feed = _feed(db_session)
+    safe = RssItem(
+        feed_id=feed.id,
+        guid="safe-not-free",
+        fingerprint="a" * 64,
+        title="Paid release",
+        status="RECOGNIZED",
+        raw_data={"free_info": {"status": "not_free"}},
+    )
+    submitted = RssItem(
+        feed_id=feed.id,
+        guid="submitted-not-free",
+        fingerprint="b" * 64,
+        title="Submitted release",
+        status="SUBMITTED",
+        qb_hash="HASH",
+        raw_data={"free_info": {"status": "not_free"}},
+    )
+    unknown = RssItem(
+        feed_id=feed.id,
+        guid="unknown-release",
+        fingerprint="c" * 64,
+        title="Unknown release",
+        status="RECOGNIZED",
+        raw_data={"free_info": {"status": "unknown"}},
+    )
+    db_session.add_all([safe, submitted, unknown])
+    db_session.commit()
+
+    result = rss_service.cleanup_non_free_items(db_session)
+
+    assert result == {"deleted": 1, "skipped": 2}
+    assert db_session.get(RssItem, safe.id) is None
+    assert db_session.get(RssItem, submitted.id) is not None
+    assert db_session.get(RssItem, unknown.id) is not None
+
+
 def test_feed_poll_guard_rejects_overlap():
     with rss_service.feed_poll_guard(987654):
         with pytest.raises(rss_service.FeedPollInProgress):

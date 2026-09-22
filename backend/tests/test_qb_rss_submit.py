@@ -328,6 +328,49 @@ def test_manual_submit_rejects_non_free_items_when_free_only_enabled(
     assert response.status_code == 400
     assert reason in response.json()["detail"]
     assert calls == []
+
+
+def test_submit_rechecks_detail_page_before_adding_free_only_item(api, monkeypatch):
+    client, testing_session = api
+    _, item_id = _create_item(
+        testing_session,
+        feed_filter_rules={"free_only": True},
+        raw_data={
+            "link": "https://tracker.test/details/stale-free",
+            "free_info": {
+                "status": "free",
+                "free_until": "2099-01-01T00:00:00+00:00",
+            },
+        },
+    )
+    detail_calls = []
+    monkeypatch.setattr(
+        rss_service,
+        "fetch_detail_metadata",
+        lambda detail_url: detail_calls.append(detail_url)
+        or {
+            "recognized": True,
+            "free_info": {
+                "status": "not_free",
+                "free_until": None,
+                "remaining_seconds": None,
+                "discount_percent": 50,
+                "download_factor": 0.5,
+                "source": "mp_detail",
+            },
+            "size_text": None,
+            "detail_fetch": {"status": "ok", "http_status": 200},
+        },
+    )
+    add_calls = []
+    monkeypatch.setattr(rss_service, "add_torrent", lambda **kwargs: add_calls.append(kwargs))
+
+    response = client.post(f"/api/rss/items/{item_id}/submit")
+
+    assert response.status_code == 400
+    assert "资源非免费" in response.json()["detail"]
+    assert detail_calls == ["https://tracker.test/details/stale-free"]
+    assert add_calls == []
     assert "item-secret" not in response.text
 
 

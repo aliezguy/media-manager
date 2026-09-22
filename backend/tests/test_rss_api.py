@@ -138,6 +138,85 @@ def test_feed_crud_validates_input_masks_secrets_and_preserves_item_history(api)
         assert db.get(RssItem, item_id) is not None
 
 
+def test_manual_non_free_cleanup_preserves_submitted_and_unknown_items(api):
+    client, testing_session = api
+    feed_id = client.post("/api/rss/feeds", json=_feed_payload()).json()["feed_id"]
+    with testing_session() as db:
+        db.add_all(
+            [
+                RssItem(
+                    feed_id=feed_id,
+                    guid="cleanup-paid",
+                    fingerprint="p" * 64,
+                    title="Paid",
+                    status="RECOGNIZED",
+                    raw_data={"free_info": {"status": "not_free"}},
+                ),
+                RssItem(
+                    feed_id=feed_id,
+                    guid="cleanup-submitted",
+                    fingerprint="s" * 64,
+                    title="Submitted",
+                    status="SUBMITTED",
+                    qb_hash="QB-HASH",
+                    raw_data={"free_info": {"status": "not_free"}},
+                ),
+                RssItem(
+                    feed_id=feed_id,
+                    guid="cleanup-unknown",
+                    fingerprint="u" * 64,
+                    title="Unknown",
+                    status="RECOGNIZED",
+                    raw_data={"free_info": {"status": "unknown"}},
+                ),
+            ]
+        )
+        db.commit()
+
+    response = client.post("/api/rss/items/cleanup-non-free", params={"feed_id": feed_id})
+
+    assert response.status_code == 200
+    assert response.json() == {"deleted": 1, "skipped": 2}
+    with testing_session() as db:
+        assert db.query(RssItem).filter(RssItem.feed_id == feed_id).count() == 2
+
+
+def test_rss_cleanup_config_api_validates_and_syncs_scheduler(api, monkeypatch):
+    client, _testing_session = api
+    stored = {
+        "rss_cleanup_job": {
+            "cron_expression": "0 3 * * *",
+            "is_active": False,
+            "last_run_at": None,
+        }
+    }
+    sync_calls = []
+    monkeypatch.setattr(rss_router, "load_config", lambda: stored)
+    monkeypatch.setattr(
+        rss_router,
+        "save_config",
+        lambda update: stored.update(update),
+    )
+    monkeypatch.setattr(
+        "services.scheduler_service.sync_rss_cleanup_job",
+        lambda: sync_calls.append(True),
+    )
+
+    response = client.put(
+        "/api/rss/cleanup/config",
+        json={"cron_expression": "*/30 * * * *", "is_active": True},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["cron_expression"] == "*/30 * * * *"
+    assert response.json()["is_active"] is True
+    assert sync_calls == [True]
+    assert client.put(
+        "/api/rss/cleanup/config",
+        json={"cron_expression": "not cron", "is_active": True},
+    ).status_code == 400
+
+
 def test_manual_poll_is_idempotent_masks_output_and_isolates_item_failures(
     api, monkeypatch, caplog
 ):

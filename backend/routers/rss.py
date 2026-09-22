@@ -7,10 +7,11 @@ import re
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from croniter import croniter
 from pydantic import BaseModel, Field, StrictBool, field_validator
 from sqlalchemy.orm import Session
 
-from config.settings import load_config
+from config.settings import load_config, save_config
 from database import get_db
 from models import RssFeed, RssItem
 from services.mp_service import recognize_torrent_with_mp
@@ -23,6 +24,7 @@ from services.rss_service import (
     SubmissionConflict,
     SubmissionValidationError,
     fetch_feed,
+    cleanup_non_free_items,
     free_info_for_item,
     enrich_item_with_detail,
     feed_poll_guard,
@@ -394,6 +396,48 @@ def list_items(
         "page": page,
         "page_size": page_size,
     }
+
+
+@router.post("/rss/items/cleanup-non-free")
+def cleanup_non_free_rss_items(
+    feed_id: int | None = None,
+    db: Session = Depends(get_db),
+):
+    """手动删除未投递且已确认非免费的 RSS 条目。"""
+    return cleanup_non_free_items(db, feed_id=feed_id)
+
+
+@router.get("/rss/cleanup/config")
+def get_rss_cleanup_config():
+    cfg = load_config().get("rss_cleanup_job", {}) or {}
+    return {
+        "cron_expression": cfg.get("cron_expression", "0 3 * * *"),
+        "is_active": bool(cfg.get("is_active")),
+        "last_run_at": cfg.get("last_run_at"),
+    }
+
+
+@router.put("/rss/cleanup/config")
+def update_rss_cleanup_config(payload: dict[str, Any]):
+    cron_expression = str(payload.get("cron_expression") or "").strip()
+    if not croniter.is_valid(cron_expression):
+        raise HTTPException(status_code=400, detail="无效的 Cron 表达式")
+    cfg = load_config().get("rss_cleanup_job", {}) or {}
+    cfg.update(
+        {
+            "cron_expression": cron_expression,
+            "is_active": bool(payload.get("is_active", False)),
+        }
+    )
+    save_config({"rss_cleanup_job": cfg})
+    try:
+        from services.scheduler_service import sync_rss_cleanup_job
+
+        sync_rss_cleanup_job()
+    except Exception as exc:
+        logger.exception("RSS cleanup scheduler update failed")
+        raise HTTPException(status_code=500, detail="清理任务调度更新失败") from exc
+    return get_rss_cleanup_config()
 
 
 @router.get("/rss/items/{item_id}")

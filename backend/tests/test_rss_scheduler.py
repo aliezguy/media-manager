@@ -82,3 +82,32 @@ def test_scheduler_registers_single_rss_job_with_serial_options(monkeypatch):
     assert rss_jobs[0]["max_instances"] == 1
     assert rss_jobs[0]["coalesce"] is True
     assert rss_jobs[0]["misfire_grace_time"] == 60
+
+
+def test_scheduler_registers_optional_non_free_cleanup_job(monkeypatch):
+    jobs = []
+
+    class FakeScheduler:
+        def remove_job(self, job_id):
+            return None
+
+        def add_job(self, func, **kwargs):
+            jobs.append((func, kwargs))
+
+    monkeypatch.setattr(scheduler_service, "scheduler", FakeScheduler())
+    monkeypatch.setattr(
+        "config.settings.load_config",
+        lambda: {
+            "rss_cleanup_job": {
+                "cron_expression": "0 3 * * *",
+                "is_active": True,
+            }
+        },
+    )
+
+    scheduler_service.sync_rss_cleanup_job()
+
+    cleanup_jobs = [kwargs for _func, kwargs in jobs if kwargs.get("id") == "rss_non_free_cleanup"]
+    assert len(cleanup_jobs) == 1
+    assert cleanup_jobs[0]["max_instances"] == 1
+    assert cleanup_jobs[0]["coalesce"] is True

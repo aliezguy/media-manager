@@ -432,6 +432,52 @@ def update_job(task: ScheduledTask) -> None:
         logger.info("[Scheduler] task=%d is_active=False, 跳过注册", task.id)
 
 
+def sync_rss_cleanup_job() -> None:
+    """Register or remove the optional RSS non-free cleanup job."""
+    from config.settings import load_config
+    from croniter import croniter
+
+    job_id = "rss_non_free_cleanup"
+    try:
+        scheduler.remove_job(job_id)
+    except Exception:
+        pass
+    cfg = load_config().get("rss_cleanup_job", {}) or {}
+    cron_expression = str(cfg.get("cron_expression") or "")
+    if not cfg.get("is_active") or not croniter.is_valid(cron_expression):
+        logger.info("[Scheduler] RSS 非免费清理未启用")
+        return
+    scheduler.add_job(
+        _rss_cleanup_job,
+        trigger=CronTrigger.from_crontab(cron_expression),
+        id=job_id,
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=60,
+    )
+    logger.info("[Scheduler] 已注册 RSS 非免费清理 cron='%s'", cron_expression)
+
+
+async def _rss_cleanup_job():
+    """Cron entrypoint for safe RSS non-free record cleanup."""
+    import asyncio
+    from services.rss_service import cleanup_non_free_items
+
+    def _run():
+        db = _get_db()
+        try:
+            result = cleanup_non_free_items(db)
+            logger.info("[Scheduler] RSS 非免费清理完成: %s", result)
+        except Exception:
+            db.rollback()
+            logger.exception("[Scheduler] RSS 非免费清理失败")
+        finally:
+            db.close()
+
+    await asyncio.to_thread(_run)
+
+
 def load_all_tasks() -> None:
     """启动时从数据库加载所有活跃任务并注册。"""
     db: Session = _get_db()
@@ -483,6 +529,11 @@ def load_all_tasks() -> None:
         logger.info("[Scheduler] 已注册 RSS 全量轮询 (interval=30m)")
     except Exception as e:
         logger.error("[Scheduler] 注册 RSS 全量轮询失败: %s", e)
+
+    try:
+        sync_rss_cleanup_job()
+    except Exception as e:
+        logger.error("[Scheduler] 注册 RSS 非免费清理失败: %s", e)
 
 
 async def _season_delete_timeout_job():

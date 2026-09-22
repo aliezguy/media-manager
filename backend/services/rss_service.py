@@ -498,8 +498,10 @@ def extract_free_info(entry: Any, now: datetime | None = None) -> dict[str, Any]
         remaining_seconds = max(0, int(remaining))
         if remaining <= 0:
             status = "not_free"
+        elif status == "unknown":
+            status = "free"
 
-    source = status_signals[0][1] if status_signals else None
+    source = status_signals[0][1] if status_signals else ("field" if free_until else None)
     discount_percent = None
     for signal_status, _signal_source, discount in status_signals:
         if discount is not None:
@@ -544,8 +546,10 @@ def free_info_for_item(item: Any, now: datetime | None = None) -> dict[str, Any]
         reference = _as_aware(now or datetime.now(timezone.utc))
         remaining = (parsed_until - reference).total_seconds()
         remaining_seconds = max(0, int(remaining))
-        if remaining <= 0 and status == "free":
+        if remaining <= 0 and status in {"free", "unknown"}:
             status = "not_free"
+        elif remaining > 0 and status == "unknown":
+            status = "free"
 
     return {
         "status": status,
@@ -578,6 +582,33 @@ def free_info_for_item(item: Any, now: datetime | None = None) -> dict[str, Any]
             else None
         ),
     }
+
+
+def cleanup_non_free_items(db: Session, feed_id: int | None = None) -> dict[str, int]:
+    """Delete only non-free RSS records that are not part of a download."""
+    query = db.query(RssItem)
+    if feed_id is not None:
+        query = query.filter(RssItem.feed_id == feed_id)
+
+    deleted = 0
+    skipped = 0
+    for item in query.all():
+        if item.qb_hash or item.status in {"SUBMITTING", "SUBMITTED"}:
+            skipped += 1
+            continue
+        if free_info_for_item(item)["status"] != "not_free":
+            skipped += 1
+            continue
+        db.delete(item)
+        deleted += 1
+    db.commit()
+    logger.info(
+        "RSS non-free cleanup | feed_id=%s deleted=%s skipped=%s",
+        feed_id,
+        deleted,
+        skipped,
+    )
+    return {"deleted": deleted, "skipped": skipped}
 
 
 def video_size_for_item(item: Any) -> dict[str, Any]:
@@ -658,7 +689,10 @@ def enrich_entries_with_detail(entries: list[dict[str, Any]]) -> list[dict[str, 
         if not isinstance(raw_data, dict):
             continue
         free_info = raw_data.get("free_info")
-        if not isinstance(free_info, dict) or free_info.get("status") != "unknown":
+        if not isinstance(free_info, dict):
+            continue
+        current_info = free_info_for_item({"raw_data": raw_data})
+        if current_info["status"] != "unknown":
             continue
         detail_url = raw_data.get("link")
         if not isinstance(detail_url, str) or not detail_url.strip():
@@ -684,7 +718,7 @@ def enrich_item_with_detail(db: Session, item: RssItem) -> bool:
     if not isinstance(free_info, dict):
         free_info = extract_free_info({})
         raw_data["free_info"] = free_info
-    if free_info.get("status") != "unknown":
+    if free_info_for_item({"raw_data": raw_data})["status"] != "unknown":
         return False
     if not isinstance(detail_url, str) or not detail_url.strip():
         raw_data["detail_fetch"] = {
@@ -776,6 +810,30 @@ class SubmissionConflict(Exception):
 
 class SubmissionValidationError(Exception):
     """The RSS item or feed is missing required submission data."""
+
+
+def _confirm_free_status_before_submit(db: Session, item: RssItem) -> None:
+    """Refresh tracker detail metadata immediately before a free-only submit."""
+    raw_data = dict(item.raw_data) if isinstance(item.raw_data, dict) else {}
+    detail_url = raw_data.get("link")
+    if not isinstance(detail_url, str) or not detail_url.strip():
+        # Older/manual records may not have a detail URL. Keep the existing
+        # guard in that case; normal RSS records always carry ``raw_data.link``.
+        return
+    try:
+        detail = fetch_detail_metadata(detail_url)
+    except Exception as exc:
+        raise SubmissionValidationError("添加下载前免费状态确认失败") from exc
+    if not isinstance(detail, dict):
+        raise SubmissionValidationError("添加下载前免费状态确认失败")
+    _merge_detail_result(raw_data, detail)
+    item.raw_data = raw_data
+    item.updated_at = datetime.now()
+    db.commit()
+    db.refresh(item)
+    detail_fetch = detail.get("detail_fetch")
+    if not isinstance(detail_fetch, dict) or detail_fetch.get("status") != "ok":
+        raise SubmissionValidationError("添加下载前免费状态确认失败")
 
 
 def require_free_item(item: Any, now: datetime | None = None) -> None:
@@ -933,6 +991,7 @@ def submit_item(db: Session, item: RssItem, feed: RssFeed) -> RssItem:
     if eligible is None:
         raise SubmissionConflict("RSS 条目未批准、已提交或正在处理")
     if free_only:
+        _confirm_free_status_before_submit(db, item)
         require_free_item(item)
 
     item_id = item.id
