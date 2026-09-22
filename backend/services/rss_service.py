@@ -576,6 +576,23 @@ def _raw_entry(entry: Any) -> dict[str, Any]:
     return raw_data
 
 
+def _merge_detail_result(raw_data: dict[str, Any], detail: dict[str, Any]) -> None:
+    detail_free_info = detail.get("free_info")
+    if isinstance(detail_free_info, dict):
+        raw_data["free_info"] = detail_free_info
+    size_text = detail.get("size_text")
+    if (
+        raw_data.get("size_bytes") is None
+        and not raw_data.get("size_text")
+        and isinstance(size_text, str)
+    ):
+        raw_data["size_bytes"] = _parse_size_bytes(size_text)
+        raw_data["size_text"] = size_text
+    detail_fetch = detail.get("detail_fetch")
+    if isinstance(detail_fetch, dict):
+        raw_data["detail_fetch"] = detail_fetch
+
+
 def enrich_entries_with_detail(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Fill unknown RSS metadata from a cached MoviePilot-authenticated detail page."""
     for entry in entries:
@@ -597,21 +614,50 @@ def enrich_entries_with_detail(entries: list[dict[str, Any]]) -> list[dict[str, 
                 _safe_error(exc),
             )
             continue
-        detail_free_info = detail.get("free_info")
-        if isinstance(detail_free_info, dict):
-            raw_data["free_info"] = detail_free_info
-        size_text = detail.get("size_text")
-        if (
-            raw_data.get("size_bytes") is None
-            and not raw_data.get("size_text")
-            and isinstance(size_text, str)
-        ):
-            raw_data["size_bytes"] = _parse_size_bytes(size_text)
-            raw_data["size_text"] = size_text
-        detail_fetch = detail.get("detail_fetch")
-        if isinstance(detail_fetch, dict):
-            raw_data["detail_fetch"] = detail_fetch
+        _merge_detail_result(raw_data, detail)
     return entries
+
+
+def enrich_item_with_detail(db: Session, item: RssItem) -> bool:
+    """Enrich and commit one persisted item so partial progress survives interruptions."""
+    raw_data = dict(item.raw_data) if isinstance(item.raw_data, dict) else {}
+    free_info = raw_data.get("free_info")
+    detail_url = raw_data.get("link")
+    if (
+        not isinstance(free_info, dict)
+        or free_info.get("status") != "unknown"
+        or not isinstance(detail_url, str)
+        or not detail_url.strip()
+    ):
+        return False
+    try:
+        detail = fetch_detail_metadata(detail_url)
+        _merge_detail_result(raw_data, detail)
+    except Exception as exc:
+        logger.warning(
+            "RSS detail enrichment failed | feed_id=%s item_id=%s detail_host=%s error=%s",
+            item.feed_id,
+            item.id,
+            urlsplit(detail_url).hostname or "unknown",
+            _safe_error(exc),
+        )
+        raw_data["detail_fetch"] = {
+            "status": "failed",
+            "error": "detail_enrichment_exception",
+        }
+    item.raw_data = raw_data
+    item.updated_at = datetime.now()
+    db.commit()
+    db.refresh(item)
+    detail_fetch = raw_data.get("detail_fetch")
+    logger.info(
+        "RSS detail enrichment | feed_id=%s item_id=%s status=%s http=%s",
+        item.feed_id,
+        item.id,
+        detail_fetch.get("status") if isinstance(detail_fetch, dict) else "unknown",
+        detail_fetch.get("http_status") if isinstance(detail_fetch, dict) else None,
+    )
+    return True
 
 
 def parse_feed_document(content: bytes) -> list[dict[str, Any]]:
@@ -992,13 +1038,20 @@ def upsert_entries(
 def poll_feed(feed: RssFeed, db: Session) -> FetchResult:
     """Fetch, recognize, evaluate, and optionally submit newly discovered items."""
     fetched = fetch_feed(feed, db)
-    enrich_entries_with_detail(fetched.entries)
     existing_ids = {
         row_id
         for (row_id,) in db.query(RssItem.id).filter(RssItem.feed_id == feed.id).all()
     }
     items = upsert_entries(db, feed, fetched.entries)
     db.commit()
+    all_items = (
+        db.query(RssItem)
+        .filter(RssItem.feed_id == feed.id)
+        .order_by(RssItem.id.desc())
+        .all()
+    )
+    for persisted_item in all_items:
+        enrich_item_with_detail(db, persisted_item)
     for item in (item for item in items if item.id not in existing_ids):
         success, _error = recognize_item(db, item, feed.filter_rules)
         if (
