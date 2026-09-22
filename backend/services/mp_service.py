@@ -7,6 +7,7 @@ import re
 import time
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit
 from config.settings import load_config
 from services.tmdb_service import get_tmdb_info
 from services.category_service import determine_category
@@ -15,6 +16,9 @@ from database import SessionLocal
 from models import WashHistory
 
 logger = logging.getLogger(__name__)
+
+_MP_SITE_CACHE_TTL = 25 * 60
+_mp_site_credentials_cache: dict[str, tuple[float, dict[str, Any]]] = {}
 
 # ===========================
 # 1. 基础 MP API 交互
@@ -176,6 +180,82 @@ def get_mp_resources():
         "filter_groups": probe_resource(["/api/v1/system/setting/UserFilterRuleGroups", "/api/v1/filter/", "/api/v1/rule/"], "规则组"),
         "downloaders": probe_resource(["/api/v1/system/setting/Downloaders", "/api/v1/downloader/"], "下载器")
     }
+
+
+def _site_records(value: Any) -> list[dict[str, Any]]:
+    """Normalize MoviePilot site list response envelopes without logging secrets."""
+    items: Any = value
+    if isinstance(value, dict):
+        items = value.get("data", value)
+    if isinstance(items, dict):
+        items = items.get("items", items.get("value", [items]))
+    if not isinstance(items, list):
+        return []
+    return [item for item in items if isinstance(item, dict)]
+
+
+def _site_hostname(value: Any) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    parsed = urlsplit(text if "://" in text else f"https://{text}")
+    return (parsed.hostname or "").casefold().rstrip(".")
+
+
+def get_mp_site_credentials(
+    detail_url: str,
+    force_refresh: bool = False,
+) -> dict[str, Any] | None:
+    """Return in-memory Cookie/UA for the MoviePilot site matching a detail URL."""
+    detail_host = _site_hostname(detail_url)
+    if not detail_host:
+        return None
+    cached = _mp_site_credentials_cache.get(detail_host)
+    if cached and not force_refresh:
+        cached_at, credentials = cached
+        if time.monotonic() - cached_at < _MP_SITE_CACHE_TTL:
+            return dict(credentials)
+        _mp_site_credentials_cache.pop(detail_host, None)
+    cfg = load_config()
+    host = cfg.get("mp_host", "").rstrip("/")
+    token = _coerce_mp_token_result(get_mp_token()).token
+    if not host or not token:
+        return None
+
+    headers = {"Authorization": f"Bearer {token}"}
+    for endpoint in ("/api/v1/site/", "/api/v1/site/rss"):
+        try:
+            response = requests.get(
+                f"{host}{endpoint}",
+                headers=headers,
+                params={"page": 1, "size": 1000},
+                timeout=5,
+            )
+            if response.status_code != 200:
+                continue
+            for site in _site_records(response.json()):
+                site_host = _site_hostname(site.get("domain") or site.get("url"))
+                if site_host != detail_host:
+                    continue
+                cookie = str(site.get("cookie") or "").strip()
+                if not cookie:
+                    return None
+                credentials = {
+                    "site_id": site.get("id"),
+                    "domain": site_host,
+                    "cookie": cookie,
+                    "ua": str(site.get("ua") or "").strip(),
+                }
+                _mp_site_credentials_cache[detail_host] = (time.monotonic(), credentials)
+                return dict(credentials)
+        except (requests.RequestException, TypeError, ValueError):
+            continue
+    return None
+
+
+def clear_mp_site_credentials_cache() -> None:
+    """Clear in-memory site credentials for tests and explicit refreshes."""
+    _mp_site_credentials_cache.clear()
 
 def update_subscription(payload):
     """PUT 更新订阅"""

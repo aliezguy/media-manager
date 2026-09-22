@@ -1,0 +1,230 @@
+"""RSS site detail parsing and MoviePilot credential lookup tests."""
+import os
+import sys
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from services import rss_detail_service
+from services import mp_service
+
+
+AUDIENCES_FREE_HTML = """
+<html><head><title>Audiences :: 种子详情</title></head><body>
+<h1 id="top">Star Detective Precure S01E34
+  <b>[<font class="free">免费</font>]</b>
+  剩余时间：<b><span title="2026-09-23 08:45:17">23时24分</span></b>
+</h1>
+<table id="detailsTable"><tr><td class="rowhead">大小：</td><td>1.38 GiB</td></tr></table>
+</body></html>
+"""
+
+
+def test_parse_audiences_free_marker_and_expiry():
+    result = rss_detail_service.parse_detail_page(
+        AUDIENCES_FREE_HTML,
+        now=datetime(2026, 9, 22, 9, 0, tzinfo=timezone(timedelta(hours=8))),
+    )
+
+    assert result["free_info"] == {
+        "status": "free",
+        "free_until": "2026-09-23T08:45:17+08:00",
+        "remaining_seconds": 85517,
+        "discount_percent": 100,
+        "source": "mp_detail",
+    }
+    assert result["size_text"] == "1.38 GiB"
+    assert result["recognized"] is True
+
+
+def test_parse_login_or_cloudflare_page_stays_unknown():
+    result = rss_detail_service.parse_detail_page(
+        "<title>Just a moment...</title><p>Enable JavaScript and cookies</p>"
+    )
+
+    assert result["recognized"] is False
+    assert result["free_info"]["status"] == "unknown"
+
+
+class FakeResponse:
+    def __init__(self, status_code=200, payload=None, text="", url="https://audiences.me/details.php?id=1"):
+        self.status_code = status_code
+        self._payload = payload
+        self.text = text
+        self.content = text.encode("utf-8")
+        self.url = url
+        self.headers = {}
+
+    def json(self):
+        return self._payload
+
+
+def test_get_mp_site_credentials_matches_domain_without_logging_cookie(monkeypatch):
+    mp_service.clear_mp_site_credentials_cache()
+    observed = {}
+    monkeypatch.setattr(
+        mp_service,
+        "get_mp_token",
+        lambda: mp_service.MPTokenResult(token="mp-token"),
+    )
+
+    def fake_get(url, **kwargs):
+        observed.update(url=url, kwargs=kwargs)
+        return FakeResponse(
+            payload={
+                "data": [
+                    {
+                        "id": 1,
+                        "name": "观众",
+                        "domain": "audiences.me",
+                        "cookie": "cookie-secret",
+                        "ua": "ua-secret",
+                    }
+                ]
+            }
+        )
+
+    monkeypatch.setattr(mp_service.requests, "get", fake_get)
+
+    credentials = mp_service.get_mp_site_credentials(
+        "https://audiences.me/details.php?id=1"
+    )
+
+    assert credentials == {
+        "site_id": 1,
+        "domain": "audiences.me",
+        "cookie": "cookie-secret",
+        "ua": "ua-secret",
+    }
+    assert observed["kwargs"]["headers"] == {"Authorization": "Bearer mp-token"}
+
+
+def test_get_mp_site_credentials_reuses_site_record_cache(monkeypatch):
+    mp_service.clear_mp_site_credentials_cache()
+    calls = []
+    monkeypatch.setattr(
+        mp_service,
+        "get_mp_token",
+        lambda: mp_service.MPTokenResult(token="mp-token"),
+    )
+
+    def fake_get(url, **kwargs):
+        calls.append(url)
+        return FakeResponse(
+            payload=[
+                {
+                    "id": 1,
+                    "domain": "audiences.me",
+                    "cookie": "cookie-secret",
+                    "ua": "ua-secret",
+                }
+            ]
+        )
+
+    monkeypatch.setattr(mp_service.requests, "get", fake_get)
+
+    first = mp_service.get_mp_site_credentials("https://audiences.me/details/1")
+    second = mp_service.get_mp_site_credentials("https://audiences.me/details/2")
+
+    assert first == second
+    assert len(calls) == 1
+
+
+def test_fetch_detail_metadata_uses_mp_cookie_and_hides_it_from_result(monkeypatch):
+    rss_detail_service.clear_detail_cache()
+    monkeypatch.setattr(
+        mp_service,
+        "get_mp_site_credentials",
+        lambda detail_url: {
+            "site_id": 1,
+            "domain": "audiences.me",
+            "cookie": "cookie-secret",
+            "ua": "ua-secret",
+        },
+    )
+    observed = {}
+
+    def fake_get(url, **kwargs):
+        observed.update(url=url, kwargs=kwargs)
+        return FakeResponse(text=AUDIENCES_FREE_HTML)
+
+    monkeypatch.setattr(rss_detail_service.requests, "get", fake_get)
+
+    result = rss_detail_service.fetch_detail_metadata(
+        "https://audiences.me/details.php?id=1"
+    )
+
+    assert result["detail_fetch"]["status"] == "ok"
+    assert result["detail_fetch"]["http_status"] == 200
+    assert "cookie-secret" not in str(result)
+    assert "ua-secret" not in str(result)
+    assert observed["kwargs"]["headers"] == {
+        "User-Agent": "ua-secret",
+        "Cookie": "cookie-secret",
+    }
+
+
+def test_fetch_detail_metadata_does_not_treat_login_page_as_free(monkeypatch):
+    rss_detail_service.clear_detail_cache()
+    monkeypatch.setattr(
+        mp_service,
+        "get_mp_site_credentials",
+        lambda detail_url: {
+            "site_id": 1,
+            "domain": "audiences.me",
+            "cookie": "cookie-secret",
+            "ua": "ua-secret",
+        },
+    )
+    monkeypatch.setattr(
+        rss_detail_service.requests,
+        "get",
+        lambda *args, **kwargs: FakeResponse(
+            text="<title>登录</title><p>请先登录</p>",
+            url="https://audiences.me/login.php?returnto=details.php?id=1",
+        ),
+    )
+
+    result = rss_detail_service.fetch_detail_metadata(
+        "https://audiences.me/details.php?id=1"
+    )
+
+    assert result["recognized"] is False
+    assert result["free_info"]["status"] == "unknown"
+    assert result["detail_fetch"]["error"] == "detail_login_or_challenge"
+
+
+def test_fetch_detail_metadata_refreshes_credentials_once_after_403(monkeypatch):
+    rss_detail_service.clear_detail_cache()
+    credential_calls = []
+
+    def fake_credentials(detail_url, force_refresh=False):
+        credential_calls.append(force_refresh)
+        return {
+            "site_id": 1,
+            "domain": "audiences.me",
+            "cookie": "cookie-secret",
+            "ua": "ua-secret",
+        }
+
+    responses = iter(
+        [
+            FakeResponse(status_code=403, text="forbidden"),
+            FakeResponse(text=AUDIENCES_FREE_HTML),
+        ]
+    )
+    monkeypatch.setattr(mp_service, "get_mp_site_credentials", fake_credentials)
+    monkeypatch.setattr(
+        rss_detail_service.requests,
+        "get",
+        lambda *args, **kwargs: next(responses),
+    )
+
+    result = rss_detail_service.fetch_detail_metadata(
+        "https://audiences.me/details.php?id=4"
+    )
+
+    assert credential_calls == [False, True]
+    assert result["detail_fetch"]["status"] == "ok"

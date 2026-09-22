@@ -1,0 +1,280 @@
+"""MoviePilot-backed RSS site detail lookup and safe detail-page parsing."""
+from __future__ import annotations
+
+import logging
+import re
+import time
+from datetime import datetime, timezone
+from typing import Any
+from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
+
+import requests
+from bs4 import BeautifulSoup
+
+logger = logging.getLogger(__name__)
+
+_DETAIL_TIMEZONE = ZoneInfo("Asia/Shanghai")
+_DETAIL_CACHE_TTL = 25 * 60
+_TIMESTAMP_RE = re.compile(
+    r"\d{4}-\d{2}-\d{2}(?:T|\s+)\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?"
+)
+_SIZE_RE = re.compile(
+    r"(?P<size>\d+(?:[.,]\d+)?\s*(?:B|KB|KiB|MB|MiB|GB|GiB|TB|TiB))",
+    re.IGNORECASE,
+)
+_DISCOUNT_RE = re.compile(
+    r"(?:优惠|折扣|discount|下载系数)[^%]{0,40}?(?P<percent>\d{1,3})\s*%",
+    re.IGNORECASE,
+)
+_CHALLENGE_MARKERS = (
+    "just a moment",
+    "enable javascript and cookies",
+    "cf-chl-",
+    "cloudflare",
+    "checking your browser",
+)
+_LOGIN_MARKERS = ("login.php", "请先登录", "登录后", "用户名", "密码")
+
+_detail_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+
+
+def _unknown_free_info(source: str = "mp_detail") -> dict[str, Any]:
+    return {
+        "status": "unknown",
+        "free_until": None,
+        "remaining_seconds": None,
+        "discount_percent": None,
+        "source": source,
+    }
+
+
+def _parse_detail_timestamp(value: str, reference: datetime) -> datetime | None:
+    text = value.strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        tzinfo = reference.tzinfo or _DETAIL_TIMEZONE
+        parsed = parsed.replace(tzinfo=tzinfo)
+    return parsed
+
+
+def _detail_reference(now: datetime | None) -> datetime:
+    if now is not None:
+        return now if now.tzinfo is not None else now.replace(tzinfo=_DETAIL_TIMEZONE)
+    return datetime.now(_DETAIL_TIMEZONE)
+
+
+def _extract_free_until(scope: Any, reference: datetime) -> datetime | None:
+    for element in scope.find_all(attrs={"title": True}):
+        title = str(element.get("title") or "")
+        match = _TIMESTAMP_RE.search(title)
+        if match:
+            parsed = _parse_detail_timestamp(match.group(0), reference)
+            if parsed is not None:
+                return parsed
+    text = scope.get_text(" ", strip=True)
+    match = _TIMESTAMP_RE.search(text)
+    return _parse_detail_timestamp(match.group(0), reference) if match else None
+
+
+def parse_detail_page(html: str, now: datetime | None = None) -> dict[str, Any]:
+    """Parse safe, normalized metadata from a tracker detail page."""
+    document = str(html or "")
+    soup = BeautifulSoup(document, "html.parser")
+    page_text = soup.get_text(" ", strip=True)
+    folded_text = page_text.casefold()
+    title_text = (soup.title.get_text(" ", strip=True) if soup.title else "").casefold()
+    if any(marker in folded_text or marker in title_text for marker in _CHALLENGE_MARKERS):
+        return {
+            "recognized": False,
+            "free_info": _unknown_free_info(),
+            "size_text": None,
+        }
+
+    reference = _detail_reference(now)
+    heading = soup.find("h1", id="top") or soup.find("h1")
+    scope = heading or soup
+    scope_text = scope.get_text(" ", strip=True)
+    lower_scope_text = scope_text.casefold()
+    free_nodes = scope.select(".free")
+    free_marker = any("免费" in node.get_text(" ", strip=True) for node in free_nodes)
+    negative_marker = bool(
+        re.search(r"(?:非免费|不免费|付费|\bnot\s+free\b|\bpaid\b)", lower_scope_text)
+    )
+    free_until = _extract_free_until(scope, reference) if free_marker else None
+
+    if free_marker and negative_marker:
+        status = "unknown"
+    elif free_marker:
+        status = "free"
+    elif negative_marker:
+        status = "not_free"
+    else:
+        status = "unknown"
+
+    if free_until is not None:
+        remaining = int((free_until - reference).total_seconds())
+        remaining_seconds = max(0, remaining)
+        if remaining <= 0:
+            status = "not_free"
+    else:
+        remaining_seconds = None
+
+    discount_match = _DISCOUNT_RE.search(scope_text) or _DISCOUNT_RE.search(page_text)
+    discount_percent = int(discount_match.group("percent")) if discount_match else None
+    if discount_percent is not None and not 0 <= discount_percent <= 100:
+        discount_percent = None
+    if free_marker and discount_percent is None:
+        discount_percent = 100
+
+    size_text = None
+    size_match = re.search(r"(?:大小|size)\s*[:：]\s*" + _SIZE_RE.pattern, page_text, re.IGNORECASE)
+    if size_match:
+        size_text = size_match.group("size").replace(",", "").strip()
+
+    return {
+        "recognized": bool(heading or free_marker or size_text),
+        "free_info": {
+            "status": status,
+            "free_until": free_until.isoformat() if free_until else None,
+            "remaining_seconds": remaining_seconds,
+            "discount_percent": discount_percent,
+            "source": "mp_detail",
+        },
+        "size_text": size_text,
+    }
+
+
+def _safe_detail_error(code: str) -> str:
+    return code.replace("\n", " ").replace("\r", " ")[:120]
+
+
+def _is_login_or_challenge(response: requests.Response) -> bool:
+    final_url = str(response.url or "").casefold()
+    body = response.text[:8192].casefold()
+    return any(marker in final_url or marker in body for marker in (*_LOGIN_MARKERS, *_CHALLENGE_MARKERS))
+
+
+def _cached(url: str) -> dict[str, Any] | None:
+    cached = _detail_cache.get(url)
+    if not cached:
+        return None
+    cached_at, value = cached
+    if time.monotonic() - cached_at >= _DETAIL_CACHE_TTL:
+        _detail_cache.pop(url, None)
+        return None
+    return dict(value)
+
+
+def _cache(url: str, value: dict[str, Any]) -> dict[str, Any]:
+    _detail_cache[url] = (time.monotonic(), dict(value))
+    return dict(value)
+
+
+def clear_detail_cache() -> None:
+    """Clear detail cache for tests and explicit operational refreshes."""
+    _detail_cache.clear()
+
+
+def fetch_detail_metadata(detail_url: str) -> dict[str, Any]:
+    """Fetch a tracker detail page with MoviePilot-managed site credentials."""
+    from services.mp_service import get_mp_site_credentials
+
+    url = str(detail_url or "").strip()
+    if not url or urlsplit(url).scheme not in {"http", "https"}:
+        return {
+            "recognized": False,
+            "free_info": _unknown_free_info(),
+            "size_text": None,
+            "detail_fetch": {"status": "skipped", "error": "invalid_detail_url"},
+        }
+    cached = _cached(url)
+    if cached is not None:
+        return cached
+
+    credentials = get_mp_site_credentials(url)
+    if not credentials:
+        return _cache(
+            url,
+            {
+                "recognized": False,
+                "free_info": _unknown_free_info(),
+                "size_text": None,
+                "detail_fetch": {"status": "failed", "error": "mp_site_credentials_missing"},
+            },
+        )
+
+    last_response: requests.Response | None = None
+    for attempt in range(2):
+        try:
+            response = requests.get(
+                url,
+                headers={
+                    "User-Agent": credentials.get("ua") or "Mozilla/5.0",
+                    "Cookie": credentials["cookie"],
+                },
+                timeout=(5, 20),
+                allow_redirects=True,
+            )
+            last_response = response
+            if response.status_code in {401, 403} and attempt == 0:
+                credentials = get_mp_site_credentials(url, force_refresh=True) or credentials
+                continue
+            if not 200 <= response.status_code < 300:
+                return _cache(
+                    url,
+                    {
+                        "recognized": False,
+                        "free_info": _unknown_free_info(),
+                        "size_text": None,
+                        "detail_fetch": {
+                            "status": "failed",
+                            "http_status": response.status_code,
+                            "error": "detail_http_error",
+                        },
+                    },
+                )
+            if _is_login_or_challenge(response):
+                return _cache(
+                    url,
+                    {
+                        "recognized": False,
+                        "free_info": _unknown_free_info(),
+                        "size_text": None,
+                        "detail_fetch": {
+                            "status": "failed",
+                            "http_status": response.status_code,
+                            "error": "detail_login_or_challenge",
+                        },
+                    },
+                )
+            parsed = parse_detail_page(response.text)
+            parsed["detail_fetch"] = {
+                "status": "ok" if parsed["recognized"] else "unknown",
+                "http_status": response.status_code,
+                "site_id": credentials.get("site_id"),
+                "checked_at": datetime.now(timezone.utc).isoformat(),
+            }
+            return _cache(url, parsed)
+        except requests.RequestException:
+            if attempt == 1:
+                break
+
+    return _cache(
+        url,
+        {
+            "recognized": False,
+            "free_info": _unknown_free_info(),
+            "size_text": None,
+            "detail_fetch": {
+                "status": "failed",
+                "http_status": last_response.status_code if last_response else None,
+                "error": _safe_detail_error("detail_request_error"),
+            },
+        },
+    )

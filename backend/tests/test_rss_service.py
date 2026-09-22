@@ -144,6 +144,106 @@ def test_parse_rss_uses_unknown_size_when_feed_has_no_size():
     assert entry["raw_data"]["size_text"] is None
 
 
+def test_enrich_entries_with_detail_fills_unknown_free_and_size(monkeypatch):
+    observed = []
+
+    def fake_fetch(detail_url):
+        observed.append(detail_url)
+        return {
+            "recognized": True,
+            "free_info": {
+                "status": "free",
+                "free_until": "2026-09-23T08:45:17+08:00",
+                "remaining_seconds": 85517,
+                "discount_percent": 100,
+                "source": "mp_detail",
+            },
+            "size_text": "1.38 GiB",
+            "detail_fetch": {"status": "ok", "http_status": 200, "site_id": 1},
+        }
+
+    monkeypatch.setattr(rss_service, "fetch_detail_metadata", fake_fetch)
+    entries = [
+        {
+            "title": "Unknown release",
+            "download_url": "https://audiences.me/download/1.torrent",
+            "raw_data": {
+                "link": "https://audiences.me/details.php?id=1",
+                "free_info": rss_service.extract_free_info({"title": "Unknown"}),
+                "size_bytes": None,
+                "size_text": None,
+            },
+        }
+    ]
+
+    result = rss_service.enrich_entries_with_detail(entries)
+
+    assert observed == ["https://audiences.me/details.php?id=1"]
+    assert result[0]["raw_data"]["free_info"]["status"] == "free"
+    assert result[0]["raw_data"]["size_text"] == "1.38 GiB"
+    assert result[0]["raw_data"]["detail_fetch"]["http_status"] == 200
+
+
+def test_enrich_entries_with_detail_preserves_rss_values(monkeypatch):
+    called = []
+    monkeypatch.setattr(
+        rss_service,
+        "fetch_detail_metadata",
+        lambda detail_url: called.append(detail_url),
+    )
+    entry = {
+        "title": "RSS free release",
+        "download_url": "https://audiences.me/download/2.torrent",
+        "raw_data": {
+            "link": "https://audiences.me/details.php?id=2",
+            "free_info": {
+                "status": "free",
+                "free_until": "2026-09-23T00:00:00+08:00",
+                "remaining_seconds": 3600,
+                "discount_percent": 100,
+                "source": "field",
+            },
+            "size_bytes": 4_500_000_000,
+            "size_text": None,
+        },
+    }
+
+    rss_service.enrich_entries_with_detail([entry])
+
+    assert called == []
+    assert entry["raw_data"]["size_bytes"] == 4_500_000_000
+    assert entry["raw_data"]["free_info"]["source"] == "field"
+
+
+def test_enrich_entries_with_detail_keeps_unknown_on_failure(monkeypatch):
+    monkeypatch.setattr(
+        rss_service,
+        "fetch_detail_metadata",
+        lambda detail_url: {
+            "recognized": False,
+            "free_info": rss_service.extract_free_info({"title": "Unknown"}),
+            "size_text": None,
+            "detail_fetch": {"status": "failed", "http_status": 403, "error": "detail_http_error"},
+        },
+    )
+    entry = {
+        "title": "Unknown release",
+        "download_url": "https://audiences.me/download/3.torrent",
+        "raw_data": {
+            "link": "https://audiences.me/details.php?id=3",
+            "free_info": rss_service.extract_free_info({"title": "Unknown"}),
+            "size_bytes": None,
+            "size_text": None,
+        },
+    }
+
+    rss_service.enrich_entries_with_detail([entry])
+
+    assert entry["download_url"] == "https://audiences.me/download/3.torrent"
+    assert entry["raw_data"]["free_info"]["status"] == "unknown"
+    assert entry["raw_data"]["detail_fetch"]["http_status"] == 403
+
+
 def test_extract_free_info_from_structured_fields():
     info = rss_service.extract_free_info(
         {"freeleech": True, "free_until": "2026-09-22T00:00:00+08:00"},

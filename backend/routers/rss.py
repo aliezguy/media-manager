@@ -23,6 +23,7 @@ from services.rss_service import (
     SubmissionValidationError,
     fetch_feed,
     free_info_for_item,
+    enrich_entries_with_detail,
     recognize_item as recognize_rss_item,
     redact_url,
     require_free_item,
@@ -271,6 +272,7 @@ def poll_feed(feed_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="RSS feed not found")
 
     fetched = fetch_feed(feed, db)
+    enrich_entries_with_detail(fetched.entries)
     existing_ids = {
         row_id
         for (row_id,) in db.query(RssItem.id).filter(RssItem.feed_id == feed.id).all()
