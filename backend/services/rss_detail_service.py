@@ -28,6 +28,14 @@ _DISCOUNT_RE = re.compile(
     r"(?:优惠|折扣|discount|下载系数)[^%]{0,40}?(?P<percent>\d{1,3})\s*%",
     re.IGNORECASE,
 )
+_BRACKETED_FACTOR_RE = re.compile(
+    r"\[\s*(?P<value>\d+(?:\.\d+)?)\s*(?P<unit>%|x)\s*\]",
+    re.IGNORECASE,
+)
+_FACTOR_RE = re.compile(
+    r"(?<![\w.])(?P<value>\d+(?:\.\d+)?)\s*(?P<unit>%|x)(?!\w)",
+    re.IGNORECASE,
+)
 _CHALLENGE_MARKERS = (
     "just a moment",
     "enable javascript and cookies",
@@ -56,6 +64,7 @@ def _unknown_free_info(source: str = "mp_detail") -> dict[str, Any]:
         "free_until": None,
         "remaining_seconds": None,
         "discount_percent": None,
+        "download_factor": None,
         "source": source,
     }
 
@@ -102,6 +111,29 @@ def _response_excerpt(value: Any) -> str | None:
     return text[:_RESPONSE_EXCERPT_LIMIT]
 
 
+def _extract_download_factor(soup: BeautifulSoup, heading: Any) -> tuple[float | None, int | None]:
+    """Extract tracker download coefficients such as ``[50%]`` or ``[2x]``.
+
+    The factor is deliberately read from the release title area only.  This
+    avoids interpreting ordinary percentages in descriptions, dates, or
+    comments as a download coefficient.
+    """
+    candidates = list(soup.select(".torrent-detail-title-bar"))
+    if heading is not None and heading not in candidates:
+        candidates.append(heading)
+    for node in candidates:
+        text = node.get_text(" ", strip=True)
+        match = _BRACKETED_FACTOR_RE.search(text) or _FACTOR_RE.search(text)
+        if not match:
+            continue
+        value = float(match.group("value"))
+        unit = match.group("unit").casefold()
+        factor = value / 100 if unit == "%" else value
+        percent = int(value) if unit == "%" and value.is_integer() else None
+        return factor, percent
+    return None, None
+
+
 def parse_detail_page(html: str, now: datetime | None = None) -> dict[str, Any]:
     """Parse safe, normalized metadata from a tracker detail page."""
     document = str(html or "")
@@ -122,6 +154,7 @@ def parse_detail_page(html: str, now: datetime | None = None) -> dict[str, Any]:
     scope = heading or soup
     scope_text = scope.get_text(" ", strip=True)
     lower_scope_text = scope_text.casefold()
+    download_factor, factor_percent = _extract_download_factor(soup, heading)
     free_nodes = []
     for selector in _FREE_NODE_SELECTORS:
         for node in soup.select(selector):
@@ -151,6 +184,9 @@ def parse_detail_page(html: str, now: datetime | None = None) -> dict[str, Any]:
     elif negative_marker:
         status = "not_free"
         detail_reason = "not_free_marker"
+    elif download_factor is not None:
+        status = "not_free"
+        detail_reason = "download_factor"
     else:
         status = "unknown"
         detail_reason = "free_marker_missing"
@@ -166,6 +202,8 @@ def parse_detail_page(html: str, now: datetime | None = None) -> dict[str, Any]:
 
     discount_match = _DISCOUNT_RE.search(scope_text) or _DISCOUNT_RE.search(page_text)
     discount_percent = int(discount_match.group("percent")) if discount_match else None
+    if discount_percent is None and factor_percent is not None:
+        discount_percent = factor_percent
     if discount_percent is not None and not 0 <= discount_percent <= 100:
         discount_percent = None
     if free_marker and discount_percent is None:
@@ -177,16 +215,21 @@ def parse_detail_page(html: str, now: datetime | None = None) -> dict[str, Any]:
         size_text = size_match.group("size").replace(",", "").strip()
 
     return {
-        "recognized": bool(heading or free_marker or size_text),
+        "recognized": bool(heading or free_marker or size_text or download_factor is not None),
         "free_info": {
             "status": status,
             "free_until": free_until.isoformat() if free_until else None,
             "remaining_seconds": remaining_seconds,
             "discount_percent": discount_percent,
+            "download_factor": download_factor,
             "source": "mp_detail",
         },
         "size_text": size_text,
-        "detail_reason": detail_reason,
+        "detail_reason": (
+            detail_reason
+            if detail_reason != "free_marker_missing" or heading or free_marker or size_text
+            else "detail_page_unavailable"
+        ),
     }
 
 

@@ -550,11 +550,43 @@ def test_item_api_serializes_dynamic_free_info_without_operational_url(api):
         "free_until": "2000-01-01T00:00:00+00:00",
         "remaining_seconds": 0,
         "discount_percent": 100,
+        "download_factor": None,
         "source": "field",
     }
     assert response.json()["video_size"] == {"bytes": 1_073_741_824, "text": "1 GiB"}
     assert "raw-secret" not in response.text
     assert "item-secret" not in response.text
+
+
+def test_item_api_exposes_download_factor(api):
+    client, testing_session = api
+    feed_id = client.post("/api/rss/feeds", json=_feed_payload()).json()["feed_id"]
+    with testing_session() as db:
+        item = RssItem(
+            feed_id=feed_id,
+            guid="factor-api-guid",
+            fingerprint="g" * 64,
+            title="Factor API Item",
+            download_url="https://tracker.test/release.torrent",
+            raw_data={
+                "free_info": {
+                    "status": "not_free",
+                    "free_until": None,
+                    "remaining_seconds": None,
+                    "discount_percent": 50,
+                    "download_factor": 0.5,
+                    "source": "mp_detail",
+                }
+            },
+        )
+        db.add(item)
+        db.commit()
+        item_id = item.id
+
+    response = client.get(f"/api/rss/items/{item_id}")
+
+    assert response.status_code == 200
+    assert response.json()["free_info"]["download_factor"] == 0.5
 
 
 def test_item_list_filters_free_status_before_pagination(api):

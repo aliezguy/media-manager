@@ -372,6 +372,17 @@ def test_extract_free_info_marks_unknown_when_no_explicit_signal():
     assert rss_service.extract_free_info({"title": "Example 1080p"})["status"] == "unknown"
 
 
+@pytest.mark.parametrize(
+    ("value", "expected_factor"),
+    [("50%", 0.5), ("1x", 1.0), ("2X", 2.0)],
+)
+def test_extract_free_info_keeps_download_factor_and_marks_not_free(value, expected_factor):
+    info = rss_service.extract_free_info({"download_factor": value})
+
+    assert info["status"] == "not_free"
+    assert info["download_factor"] == expected_factor
+
+
 def test_extract_free_info_does_not_treat_ordinary_free_title_as_free():
     info = rss_service.extract_free_info({"title": "Free Guy 2021 1080p"})
 
@@ -486,6 +497,7 @@ def test_free_info_for_item_drops_untrusted_history_fields():
         "free_until": None,
         "remaining_seconds": None,
         "discount_percent": None,
+        "download_factor": None,
         "source": None,
     }
 

@@ -33,6 +33,7 @@ def test_parse_audiences_free_marker_and_expiry():
         "free_until": "2026-09-23T08:45:17+08:00",
         "remaining_seconds": 85517,
         "discount_percent": 100,
+        "download_factor": None,
         "source": "mp_detail",
     }
     assert result["size_text"] == "1.38 GiB"
@@ -56,6 +57,35 @@ def test_parse_detail_page_records_missing_free_marker_reason():
 
     assert result["free_info"]["status"] == "unknown"
     assert result["detail_reason"] == "free_marker_missing"
+
+
+@pytest.mark.parametrize(
+    ("factor_text", "expected_factor"),
+    [("[ 50% ]", 0.5), ("[1x]", 1.0), ("[ 2X ]", 2.0)],
+)
+def test_parse_download_factor_without_mistaking_it_for_free(
+    factor_text, expected_factor
+):
+    result = rss_detail_service.parse_detail_page(
+        f"<html><body><div class='torrent-detail-title-bar'>Release {factor_text}</div>"
+        "<div class='details-page-scroller'>大小：1.2 GiB</div></body></html>"
+    )
+
+    assert result["free_info"]["status"] == "not_free"
+    assert result["free_info"]["download_factor"] == expected_factor
+    assert result["detail_reason"] == "download_factor"
+    assert result["recognized"] is True
+
+
+def test_parse_generic_tracker_page_records_unavailable_detail_reason():
+    result = rss_detail_service.parse_detail_page(
+        "<html><head><title>Audiences - Powered by NexusPHP</title></head>"
+        "<body><p>欢迎访问</p></body></html>"
+    )
+
+    assert result["recognized"] is False
+    assert result["free_info"]["status"] == "unknown"
+    assert result["detail_reason"] == "detail_page_unavailable"
 
 
 def test_fetch_detail_metadata_records_bounded_redacted_unknown_evidence(monkeypatch):

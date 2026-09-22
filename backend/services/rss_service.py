@@ -414,13 +414,39 @@ def _structured_free_signal(value: Any, field: str) -> tuple[str, int | None] | 
     return None
 
 
+def _download_factor_signal(value: Any) -> tuple[float, int | None] | None:
+    """Normalize tracker coefficients such as ``50%``, ``1x`` and ``2X``."""
+    if isinstance(value, bool) or value is None:
+        return None
+    text = str(value).strip()
+    match = re.fullmatch(r"(\d+(?:\.\d+)?)\s*(%|x)?", text, re.IGNORECASE)
+    if not match:
+        return None
+    number = float(match.group(1))
+    unit = (match.group(2) or "").casefold()
+    if unit == "%" or (not unit and number > 1):
+        factor = number / 100
+        percent = int(number) if number.is_integer() else None
+    else:
+        factor = number
+        percent = None
+    return factor, percent
+
+
 def extract_free_info(entry: Any, now: datetime | None = None) -> dict[str, Any]:
     """Extract explicit freeleech metadata without guessing missing signals."""
     values = _entry_values(entry)
     status_signals: list[tuple[str, str, int | None]] = []
+    download_factor = None
     for field in _FREE_STATUS_FIELDS:
         key = _normalized_key(field)
         if key not in values:
+            continue
+        if key == "downloadfactor":
+            factor_signal = _download_factor_signal(values[key])
+            if factor_signal is not None:
+                download_factor, factor_percent = factor_signal
+                status_signals.append(("not_free", "field", factor_percent))
             continue
         signal = _structured_free_signal(values[key], key)
         if signal:
@@ -484,6 +510,7 @@ def extract_free_info(entry: Any, now: datetime | None = None) -> dict[str, Any]
         "free_until": free_until_text,
         "remaining_seconds": remaining_seconds,
         "discount_percent": discount_percent,
+        "download_factor": download_factor,
         "source": source,
     }
 
@@ -502,6 +529,7 @@ def free_info_for_item(item: Any, now: datetime | None = None) -> dict[str, Any]
             "free_until": None,
             "remaining_seconds": None,
             "discount_percent": None,
+            "download_factor": None,
             "source": None,
         }
 
@@ -529,6 +557,13 @@ def free_info_for_item(item: Any, now: datetime | None = None) -> dict[str, Any]
             and not isinstance(stored.get("discount_percent"), bool)
             and 0 <= stored["discount_percent"] <= 100
             and float(stored["discount_percent"]).is_integer()
+            else None
+        ),
+        "download_factor": (
+            float(stored["download_factor"])
+            if isinstance(stored.get("download_factor"), (int, float))
+            and not isinstance(stored.get("download_factor"), bool)
+            and stored["download_factor"] >= 0
             else None
         ),
         "source": (
@@ -689,10 +724,12 @@ def enrich_item_with_detail(db: Session, item: RssItem) -> bool:
     db.refresh(item)
     detail_fetch = raw_data.get("detail_fetch")
     logger.info(
-        "RSS detail enrichment | feed_id=%s item_id=%s status=%s http=%s reason=%s response_excerpt=%s",
+        "RSS detail enrichment | feed_id=%s item_id=%s status=%s free_status=%s download_factor=%s http=%s reason=%s response_excerpt=%s",
         item.feed_id,
         item.id,
         detail_fetch.get("status") if isinstance(detail_fetch, dict) else "unknown",
+        (raw_data.get("free_info") or {}).get("status") if isinstance(raw_data.get("free_info"), dict) else "unknown",
+        (raw_data.get("free_info") or {}).get("download_factor") if isinstance(raw_data.get("free_info"), dict) else None,
         detail_fetch.get("http_status") if isinstance(detail_fetch, dict) else None,
         detail_fetch.get("reason") if isinstance(detail_fetch, dict) else None,
         detail_fetch.get("response_excerpt") if isinstance(detail_fetch, dict) else None,

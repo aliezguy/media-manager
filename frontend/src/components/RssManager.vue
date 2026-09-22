@@ -27,6 +27,7 @@ interface FreeInfo {
   free_until: string | null
   remaining_seconds: number | null
   discount_percent: number | null
+  download_factor: number | null
   source: string | null
 }
 
@@ -288,6 +289,13 @@ const formatRemaining = (info: FreeInfo | null | undefined): string => {
   if (days) return `剩余 ${days}天${hours}小时`
   if (hours) return `剩余 ${hours}小时${minutes}分钟`
   return `剩余 ${Math.max(1, minutes)}分钟`
+}
+
+const formatDownloadFactor = (info: FreeInfo | null | undefined): string => {
+  const factor = info?.download_factor
+  if (factor === null || factor === undefined || !Number.isFinite(factor)) return ''
+  if (factor < 1) return `下载系数 ${Math.round(factor * 100)}%`
+  return `下载系数 ${Number.isInteger(factor) ? factor : factor.toFixed(2).replace(/0+$/, '').replace(/\.$/, '')}x`
 }
 
 const formatVideoSize = (size: VideoSize | null | undefined): string => {
@@ -907,6 +915,7 @@ onUnmounted(() => {
             <div class="free-cell">
               <el-tag size="small" :type="freeStatusType(effectiveFreeStatus(row.free_info))">{{ freeStatusLabel(effectiveFreeStatus(row.free_info)) }}</el-tag>
               <span v-if="row.free_info?.free_until">{{ formatRemaining(row.free_info) }}</span>
+              <span v-if="formatDownloadFactor(row.free_info)">{{ formatDownloadFactor(row.free_info) }}</span>
             </div>
           </template>
         </el-table-column>
@@ -1102,6 +1111,7 @@ onUnmounted(() => {
           </el-descriptions-item>
           <el-descriptions-item label="免费剩余时间">{{ formatRemaining(selectedItem.free_info) }}</el-descriptions-item>
           <el-descriptions-item label="免费截止时间">{{ formatDate(selectedItem.free_info?.free_until || null) }}</el-descriptions-item>
+          <el-descriptions-item label="下载系数">{{ formatDownloadFactor(selectedItem.free_info) || '—' }}</el-descriptions-item>
           <el-descriptions-item label="qB Hash">{{ selectedItem.qb_hash || '—' }}</el-descriptions-item>
           <el-descriptions-item label="错误摘要"><span class="error-text">{{ stringify(selectedItem.last_error) }}</span></el-descriptions-item>
         </el-descriptions>
