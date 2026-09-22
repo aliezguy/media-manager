@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 
 _DETAIL_TIMEZONE = ZoneInfo("Asia/Shanghai")
 _DETAIL_CACHE_TTL = 25 * 60
+_RESPONSE_EXCERPT_LIMIT = 500
 _TIMESTAMP_RE = re.compile(
     r"\d{4}-\d{2}-\d{2}(?:T|\s+)\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?"
 )
@@ -35,6 +36,16 @@ _CHALLENGE_MARKERS = (
     "checking your browser",
 )
 _LOGIN_MARKERS = ("login.php", "请先登录", "登录后", "用户名", "密码")
+_SECRET_TEXT_RE = re.compile(
+    r"(?i)(\b(?:cookie|set-cookie|passkey|token|password|apikey|api_key|authorization)\b"
+    r"\s*[:=]\s*)([^\s,;&<]+)"
+)
+_FREE_NODE_SELECTORS = (
+    ".free",
+    ".freeleech",
+    "[class*='free']",
+    "[class*='discount']",
+)
 
 _detail_cache: dict[str, tuple[float, dict[str, Any]]] = {}
 
@@ -82,6 +93,15 @@ def _extract_free_until(scope: Any, reference: datetime) -> datetime | None:
     return _parse_detail_timestamp(match.group(0), reference) if match else None
 
 
+def _response_excerpt(value: Any) -> str | None:
+    """Return a short, redacted response excerpt for unknown/error diagnostics."""
+    text = " ".join(str(value or "").split())
+    if not text:
+        return None
+    text = _SECRET_TEXT_RE.sub(r"\1***", text)
+    return text[:_RESPONSE_EXCERPT_LIMIT]
+
+
 def parse_detail_page(html: str, now: datetime | None = None) -> dict[str, Any]:
     """Parse safe, normalized metadata from a tracker detail page."""
     document = str(html or "")
@@ -94,6 +114,7 @@ def parse_detail_page(html: str, now: datetime | None = None) -> dict[str, Any]:
             "recognized": False,
             "free_info": _unknown_free_info(),
             "size_text": None,
+            "detail_reason": "login_or_challenge",
         }
 
     reference = _detail_reference(now)
@@ -101,27 +122,45 @@ def parse_detail_page(html: str, now: datetime | None = None) -> dict[str, Any]:
     scope = heading or soup
     scope_text = scope.get_text(" ", strip=True)
     lower_scope_text = scope_text.casefold()
-    free_nodes = scope.select(".free")
-    free_marker = any("免费" in node.get_text(" ", strip=True) for node in free_nodes)
+    free_nodes = []
+    for selector in _FREE_NODE_SELECTORS:
+        for node in soup.select(selector):
+            if node not in free_nodes:
+                free_nodes.append(node)
+    free_marker = any(
+        re.search(r"(?:免费|free\s*leech|100\s*%\s*free)", node.get_text(" ", strip=True), re.I)
+        for node in free_nodes
+    )
+    marker_text = " ".join(node.get_text(" ", strip=True) for node in free_nodes)
     negative_marker = bool(
-        re.search(r"(?:非免费|不免费|付费|\bnot\s+free\b|\bpaid\b)", lower_scope_text)
+        re.search(
+            r"(?:非免费|不免费|付费|\bnot\s+free\b|\bpaid\b)",
+            f"{lower_scope_text} {marker_text.casefold()}",
+        )
     )
     free_until = _extract_free_until(scope, reference) if free_marker else None
+    if free_marker and free_until is None and free_nodes:
+        free_until = _extract_free_until(free_nodes[0].parent or soup, reference)
 
     if free_marker and negative_marker:
         status = "unknown"
+        detail_reason = "free_marker_conflict"
     elif free_marker:
         status = "free"
+        detail_reason = None
     elif negative_marker:
         status = "not_free"
+        detail_reason = "not_free_marker"
     else:
         status = "unknown"
+        detail_reason = "free_marker_missing"
 
     if free_until is not None:
         remaining = int((free_until - reference).total_seconds())
         remaining_seconds = max(0, remaining)
         if remaining <= 0:
             status = "not_free"
+            detail_reason = "free_expired"
     else:
         remaining_seconds = None
 
@@ -147,11 +186,33 @@ def parse_detail_page(html: str, now: datetime | None = None) -> dict[str, Any]:
             "source": "mp_detail",
         },
         "size_text": size_text,
+        "detail_reason": detail_reason,
     }
 
 
-def _safe_detail_error(code: str) -> str:
-    return code.replace("\n", " ").replace("\r", " ")[:120]
+def _detail_fetch(
+    *,
+    status: str,
+    reason: str | None = None,
+    http_status: int | None = None,
+    site_id: Any = None,
+    response_text: str | None = None,
+) -> dict[str, Any]:
+    result: dict[str, Any] = {"status": status}
+    if reason:
+        result["reason"] = reason
+        result["error"] = (
+            reason if reason.startswith("detail_") else f"detail_{reason}"
+        )
+    if http_status is not None:
+        result["http_status"] = http_status
+    if site_id is not None:
+        result["site_id"] = site_id
+    if status != "ok":
+        excerpt = _response_excerpt(response_text)
+        if excerpt:
+            result["response_excerpt"] = excerpt
+    return result
 
 
 def _is_login_or_challenge(response: requests.Response) -> bool:
@@ -191,7 +252,9 @@ def fetch_detail_metadata(detail_url: str) -> dict[str, Any]:
             "recognized": False,
             "free_info": _unknown_free_info(),
             "size_text": None,
-            "detail_fetch": {"status": "skipped", "error": "invalid_detail_url"},
+            "detail_fetch": _detail_fetch(
+                status="skipped", reason="invalid_detail_url"
+            ),
         }
     cached = _cached(url)
     if cached is not None:
@@ -205,7 +268,9 @@ def fetch_detail_metadata(detail_url: str) -> dict[str, Any]:
                 "recognized": False,
                 "free_info": _unknown_free_info(),
                 "size_text": None,
-                "detail_fetch": {"status": "failed", "error": "mp_site_credentials_missing"},
+                "detail_fetch": _detail_fetch(
+                    status="failed", reason="mp_site_credentials_missing"
+                ),
             },
         )
 
@@ -232,11 +297,12 @@ def fetch_detail_metadata(detail_url: str) -> dict[str, Any]:
                         "recognized": False,
                         "free_info": _unknown_free_info(),
                         "size_text": None,
-                        "detail_fetch": {
-                            "status": "failed",
-                            "http_status": response.status_code,
-                            "error": "detail_http_error",
-                        },
+                        "detail_fetch": _detail_fetch(
+                            status="failed",
+                            reason="detail_http_error",
+                            http_status=response.status_code,
+                            response_text=response.text,
+                        ),
                     },
                 )
             if _is_login_or_challenge(response):
@@ -246,18 +312,25 @@ def fetch_detail_metadata(detail_url: str) -> dict[str, Any]:
                         "recognized": False,
                         "free_info": _unknown_free_info(),
                         "size_text": None,
-                        "detail_fetch": {
-                            "status": "failed",
-                            "http_status": response.status_code,
-                            "error": "detail_login_or_challenge",
-                        },
+                        "detail_fetch": _detail_fetch(
+                            status="failed",
+                            reason="login_or_challenge",
+                            http_status=response.status_code,
+                            response_text=response.text,
+                        ),
                     },
                 )
             parsed = parse_detail_page(response.text)
+            free_status = parsed["free_info"].get("status")
+            detail_status = "ok" if free_status in {"free", "not_free"} else "unknown"
             parsed["detail_fetch"] = {
-                "status": "ok" if parsed["recognized"] else "unknown",
-                "http_status": response.status_code,
-                "site_id": credentials.get("site_id"),
+                **_detail_fetch(
+                    status=detail_status,
+                    reason=parsed.get("detail_reason"),
+                    http_status=response.status_code,
+                    site_id=credentials.get("site_id"),
+                    response_text=response.text,
+                ),
                 "checked_at": datetime.now(timezone.utc).isoformat(),
             }
             return _cache(url, parsed)
@@ -271,10 +344,11 @@ def fetch_detail_metadata(detail_url: str) -> dict[str, Any]:
             "recognized": False,
             "free_info": _unknown_free_info(),
             "size_text": None,
-            "detail_fetch": {
-                "status": "failed",
-                "http_status": last_response.status_code if last_response else None,
-                "error": _safe_detail_error("detail_request_error"),
-            },
+            "detail_fetch": _detail_fetch(
+                status="failed",
+                reason="detail_request_error",
+                http_status=last_response.status_code if last_response else None,
+                response_text=last_response.text if last_response else None,
+            ),
         },
     )

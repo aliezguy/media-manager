@@ -18,12 +18,14 @@ from services.rss_filter_service import (
     normalize_filter_rules,
 )
 from services.rss_service import (
+    FeedPollInProgress,
     RecognitionConflict,
     SubmissionConflict,
     SubmissionValidationError,
     fetch_feed,
     free_info_for_item,
     enrich_item_with_detail,
+    feed_poll_guard,
     recognize_item as recognize_rss_item,
     redact_url,
     require_free_item,
@@ -267,6 +269,14 @@ def delete_feed(feed_id: int, db: Session = Depends(get_db)):
 
 @router.post("/rss/feeds/{feed_id}/poll")
 def poll_feed(feed_id: int, db: Session = Depends(get_db)):
+    try:
+        with feed_poll_guard(feed_id):
+            return _poll_feed_route(feed_id, db)
+    except FeedPollInProgress as exc:
+        raise HTTPException(status_code=409, detail="RSS 订阅正在刷新，请稍后再试") from exc
+
+
+def _poll_feed_route(feed_id: int, db: Session = Depends(get_db)):
     feed = db.get(RssFeed, feed_id)
     if feed is None:
         raise HTTPException(status_code=404, detail="RSS feed not found")

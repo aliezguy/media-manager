@@ -48,6 +48,49 @@ def test_parse_login_or_cloudflare_page_stays_unknown():
     assert result["free_info"]["status"] == "unknown"
 
 
+def test_parse_detail_page_records_missing_free_marker_reason():
+    result = rss_detail_service.parse_detail_page(
+        "<html><head><title>Tracker detail</title></head>"
+        "<body><h1 id='top'>Unclear release</h1><p>大小：1.2 GiB</p></body></html>"
+    )
+
+    assert result["free_info"]["status"] == "unknown"
+    assert result["detail_reason"] == "free_marker_missing"
+
+
+def test_fetch_detail_metadata_records_bounded_redacted_unknown_evidence(monkeypatch):
+    rss_detail_service.clear_detail_cache()
+    monkeypatch.setattr(
+        mp_service,
+        "get_mp_site_credentials",
+        lambda detail_url: {
+            "site_id": 1,
+            "domain": "audiences.me",
+            "cookie": "cookie-secret",
+            "ua": "ua-secret",
+        },
+    )
+    body = "<h1 id='top'>Unknown</h1>" + (
+        " Cookie: cookie-secret token=token-secret" * 100
+    )
+    monkeypatch.setattr(
+        rss_detail_service.requests,
+        "get",
+        lambda *args, **kwargs: FakeResponse(text=body),
+    )
+
+    result = rss_detail_service.fetch_detail_metadata(
+        "https://audiences.me/details.php?id=unknown"
+    )
+
+    detail_fetch = result["detail_fetch"]
+    assert detail_fetch["status"] == "unknown"
+    assert detail_fetch["reason"] == "free_marker_missing"
+    assert len(detail_fetch["response_excerpt"]) <= 500
+    assert "cookie-secret" not in detail_fetch["response_excerpt"]
+    assert "token-secret" not in detail_fetch["response_excerpt"]
+
+
 class FakeResponse:
     def __init__(self, status_code=200, payload=None, text="", url="https://audiences.me/details.php?id=1"):
         self.status_code = status_code

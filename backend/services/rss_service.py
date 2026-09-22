@@ -6,8 +6,10 @@ import hashlib
 import json
 import logging
 import re
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from threading import Lock
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -42,6 +44,27 @@ _STANDALONE_BEARER_RE = re.compile(
     r"(?=[^\s,;&]*[0-9._~+/=-])([^\s,;&]+)(?=\s*$|[,;&])"
 )
 logger = logging.getLogger(__name__)
+
+
+class FeedPollInProgress(RuntimeError):
+    """A feed already has an active manual or scheduled poll."""
+
+
+_feed_poll_locks: dict[int, Lock] = {}
+_feed_poll_locks_guard = Lock()
+
+
+@contextmanager
+def feed_poll_guard(feed_id: int):
+    """Serialize RSS polls per feed within the current backend process."""
+    with _feed_poll_locks_guard:
+        lock = _feed_poll_locks.setdefault(int(feed_id), Lock())
+    if not lock.acquire(blocking=False):
+        raise FeedPollInProgress(f"RSS feed {feed_id} poll is already running")
+    try:
+        yield
+    finally:
+        lock.release()
 
 
 _FREE_STATUS_FIELDS = (
@@ -623,13 +646,27 @@ def enrich_item_with_detail(db: Session, item: RssItem) -> bool:
     raw_data = dict(item.raw_data) if isinstance(item.raw_data, dict) else {}
     free_info = raw_data.get("free_info")
     detail_url = raw_data.get("link")
-    if (
-        not isinstance(free_info, dict)
-        or free_info.get("status") != "unknown"
-        or not isinstance(detail_url, str)
-        or not detail_url.strip()
-    ):
+    if not isinstance(free_info, dict):
+        free_info = extract_free_info({})
+        raw_data["free_info"] = free_info
+    if free_info.get("status") != "unknown":
         return False
+    if not isinstance(detail_url, str) or not detail_url.strip():
+        raw_data["detail_fetch"] = {
+            "status": "skipped",
+            "reason": "missing_detail_url",
+            "error": "detail_missing_detail_url",
+        }
+        item.raw_data = raw_data
+        item.updated_at = datetime.now()
+        db.commit()
+        db.refresh(item)
+        logger.info(
+            "RSS detail enrichment | feed_id=%s item_id=%s status=skipped reason=missing_detail_url",
+            item.feed_id,
+            item.id,
+        )
+        return True
     try:
         detail = fetch_detail_metadata(detail_url)
         _merge_detail_result(raw_data, detail)
@@ -643,6 +680,7 @@ def enrich_item_with_detail(db: Session, item: RssItem) -> bool:
         )
         raw_data["detail_fetch"] = {
             "status": "failed",
+            "reason": "detail_enrichment_exception",
             "error": "detail_enrichment_exception",
         }
     item.raw_data = raw_data
@@ -651,11 +689,13 @@ def enrich_item_with_detail(db: Session, item: RssItem) -> bool:
     db.refresh(item)
     detail_fetch = raw_data.get("detail_fetch")
     logger.info(
-        "RSS detail enrichment | feed_id=%s item_id=%s status=%s http=%s",
+        "RSS detail enrichment | feed_id=%s item_id=%s status=%s http=%s reason=%s response_excerpt=%s",
         item.feed_id,
         item.id,
         detail_fetch.get("status") if isinstance(detail_fetch, dict) else "unknown",
         detail_fetch.get("http_status") if isinstance(detail_fetch, dict) else None,
+        detail_fetch.get("reason") if isinstance(detail_fetch, dict) else None,
+        detail_fetch.get("response_excerpt") if isinstance(detail_fetch, dict) else None,
     )
     return True
 
@@ -1036,6 +1076,11 @@ def upsert_entries(
 
 
 def poll_feed(feed: RssFeed, db: Session) -> FetchResult:
+    with feed_poll_guard(feed.id):
+        return _poll_feed(feed, db)
+
+
+def _poll_feed(feed: RssFeed, db: Session) -> FetchResult:
     """Fetch, recognize, evaluate, and optionally submit newly discovered items."""
     fetched = fetch_feed(feed, db)
     existing_ids = {
@@ -1087,6 +1132,8 @@ def poll_all_feeds() -> None:
         for feed in feeds:
             try:
                 poll_feed(feed, db)
+            except FeedPollInProgress:
+                logger.info("RSS scheduled poll skipped: feed_id=%s already running", feed.id)
             except Exception:
                 db.rollback()
                 logger.exception("RSS scheduled poll failed: feed_id=%s", feed.id)

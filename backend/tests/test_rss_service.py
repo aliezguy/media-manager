@@ -298,6 +298,63 @@ def test_poll_feed_backfills_existing_unknown_items_when_rss_has_no_new_entries(
     assert refreshed.raw_data["detail_fetch"]["http_status"] == 200
 
 
+def test_poll_feed_backfills_legacy_item_without_free_info(monkeypatch, db_session):
+    feed = _feed(db_session)
+    legacy = rss_service.upsert_entries(
+        db_session,
+        feed,
+        [
+            {
+                "guid": "legacy-without-free-info",
+                "title": "Legacy release",
+                "download_url": "https://audiences.me/download/legacy.torrent",
+                "published_at": datetime(2026, 9, 21, 8, 0),
+                "raw_data": {"link": "https://audiences.me/details.php?id=legacy"},
+            }
+        ],
+    )[0]
+    db_session.commit()
+    monkeypatch.setattr(
+        rss_service,
+        "fetch_feed",
+        lambda feed, db: rss_service.FetchResult(),
+    )
+    monkeypatch.setattr(
+        rss_service,
+        "fetch_detail_metadata",
+        lambda detail_url: {
+            "recognized": True,
+            "free_info": {
+                "status": "free",
+                "free_until": None,
+                "remaining_seconds": None,
+                "discount_percent": 100,
+                "source": "mp_detail",
+            },
+            "size_text": None,
+            "detail_fetch": {
+                "status": "ok",
+                "http_status": 200,
+                "site_id": 1,
+            },
+        },
+    )
+
+    rss_service.poll_feed(feed, db_session)
+
+    db_session.expire_all()
+    refreshed = db_session.get(RssItem, legacy.id)
+    assert refreshed.raw_data["free_info"]["status"] == "free"
+    assert refreshed.raw_data["detail_fetch"]["status"] == "ok"
+
+
+def test_feed_poll_guard_rejects_overlap():
+    with rss_service.feed_poll_guard(987654):
+        with pytest.raises(rss_service.FeedPollInProgress):
+            with rss_service.feed_poll_guard(987654):
+                pass
+
+
 def test_extract_free_info_from_structured_fields():
     info = rss_service.extract_free_info(
         {"freeleech": True, "free_until": "2026-09-22T00:00:00+08:00"},

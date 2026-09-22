@@ -283,6 +283,17 @@ def test_manual_poll_is_idempotent_masks_output_and_isolates_item_failures(
     assert "bad-raw" not in detail.text
 
 
+def test_manual_poll_returns_conflict_when_same_feed_is_already_running(api):
+    client, _testing_session = api
+    feed_id = client.post("/api/rss/feeds", json=_feed_payload()).json()["feed_id"]
+
+    with rss_router.feed_poll_guard(feed_id):
+        response = client.post(f"/api/rss/feeds/{feed_id}/poll")
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "RSS 订阅正在刷新，请稍后再试"
+
+
 def test_safe_text_redacts_access_token_but_preserves_ordinary_text():
     assert "access-secret" not in rss_router._safe_text(
         "access_token: access-secret"
