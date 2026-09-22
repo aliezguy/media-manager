@@ -860,6 +860,38 @@ def _recognition_episodes(media: dict[str, Any]) -> list[int]:
     return []
 
 
+def _recognition_total_seasons(media: dict[str, Any]) -> int | None:
+    for key in ("number_of_seasons", "total_seasons", "season_count"):
+        value = _recognition_int(media.get(key))
+        if value is not None and value > 0:
+            return value
+
+    seasons = media.get("seasons")
+    if isinstance(seasons, dict):
+        season_numbers = {
+            number
+            for key in seasons
+            if (number := _recognition_int(key)) is not None and number > 0
+        }
+        return len(season_numbers) or None
+    if isinstance(seasons, (list, tuple, set)):
+        season_numbers = {
+            number
+            for value in seasons
+            if (number := _recognition_int(value)) is not None and number > 0
+        }
+        return len(season_numbers) or None
+    return None
+
+
+def _recognition_total_episodes(media: dict[str, Any]) -> int | None:
+    for key in ("number_of_episodes", "total_episodes", "episode_count"):
+        value = _recognition_int(media.get(key))
+        if value is not None and value > 0:
+            return value
+    return None
+
+
 def normalize_mp_recognition(payload: object, torrent_name: str) -> dict | None:
     """Normalize supported MoviePilot recognition payloads into one contract."""
     if not isinstance(payload, dict) or not payload:
@@ -965,6 +997,8 @@ def normalize_mp_recognition(payload: object, torrent_name: str) -> dict | None:
         "media_id": media_id,
         "category": category,
         "episodes": _recognition_episodes(media),
+        "total_seasons": _recognition_total_seasons(media),
+        "total_episodes": _recognition_total_episodes(media),
         "is_complete": is_complete,
         "raw": _redact_json_value(payload),
         "success": True,

@@ -27,6 +27,7 @@ from services.rss_service import (
     redact_url,
     require_free_item,
     submit_item,
+    video_size_for_item,
     upsert_entries,
 )
 
@@ -169,6 +170,7 @@ def _item_dict(item: RssItem) -> dict[str, Any]:
         "published_at": item.published_at,
         "raw_data": _safe_value(item.raw_data),
         "free_info": free_info_for_item(item),
+        "video_size": video_size_for_item(item),
         "recognition_data": _safe_value(item.recognition_data),
         "status": item.status,
         "decision": item.decision,

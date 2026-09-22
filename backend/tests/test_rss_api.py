@@ -516,6 +516,8 @@ def test_item_api_serializes_dynamic_free_info_without_operational_url(api):
             download_url="https://tracker.test/release.torrent?passkey=item-secret",
             raw_data={
                 "link": "https://tracker.test/rss?passkey=raw-secret",
+                "size_bytes": 1_073_741_824,
+                "size_text": "1 GiB",
                 "free_info": {
                     "status": "free",
                     "free_until": "2000-01-01T00:00:00+00:00",
@@ -539,6 +541,7 @@ def test_item_api_serializes_dynamic_free_info_without_operational_url(api):
         "discount_percent": 100,
         "source": "field",
     }
+    assert response.json()["video_size"] == {"bytes": 1_073_741_824, "text": "1 GiB"}
     assert "raw-secret" not in response.text
     assert "item-secret" not in response.text
 

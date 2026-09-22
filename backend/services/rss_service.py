@@ -51,6 +51,7 @@ _FREE_STATUS_FIELDS = (
 )
 _FREE_EXPIRY_FIELDS = ("free_until", "expires", "expiration", "promotion_end")
 _FREE_TEXT_FIELDS = ("description", "summary", "title", "tags", "category")
+_SIZE_FIELDS = ("size", "filesize", "file_size", "content_length", "length", "bytes")
 _FREE_KEYS = {"free", "freeleech", "免费", "100%free", "100%freeleech"}
 _NOT_FREE_KEYS = {
     "false",
@@ -242,6 +243,73 @@ def _text_values(value: Any) -> list[str]:
                 result.extend(_text_values(value.get(key)))
         return result
     return [str(value)]
+
+
+_SIZE_TEXT_RE = re.compile(
+    r"(?i)(?<![\w.])(?P<value>\d+(?:\.\d+)?)\s*(?P<unit>b|kb|kib|mb|mib|gb|gib|tb|tib)(?!\w)"
+)
+_SIZE_MULTIPLIERS = {
+    "b": 1,
+    "kb": 1000,
+    "mb": 1000**2,
+    "gb": 1000**3,
+    "tb": 1000**4,
+    "kib": 1024,
+    "mib": 1024**2,
+    "gib": 1024**3,
+    "tib": 1024**4,
+}
+
+
+def _parse_size_bytes(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return int(value) if value >= 0 else None
+    if not isinstance(value, str):
+        return None
+    text = value.strip().replace(",", "")
+    if not text:
+        return None
+    if text.isdigit():
+        return int(text)
+    match = _SIZE_TEXT_RE.fullmatch(text)
+    if not match:
+        return None
+    return int(float(match.group("value")) * _SIZE_MULTIPLIERS[match.group("unit").casefold()])
+
+
+def _video_size(entry: Any) -> tuple[int | None, str | None]:
+    """Extract an advertised video size without inferring it from resolution."""
+    enclosures = entry.get("enclosures", []) or []
+    for enclosure in enclosures:
+        if not hasattr(enclosure, "get"):
+            continue
+        for field in _SIZE_FIELDS:
+            value = enclosure.get(field)
+            size_bytes = _parse_size_bytes(value)
+            if size_bytes is not None:
+                text = str(value).strip() if isinstance(value, str) and _SIZE_TEXT_RE.fullmatch(value.strip()) else None
+                return size_bytes, text
+
+    values = _entry_values(entry)
+    for field in _SIZE_FIELDS:
+        key = _normalized_key(field)
+        value = values.get(key)
+        size_bytes = _parse_size_bytes(value)
+        if size_bytes is not None:
+            text = str(value).strip() if isinstance(value, str) and _SIZE_TEXT_RE.fullmatch(value.strip()) else None
+            return size_bytes, text
+
+    for field in ("description", "summary", "title"):
+        for text in _text_values(values.get(_normalized_key(field))):
+            match = _SIZE_TEXT_RE.search(text)
+            if match:
+                return (
+                    _parse_size_bytes(match.group(0)),
+                    match.group(0).strip(),
+                )
+    return None, None
 
 
 def _free_text_signal(value: Any) -> str | None:
@@ -447,6 +515,23 @@ def free_info_for_item(item: Any, now: datetime | None = None) -> dict[str, Any]
     }
 
 
+def video_size_for_item(item: Any) -> dict[str, Any]:
+    """Return advertised RSS size metadata, if the feed provided it."""
+    raw_data = (
+        item.get("raw_data")
+        if isinstance(item, dict)
+        else getattr(item, "raw_data", None)
+    )
+    if not isinstance(raw_data, dict):
+        return {"bytes": None, "text": None}
+    size_bytes = _parse_size_bytes(raw_data.get("size_bytes"))
+    size_text = raw_data.get("size_text")
+    return {
+        "bytes": size_bytes,
+        "text": str(size_text).strip() if isinstance(size_text, str) and size_text.strip() else None,
+    }
+
+
 def _raw_entry(entry: Any) -> dict[str, Any]:
     enclosures = []
     for enclosure in entry.get("enclosures", []) or []:
@@ -455,14 +540,18 @@ def _raw_entry(entry: Any) -> dict[str, Any]:
                 {
                     "url": enclosure.get("href") or enclosure.get("url"),
                     "type": enclosure.get("type"),
+                    "length": enclosure.get("length"),
                 }
             )
+    size_bytes, size_text = _video_size(entry)
     raw_data = {
         "guid": entry.get("id") or entry.get("guid"),
         "title": entry.get("title"),
         "published": entry.get("published") or entry.get("updated"),
         "link": entry.get("link"),
         "enclosures": enclosures,
+        "size_bytes": size_bytes,
+        "size_text": size_text,
     }
     source_values = _entry_values(entry)
     for field in (

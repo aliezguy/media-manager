@@ -30,6 +30,11 @@ interface FreeInfo {
   source: string | null
 }
 
+interface VideoSize {
+  bytes: number | null
+  text: string | null
+}
+
 interface RecognitionData {
   title?: string | null
   category?: string | null
@@ -41,6 +46,8 @@ interface RecognitionData {
   season?: number | null
   episodes?: number[]
   is_complete?: boolean
+  total_seasons?: number | null
+  total_episodes?: number | null
   tmdb_name?: string | null
   source?: string | null
   success?: boolean
@@ -57,6 +64,7 @@ interface RssItem {
   published_at: string | null
   raw_data: unknown
   free_info: FreeInfo | null
+  video_size: VideoSize | null
   recognition_data: RecognitionData | null
   status: string
   decision: string
@@ -280,6 +288,22 @@ const formatRemaining = (info: FreeInfo | null | undefined): string => {
   if (days) return `剩余 ${days}天${hours}小时`
   if (hours) return `剩余 ${hours}小时${minutes}分钟`
   return `剩余 ${Math.max(1, minutes)}分钟`
+}
+
+const formatVideoSize = (size: VideoSize | null | undefined): string => {
+  if (!size) return '大小未知'
+  if (size.text) return size.text
+  if (size.bytes === null || size.bytes === undefined || size.bytes < 0) return '大小未知'
+  if (size.bytes === 0) return '0 B'
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB']
+  let value = size.bytes
+  let unitIndex = 0
+  while (value >= 1024 && unitIndex < units.length - 1) {
+    value /= 1024
+    unitIndex += 1
+  }
+  const precision = value >= 100 ? 0 : value >= 10 ? 1 : 2
+  return `${value.toFixed(precision)} ${units[unitIndex]}`
 }
 
 const decisionLabel = (decision: string | null | undefined): string => DECISION_LABELS[decision || ''] || '未知'
@@ -886,12 +910,18 @@ onUnmounted(() => {
             </div>
           </template>
         </el-table-column>
+        <el-table-column label="视频大小" width="120">
+          <template #default="{ row }">{{ formatVideoSize(row.video_size) }}</template>
+        </el-table-column>
         <el-table-column label="媒体信息" min-width="240">
           <template #default="{ row }">
             <div v-if="row.recognition_data" class="media-cell">
               <strong>{{ row.recognition_data.tmdb_name || row.recognition_data.title || '—' }}</strong>
               <span>{{ mediaTypeLabel(row.recognition_data.media_type) }} · {{ row.recognition_data.category || '未分类' }} · {{ row.recognition_data.year || '年份未知' }} · TMDB {{ row.recognition_data.tmdb_id || '—' }}</span>
-              <span v-if="row.recognition_data.season || row.recognition_data.episodes?.length">
+              <span v-if="row.recognition_data.is_complete">
+                全集<span v-if="row.recognition_data.total_seasons"> · {{ row.recognition_data.total_seasons }} 季</span><span v-if="row.recognition_data.total_episodes"> · {{ row.recognition_data.total_episodes }} 集</span>
+              </span>
+              <span v-else-if="row.recognition_data.season || row.recognition_data.episodes?.length">
                 S{{ row.recognition_data.season ?? '—' }} · 集 {{ row.recognition_data.episodes?.join(', ') || '—' }}
               </span>
             </div>
@@ -1051,6 +1081,16 @@ onUnmounted(() => {
           <el-descriptions-item label="原标题">{{ selectedItem.title || '—' }}</el-descriptions-item>
           <el-descriptions-item label="识别标题">{{ selectedItem.recognition_data?.tmdb_name || selectedItem.recognition_data?.title || '—' }}</el-descriptions-item>
           <el-descriptions-item label="媒体分类">{{ selectedItem.recognition_data?.category || '未分类' }}</el-descriptions-item>
+          <el-descriptions-item label="季集信息">
+            <template v-if="selectedItem.recognition_data?.is_complete">
+              全集<span v-if="selectedItem.recognition_data.total_seasons"> · {{ selectedItem.recognition_data.total_seasons }} 季</span><span v-if="selectedItem.recognition_data.total_episodes"> · {{ selectedItem.recognition_data.total_episodes }} 集</span>
+            </template>
+            <template v-else-if="selectedItem.recognition_data?.season || selectedItem.recognition_data?.episodes?.length">
+              S{{ selectedItem.recognition_data.season ?? '—' }} · 集 {{ selectedItem.recognition_data.episodes?.join(', ') || '—' }}
+            </template>
+            <template v-else>—</template>
+          </el-descriptions-item>
+          <el-descriptions-item label="视频大小">{{ formatVideoSize(selectedItem.video_size) }}</el-descriptions-item>
           <el-descriptions-item label="来源">{{ feedName(selectedItem.feed_id) }}</el-descriptions-item>
           <el-descriptions-item label="发布时间">{{ formatDate(selectedItem.published_at) }}</el-descriptions-item>
           <el-descriptions-item label="下载地址">{{ safeUrlSummary(selectedItem.download_url) }}</el-descriptions-item>

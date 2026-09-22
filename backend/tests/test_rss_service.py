@@ -51,6 +51,21 @@ ATOM_DOCUMENT = b"""<?xml version="1.0" encoding="utf-8"?>
 </feed>"""
 
 
+RSS_SIZE_DOCUMENT = b"""<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>Tracker</title>
+  <item>
+    <guid>size-guid-1</guid><title>Release 4.2 GB</title>
+    <link>https://tracker.test/details/size-1</link>
+    <enclosure url="https://tracker.test/size-1.torrent" type="application/x-bittorrent" length="4500000000" />
+  </item>
+  <item>
+    <guid>size-guid-2</guid><title>Release</title>
+    <description>Video size: 1.5 GiB</description>
+    <link>https://tracker.test/details/size-2</link>
+  </item>
+</channel></rss>"""
+
+
 FREE_RSS_DOCUMENT = b"""<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0"><channel><title>Tracker</title>
   <item>
@@ -111,6 +126,22 @@ def test_parse_atom_supports_id_updated_and_enclosure():
     assert entry["title"] == "Atom release"
     assert entry["published_at"] == datetime(2025, 9, 20, 8, 30)
     assert entry["download_url"] == "https://tracker.test/atom.torrent?token=secret"
+
+
+def test_parse_rss_preserves_video_size_from_enclosure_and_text():
+    entries = rss_service.parse_feed_document(RSS_SIZE_DOCUMENT)
+
+    assert entries[0]["raw_data"]["size_bytes"] == 4_500_000_000
+    assert entries[0]["raw_data"]["size_text"] is None
+    assert entries[1]["raw_data"]["size_bytes"] == 1_610_612_736
+    assert entries[1]["raw_data"]["size_text"] == "1.5 GiB"
+
+
+def test_parse_rss_uses_unknown_size_when_feed_has_no_size():
+    entry = rss_service.parse_feed_document(ATOM_DOCUMENT)[0]
+
+    assert entry["raw_data"]["size_bytes"] is None
+    assert entry["raw_data"]["size_text"] is None
 
 
 def test_extract_free_info_from_structured_fields():

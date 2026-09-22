@@ -110,6 +110,48 @@ def test_media_info_title_and_category_are_preserved_for_rss_recognition():
     assert result["category"] == "国产剧"
 
 
+def test_complete_media_preserves_total_seasons_and_episodes():
+    result = mp_service.normalize_mp_recognition(
+        {
+            "success": True,
+            "data": {
+                "media_info": {
+                    "title": "一瓯春",
+                    "type": "电视剧",
+                    "is_complete": True,
+                    "number_of_seasons": "2",
+                    "number_of_episodes": 48,
+                    "seasons": {"1": [1, 2], "2": [1, 2]},
+                }
+            },
+        },
+        "Spring.Of.The.Blade.COMPLETE",
+    )
+
+    assert result is not None
+    assert result["is_complete"] is True
+    assert result["total_seasons"] == 2
+    assert result["total_episodes"] == 48
+
+
+def test_complete_media_falls_back_to_seasons_mapping_count():
+    result = mp_service.normalize_mp_recognition(
+        {
+            "media_info": {
+                "title": "多季剧",
+                "type": "电视剧",
+                "is_complete": True,
+                "seasons": {"1": [], "2": [], "3": []},
+            }
+        },
+        "Multi.Season.COMPLETE",
+    )
+
+    assert result is not None
+    assert result["total_seasons"] == 3
+    assert result["total_episodes"] is None
+
+
 def test_missing_category_is_normalized_to_none_without_guessing():
     result = mp_service.normalize_mp_recognition(
         {"meta_info": {"name": "Unclassified Show", "type": "电视剧"}},
