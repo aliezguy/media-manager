@@ -4,6 +4,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from services.rss_release_service import parse_release_info
+
 
 _ARRAY_RULE_KEYS = (
     "media_types",
@@ -12,6 +14,7 @@ _ARRAY_RULE_KEYS = (
     "years",
     "resolutions",
     "required_tags",
+    "exclude_tags",
 )
 _SUPPORTED_MEDIA_TYPES = {
     "电影",
@@ -37,6 +40,16 @@ _RESOLUTION_KEYS = {
     "quality",
 }
 _TAG_KEYS = {"tag", "tags", "mediatags", "resourcetags"}
+_RELEASE_TAG_KEYS = {
+    "quality",
+    "qualitytags",
+    "rawtags",
+    "hdr",
+    "audio",
+    "subtitle",
+    "source",
+    "videocodec",
+}
 _SPLIT_TAGS_RE = re.compile(r"[,;|]")
 
 
@@ -115,6 +128,13 @@ def _flatten_text(value: Any) -> list[str]:
     return [text] if text else []
 
 
+def _release_info(item: Any) -> dict[str, Any]:
+    raw_data = _item_value(item, "raw_data")
+    if isinstance(raw_data, dict) and isinstance(raw_data.get("release_info"), dict):
+        return raw_data["release_info"]
+    return parse_release_info(_item_value(item, "title"))
+
+
 def _resolution_key(value: str) -> str:
     normalized = re.sub(r"[\s_-]+", "", value).casefold()
     if "2160" in normalized or normalized in {"4k", "uhd"}:
@@ -134,6 +154,7 @@ def _resolution_values(item: Any, recognition: dict[str, Any]) -> list[str]:
     values = _flatten_text(_collect_named_values(recognition, _RESOLUTION_KEYS))
     raw_data = _item_value(item, "raw_data")
     values.extend(_flatten_text(_collect_named_values(raw_data, _RESOLUTION_KEYS)))
+    values.extend(_flatten_text(_release_info(item).get("resolution")))
     title = str(_item_value(item, "title") or "")
     if match := re.search(r"(?i)(2160p|4k|1080[pi]|720p|480p)", title):
         values.append(match.group(1))
@@ -142,7 +163,9 @@ def _resolution_values(item: Any, recognition: dict[str, Any]) -> list[str]:
 
 def _tag_values(item: Any, recognition: dict[str, Any]) -> list[str]:
     raw_values = _collect_named_values(recognition, _TAG_KEYS)
-    raw_values.extend(_collect_named_values(_item_value(item, "raw_data"), _TAG_KEYS))
+    raw_data = _item_value(item, "raw_data")
+    raw_values.extend(_collect_named_values(raw_data, _TAG_KEYS))
+    raw_values.extend(_collect_named_values(_release_info(item), _RELEASE_TAG_KEYS))
     tags: list[str] = []
     for value in _flatten_text(raw_values):
         tags.extend(part.strip() for part in _SPLIT_TAGS_RE.split(value) if part.strip())
@@ -210,5 +233,8 @@ def evaluate_item(item: Any, rules: Any) -> dict[str, str]:
     for required_tag in normalized["required_tags"]:
         if required_tag.casefold() not in actual_tags:
             return result("reject", f"缺少必需标签：{required_tag}")
+    for excluded_tag in normalized["exclude_tags"]:
+        if excluded_tag.casefold() in actual_tags:
+            return result("reject", f"命中排除标签：{excluded_tag}")
 
     return result("approve", "符合全部筛选规则")

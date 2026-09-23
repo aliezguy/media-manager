@@ -35,6 +35,7 @@ def test_normalize_rules_fills_omitted_arrays_and_ignores_unknown_keys():
         "years": [],
         "resolutions": [],
         "required_tags": [],
+        "exclude_tags": [],
         "free_only": False,
         "mode": "auto",
     }
@@ -45,6 +46,43 @@ def test_free_only_rule_defaults_false_and_accepts_only_real_booleans():
     assert normalize_filter_rules({"free_only": True})["free_only"] is True
     assert normalize_filter_rules({"free_only": 1})["free_only"] is False
     assert normalize_filter_rules({"free_only": "true"})["free_only"] is False
+
+
+def test_version_rules_require_resolution_and_exclude_quality_tag():
+    item = _item(
+        recognition_data={"media_type": "电视剧"},
+        raw_data={
+            "release_info": {
+                "resolution": "2160p",
+                "quality_tags": ["WEB-DL"],
+                "raw_tags": ["2160p", "WEB-DL"],
+            }
+        },
+    )
+
+    accepted = evaluate_item(
+        item, {"resolutions": ["2160p"], "exclude_tags": ["HQ"], "mode": "auto"}
+    )
+    rejected = evaluate_item(
+        item, {"resolutions": ["2160p"], "exclude_tags": ["WEB-DL"], "mode": "auto"}
+    )
+
+    assert accepted["decision"] == "approve"
+    assert rejected["decision"] == "reject"
+    assert rejected["reason"] == "命中排除标签：WEB-DL"
+
+
+def test_version_rules_fall_back_to_legacy_title_when_release_info_missing():
+    result = evaluate_item(
+        _item(
+            title="Example.Show.S01E01.2160p.HQ",
+            recognition_data={"media_type": "电视剧"},
+        ),
+        {"resolutions": ["2160p"], "exclude_tags": ["HQ"], "mode": "auto"},
+    )
+
+    assert result["decision"] == "reject"
+    assert result["reason"] == "命中排除标签：HQ"
 
 
 def test_missing_recognition_and_empty_rules_remain_pending():

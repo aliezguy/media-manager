@@ -120,6 +120,12 @@ interface BatchRecognizeResult {
   results: Array<{ item_id: number; status: string; reason?: string; error?: string | null }>
 }
 
+interface RssCleanupConfig {
+  cron_expression: string
+  is_active: boolean
+  last_run_at: string | null
+}
+
 interface FilterRules {
   media_types: string[]
   include_keywords: string[]
@@ -127,6 +133,7 @@ interface FilterRules {
   years: string[]
   resolutions: string[]
   required_tags: string[]
+  exclude_tags: string[]
   free_only: boolean
   mode: 'manual' | 'auto'
 }
@@ -144,6 +151,7 @@ interface FeedForm {
   years: string
   resolutions: string
   required_tags: string
+  exclude_tags: string
   filter_mode: 'manual' | 'auto'
   free_only: boolean
   enabled: boolean
@@ -186,6 +194,7 @@ const feedForm = reactive<FeedForm>({
   years: '',
   resolutions: '',
   required_tags: '',
+  exclude_tags: '',
   filter_mode: 'manual',
   free_only: false,
   enabled: true,
@@ -195,6 +204,13 @@ const feedForm = reactive<FeedForm>({
 const detailVisible = ref(false)
 const detailLoading = ref(false)
 const selectedItem = ref<RssItem | null>(null)
+const cleanupConfigVisible = ref(false)
+const cleanupConfig = reactive<RssCleanupConfig>({
+  cron_expression: '0 3 * * *',
+  is_active: false,
+  last_run_at: null,
+})
+const cleanupConfigSaving = ref(false)
 
 const filters = reactive({
   feed_id: '',
@@ -400,6 +416,7 @@ const normalizeFilterRules = (value: unknown): FilterRules => {
     years: array('years'),
     resolutions: array('resolutions'),
     required_tags: array('required_tags'),
+    exclude_tags: array('exclude_tags'),
     free_only: source.free_only === true,
     mode: source.mode === 'auto' ? 'auto' : 'manual',
   }
@@ -414,6 +431,7 @@ const ruleSummary = (value: unknown): string => {
     rules.years.length ? `年份 ${rules.years.join('/')}` : '',
     rules.resolutions.length ? `清晰度 ${rules.resolutions.join('/')}` : '',
     rules.required_tags.length ? `标签 ${rules.required_tags.join('/')}` : '',
+    rules.exclude_tags.length ? `排除版本 ${rules.exclude_tags.join('/')}` : '',
     rules.free_only ? '仅免费资源' : '',
   ].filter(Boolean)
   return parts.length ? `${rules.mode === 'auto' ? '自动' : '手动'} · ${parts.join(' · ')}` : '未配置筛选条件'
@@ -426,6 +444,7 @@ const formRulePreview = computed(() => ruleSummary({
   years: parseList(feedForm.years),
   resolutions: parseList(feedForm.resolutions),
   required_tags: parseList(feedForm.required_tags),
+  exclude_tags: parseList(feedForm.exclude_tags),
   free_only: feedForm.free_only,
   mode: feedForm.filter_mode,
 }))
@@ -544,7 +563,33 @@ const fetchItems = async () => {
 }
 
 const refreshAll = async () => {
-  await Promise.all([fetchFeeds(), fetchItems(), fetchQbConfigs()])
+  await Promise.all([fetchFeeds(), fetchItems(), fetchQbConfigs(), fetchCleanupConfig()])
+}
+
+const fetchCleanupConfig = async () => {
+  try {
+    const response = await axios.get<RssCleanupConfig>('/api/rss/cleanup/config')
+    Object.assign(cleanupConfig, response.data)
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '加载 RSS 清理任务配置失败'))
+  }
+}
+
+const saveCleanupConfig = async () => {
+  cleanupConfigSaving.value = true
+  try {
+    const response = await axios.put<RssCleanupConfig>('/api/rss/cleanup/config', {
+      cron_expression: cleanupConfig.cron_expression.trim(),
+      is_active: cleanupConfig.is_active,
+    })
+    Object.assign(cleanupConfig, response.data)
+    cleanupConfigVisible.value = false
+    ElMessage.success(cleanupConfig.is_active ? 'RSS 清理任务已启用' : 'RSS 清理任务已停用')
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '保存 RSS 清理任务失败'))
+  } finally {
+    cleanupConfigSaving.value = false
+  }
 }
 
 const resetForm = () => {
@@ -561,6 +606,7 @@ const resetForm = () => {
     years: '',
     resolutions: '',
     required_tags: '',
+    exclude_tags: '',
     filter_mode: 'manual',
     free_only: false,
     enabled: true,
@@ -591,6 +637,7 @@ const openEdit = (feed: RssFeed) => {
     years: rules.years.join(', '),
     resolutions: rules.resolutions.join(', '),
     required_tags: rules.required_tags.join(', '),
+    exclude_tags: rules.exclude_tags.join(', '),
     filter_mode: rules.mode,
     free_only: rules.free_only,
     enabled: feed.enabled,
@@ -616,6 +663,7 @@ const saveFeed = async () => {
       years: parseList(feedForm.years),
       resolutions: parseList(feedForm.resolutions),
       required_tags: parseList(feedForm.required_tags),
+      exclude_tags: parseList(feedForm.exclude_tags),
       free_only: feedForm.free_only,
       mode: feedForm.filter_mode,
     },
@@ -840,6 +888,9 @@ onUnmounted(() => {
         </el-button>
         <el-button :loading="cleanupLoading" @click="cleanupNonFreeItems">
           <Trash2 :size="15" />清理非免费
+        </el-button>
+        <el-button @click="cleanupConfigVisible = true">
+          清理任务设置<span v-if="cleanupConfig.is_active" class="config-dot">（已启用）</span>
         </el-button>
         <el-button type="primary" @click="openCreate"><Plus :size="15" />新建订阅</el-button>
       </div>
@@ -1082,6 +1133,9 @@ onUnmounted(() => {
           <el-form-item label="必需标签">
             <el-input v-model="feedForm.required_tags" placeholder="例如 HDR, Dolby Vision；必须全部具备" />
           </el-form-item>
+          <el-form-item label="排除版本标签">
+            <el-input v-model="feedForm.exclude_tags" placeholder="例如 HQ, CAM；命中任一标签即排除" />
+          </el-form-item>
           <div class="match-preview"><span>匹配预览</span>{{ formRulePreview }}</div>
         </div>
         <el-form-item label="自动提交">
@@ -1102,6 +1156,23 @@ onUnmounted(() => {
       <template #footer>
         <el-button @click="dialogVisible = false">取消</el-button>
         <el-button type="primary" :loading="savingFeed" @click="saveFeed">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="cleanupConfigVisible" title="RSS 非免费清理任务" width="min(480px, 92vw)">
+      <el-form label-position="top">
+        <el-form-item label="Cron 表达式">
+          <el-input v-model="cleanupConfig.cron_expression" placeholder="例如 0 3 * * *（每天 03:00）" />
+          <div class="field-hint">只清理已确认非免费、未提交且没有 qB Hash 的记录；未知记录会保留。</div>
+        </el-form-item>
+        <el-form-item label="启用定时清理">
+          <el-switch v-model="cleanupConfig.is_active" />
+        </el-form-item>
+        <div class="field-hint">上次执行：{{ formatDate(cleanupConfig.last_run_at) }}</div>
+      </el-form>
+      <template #footer>
+        <el-button @click="cleanupConfigVisible = false">取消</el-button>
+        <el-button type="primary" :loading="cleanupConfigSaving" @click="saveCleanupConfig">保存</el-button>
       </template>
     </el-dialog>
 

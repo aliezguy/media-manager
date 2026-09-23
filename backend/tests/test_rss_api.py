@@ -608,6 +608,7 @@ def test_feed_rules_are_normalized_and_unknown_keys_are_not_persisted(api):
             filter_rules={
                 "media_types": [" 电视剧 ", "纪录片"],
                 "include_keywords": ["WEB-DL"],
+                "exclude_tags": [" HQ "],
                 "mode": "auto",
                 "future_option": True,
             }
@@ -622,6 +623,7 @@ def test_feed_rules_are_normalized_and_unknown_keys_are_not_persisted(api):
         "years": [],
         "resolutions": [],
         "required_tags": [],
+        "exclude_tags": ["HQ"],
         "free_only": False,
         "mode": "auto",
     }
