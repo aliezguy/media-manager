@@ -119,6 +119,23 @@ def test_parse_rss_selects_magnet_then_torrent_enclosure_then_link():
     assert entries[2]["guid"] is None
 
 
+def test_parse_rss_persists_release_version_info_from_title():
+    entries = rss_service.parse_feed_document(
+        '''<?xml version="1.0"?><rss><channel><item>
+        <guid>release-info-guid</guid>
+        <title>Example Show S01E01 2160p HDR10+ DV WEB-DL H.265 HQ 中字</title>
+        <link>https://tracker.test/details/release-info</link>
+        </item></channel></rss>'''.encode()
+    )
+
+    info = entries[0]["raw_data"]["release_info"]
+    assert info["resolution"] == "2160p"
+    assert info["source"] == "WEB-DL"
+    assert info["video_codec"] == "H.265"
+    assert info["hdr"] == ["HDR10+", "Dolby Vision"]
+    assert "HQ" in info["quality_tags"]
+
+
 def test_parse_atom_supports_id_updated_and_enclosure():
     entry = rss_service.parse_feed_document(ATOM_DOCUMENT)[0]
 

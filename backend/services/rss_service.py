@@ -28,6 +28,7 @@ from services.rss_filter_service import (
     has_configured_rules,
     normalize_filter_rules,
 )
+from services.rss_release_service import parse_release_info
 
 
 _ERROR_LIMIT = 4096
@@ -628,6 +629,18 @@ def video_size_for_item(item: Any) -> dict[str, Any]:
     }
 
 
+def release_info_for_item(item: Any) -> dict[str, Any]:
+    """Return parsed release/version tags, including for legacy RSS rows."""
+    raw_data = (
+        item.get("raw_data")
+        if isinstance(item, dict)
+        else getattr(item, "raw_data", None)
+    )
+    title = item.get("title") if isinstance(item, dict) else getattr(item, "title", None)
+    stored = raw_data.get("release_info") if isinstance(raw_data, dict) else None
+    return stored if isinstance(stored, dict) else parse_release_info(title)
+
+
 def _raw_entry(entry: Any) -> dict[str, Any]:
     enclosures = []
     for enclosure in entry.get("enclosures", []) or []:
@@ -648,6 +661,7 @@ def _raw_entry(entry: Any) -> dict[str, Any]:
         "enclosures": enclosures,
         "size_bytes": size_bytes,
         "size_text": size_text,
+        "release_info": parse_release_info(entry.get("title")),
     }
     source_values = _entry_values(entry)
     for field in (

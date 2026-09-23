@@ -217,6 +217,43 @@ def test_rss_cleanup_config_api_validates_and_syncs_scheduler(api, monkeypatch):
     ).status_code == 400
 
 
+def test_item_list_search_matches_recognized_tv_name_and_tv_alias(api):
+    client, testing_session = api
+    feed_id = client.post("/api/rss/feeds", json=_feed_payload()).json()["feed_id"]
+    with testing_session() as db:
+        db.add(
+            RssItem(
+                feed_id=feed_id,
+                guid="tv-name-guid",
+                fingerprint="t" * 64,
+                title="Original.S01E01.1080p.WEB-DL",
+                recognition_data={
+                    "tmdb_name": "中文剧名",
+                    "media_type": "tv",
+                },
+            )
+        )
+        db.add(
+            RssItem(
+                feed_id=feed_id,
+                guid="movie-guid",
+                fingerprint="m" * 64,
+                title="Movie.1080p",
+                recognition_data={"tmdb_name": "中文电影", "media_type": "movie"},
+            )
+        )
+        db.commit()
+
+    response = client.get(
+        "/api/rss/items",
+        params={"keyword": "中文剧名", "media_type": "电视剧"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["total"] == 1
+    assert response.json()["items"][0]["title"] == "Original.S01E01.1080p.WEB-DL"
+
+
 def test_manual_poll_is_idempotent_masks_output_and_isolates_item_failures(
     api, monkeypatch, caplog
 ):

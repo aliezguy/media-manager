@@ -26,6 +26,7 @@ from services.rss_service import (
     fetch_feed,
     cleanup_non_free_items,
     free_info_for_item,
+    release_info_for_item,
     enrich_item_with_detail,
     feed_poll_guard,
     recognize_item as recognize_rss_item,
@@ -176,6 +177,7 @@ def _item_dict(item: RssItem) -> dict[str, Any]:
         "raw_data": _safe_value(item.raw_data),
         "free_info": free_info_for_item(item),
         "video_size": video_size_for_item(item),
+        "release_info": _safe_value(release_info_for_item(item)),
         "recognition_data": _safe_value(item.recognition_data),
         "status": item.status,
         "decision": item.decision,
@@ -186,6 +188,33 @@ def _item_dict(item: RssItem) -> dict[str, Any]:
         "created_at": item.created_at,
         "updated_at": item.updated_at,
     }
+
+
+_TV_MEDIA_TYPES = {"电视剧", "电视", "剧集", "tv", "series", "show"}
+
+
+def _matches_media_type(item: RssItem, requested: str) -> bool:
+    recognition = item.recognition_data if isinstance(item.recognition_data, dict) else {}
+    actual = str(recognition.get("media_type") or "").strip().casefold()
+    wanted = str(requested or "").strip().casefold()
+    if wanted == "电视剧":
+        return actual in {value.casefold() for value in _TV_MEDIA_TYPES}
+    return actual == wanted
+
+
+def _matches_keyword(item: RssItem, keyword: str) -> bool:
+    needle = keyword.casefold()
+    recognition = item.recognition_data if isinstance(item.recognition_data, dict) else {}
+    raw_data = item.raw_data if isinstance(item.raw_data, dict) else {}
+    values = [
+        item.title,
+        raw_data.get("title"),
+        recognition.get("tmdb_name"),
+        recognition.get("title"),
+        recognition.get("original_title"),
+        recognition.get("category"),
+    ]
+    return any(needle in str(value).casefold() for value in values if value)
 
 
 def _validated_feed_values(payload: FeedPayload) -> dict[str, Any]:
@@ -371,16 +400,11 @@ def list_items(
         query = query.filter(RssItem.feed_id == feed_id)
     if status:
         query = query.filter(RssItem.status == status)
-    if keyword and keyword.strip():
-        query = query.filter(RssItem.title.ilike(f"%{keyword.strip()}%"))
     items = query.order_by(RssItem.id.desc()).all()
+    if keyword and keyword.strip():
+        items = [item for item in items if _matches_keyword(item, keyword.strip())]
     if media_type:
-        items = [
-            item
-            for item in items
-            if isinstance(item.recognition_data, dict)
-            and item.recognition_data.get("media_type") == media_type
-        ]
+        items = [item for item in items if _matches_media_type(item, media_type)]
     if free_status and free_status != "all":
         items = [
             item

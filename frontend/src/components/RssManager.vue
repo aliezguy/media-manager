@@ -36,6 +36,18 @@ interface VideoSize {
   text: string | null
 }
 
+interface ReleaseInfo {
+  source: string | null
+  resolution: string | null
+  video_codec: string | null
+  hdr: string[]
+  audio: string[]
+  quality: string | null
+  quality_tags: string[]
+  subtitle: string[]
+  raw_tags: string[]
+}
+
 interface RecognitionData {
   title?: string | null
   category?: string | null
@@ -66,6 +78,7 @@ interface RssItem {
   raw_data: unknown
   free_info: FreeInfo | null
   video_size: VideoSize | null
+  release_info: ReleaseInfo | null
   recognition_data: RecognitionData | null
   status: string
   decision: string
@@ -313,6 +326,20 @@ const formatVideoSize = (size: VideoSize | null | undefined): string => {
   }
   const precision = value >= 100 ? 0 : value >= 10 ? 1 : 2
   return `${value.toFixed(precision)} ${units[unitIndex]}`
+}
+
+const formatReleaseInfo = (info: ReleaseInfo | null | undefined): string => {
+  if (!info) return '版本未知'
+  const parts = [
+    info.resolution,
+    info.source,
+    info.quality_tags?.join(' / '),
+    info.video_codec,
+    info.hdr?.join(' / '),
+    info.audio?.join(' / '),
+    info.subtitle?.join(' / '),
+  ].filter(Boolean)
+  return parts.length ? parts.join(' · ') : '版本未知'
 }
 
 const decisionLabel = (decision: string | null | undefined): string => DECISION_LABELS[decision || ''] || '未知'
@@ -684,6 +711,12 @@ const applyFilters = () => {
   fetchItems()
 }
 
+const quickFilterTv = () => {
+  filters.media_type = '电视剧'
+  page.value = 1
+  fetchItems()
+}
+
 const resetFilters = () => {
   Object.assign(filters, { feed_id: '', status: '', media_type: '', keyword: '', free_status: '' })
   page.value = 1
@@ -903,7 +936,8 @@ onUnmounted(() => {
           <el-select v-model="filters.media_type" clearable filterable allow-create placeholder="全部媒体类型" @change="applyFilters">
             <el-option v-for="option in MEDIA_TYPE_OPTIONS" :key="option.value" :label="option.label" :value="option.value" />
           </el-select>
-          <el-input v-model="filters.keyword" clearable placeholder="搜索原标题" @keyup.enter="applyFilters">
+          <el-button :type="filters.media_type === '电视剧' ? 'primary' : 'default'" @click="quickFilterTv">仅电视剧</el-button>
+          <el-input v-model="filters.keyword" clearable placeholder="搜索电视剧名称或原标题" @keyup.enter="applyFilters">
             <template #prefix><Search :size="14" /></template>
           </el-input>
           <el-button @click="applyFilters">筛选</el-button>
@@ -943,6 +977,9 @@ onUnmounted(() => {
         </el-table-column>
         <el-table-column label="视频大小" width="120">
           <template #default="{ row }">{{ formatVideoSize(row.video_size) }}</template>
+        </el-table-column>
+        <el-table-column label="版本信息" min-width="230" show-overflow-tooltip>
+          <template #default="{ row }">{{ formatReleaseInfo(row.release_info) }}</template>
         </el-table-column>
         <el-table-column label="媒体信息" min-width="240">
           <template #default="{ row }">
@@ -1122,6 +1159,7 @@ onUnmounted(() => {
             <template v-else>—</template>
           </el-descriptions-item>
           <el-descriptions-item label="视频大小">{{ formatVideoSize(selectedItem.video_size) }}</el-descriptions-item>
+          <el-descriptions-item label="版本信息">{{ formatReleaseInfo(selectedItem.release_info) }}</el-descriptions-item>
           <el-descriptions-item label="来源">{{ feedName(selectedItem.feed_id) }}</el-descriptions-item>
           <el-descriptions-item label="发布时间">{{ formatDate(selectedItem.published_at) }}</el-descriptions-item>
           <el-descriptions-item label="下载地址">{{ safeUrlSummary(selectedItem.download_url) }}</el-descriptions-item>
