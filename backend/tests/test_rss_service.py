@@ -119,6 +119,23 @@ def test_parse_rss_selects_magnet_then_torrent_enclosure_then_link():
     assert entries[2]["guid"] is None
 
 
+def test_parse_rss_extracts_swarm_counts_from_feed_fields():
+    entries = rss_service.parse_feed_document(
+        '''<?xml version="1.0"?><rss><channel><item>
+        <guid>swarm-guid</guid><title>Example</title>
+        <link>https://tracker.test/details/swarm</link>
+        <seeders>12</seeders><leechers>3</leechers><completed>45</completed>
+        </item></channel></rss>'''
+    )
+
+    assert entries[0]["raw_data"]["swarm_info"] == {
+        "seeders": 12,
+        "leechers": 3,
+        "completed": 45,
+        "source": "rss",
+    }
+
+
 def test_parse_rss_persists_release_version_info_from_title():
     entries = rss_service.parse_feed_document(
         '''<?xml version="1.0"?><rss><channel><item>
@@ -175,6 +192,12 @@ def test_enrich_entries_with_detail_fills_unknown_free_and_size(monkeypatch):
                 "discount_percent": 100,
                 "source": "mp_detail",
             },
+            "swarm_info": {
+                "seeders": 12,
+                "leechers": 3,
+                "completed": 45,
+                "source": "mp_detail",
+            },
             "size_text": "1.38 GiB",
             "detail_fetch": {"status": "ok", "http_status": 200, "site_id": 1},
         }
@@ -197,6 +220,7 @@ def test_enrich_entries_with_detail_fills_unknown_free_and_size(monkeypatch):
 
     assert observed == ["https://audiences.me/details.php?id=1"]
     assert result[0]["raw_data"]["free_info"]["status"] == "free"
+    assert result[0]["raw_data"]["swarm_info"]["seeders"] == 12
     assert result[0]["raw_data"]["size_text"] == "1.38 GiB"
     assert result[0]["raw_data"]["detail_fetch"]["http_status"] == 200
 

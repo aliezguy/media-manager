@@ -647,6 +647,12 @@ def test_item_api_serializes_dynamic_free_info_without_operational_url(api):
                 "link": "https://tracker.test/rss?passkey=raw-secret",
                 "size_bytes": 1_073_741_824,
                 "size_text": "1 GiB",
+                "swarm_info": {
+                    "seeders": 12,
+                    "leechers": 3,
+                    "completed": 45,
+                    "source": "mp_detail",
+                },
                 "free_info": {
                     "status": "free",
                     "free_until": "2000-01-01T00:00:00+00:00",
@@ -672,6 +678,12 @@ def test_item_api_serializes_dynamic_free_info_without_operational_url(api):
         "source": "field",
     }
     assert response.json()["video_size"] == {"bytes": 1_073_741_824, "text": "1 GiB"}
+    assert response.json()["swarm_info"] == {
+        "seeders": 12,
+        "leechers": 3,
+        "completed": 45,
+        "source": "mp_detail",
+    }
     assert "raw-secret" not in response.text
     assert "item-secret" not in response.text
 
@@ -705,6 +717,36 @@ def test_item_api_exposes_download_factor(api):
 
     assert response.status_code == 200
     assert response.json()["free_info"]["download_factor"] == 0.5
+
+
+def test_item_detail_refresh_forces_site_metadata_lookup(api, monkeypatch):
+    client, testing_session = api
+    feed_id = client.post("/api/rss/feeds", json=_feed_payload()).json()["feed_id"]
+    with testing_session() as db:
+        item = RssItem(
+            feed_id=feed_id,
+            guid="detail-refresh-guid",
+            fingerprint="h" * 64,
+            title="Detail Refresh",
+            download_url="https://tracker.test/release.torrent",
+            raw_data={"link": "https://tracker.test/details/refresh"},
+        )
+        db.add(item)
+        db.commit()
+        item_id = item.id
+
+    forced = []
+    monkeypatch.setattr(
+        rss_router,
+        "enrich_item_with_detail",
+        lambda db, item, force=False: forced.append(force),
+    )
+
+    response = client.post(f"/api/rss/items/{item_id}/refresh-detail")
+
+    assert response.status_code == 200
+    assert response.json()["item_id"] == item_id
+    assert forced == [True]
 
 
 def test_item_list_filters_free_status_before_pagination(api):

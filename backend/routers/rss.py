@@ -27,6 +27,7 @@ from services.rss_service import (
     cleanup_non_free_items,
     free_info_for_item,
     release_info_for_item,
+    swarm_info_for_item,
     enrich_item_with_detail,
     feed_poll_guard,
     recognize_item as recognize_rss_item,
@@ -178,6 +179,7 @@ def _item_dict(item: RssItem) -> dict[str, Any]:
         "free_info": free_info_for_item(item),
         "video_size": video_size_for_item(item),
         "release_info": _safe_value(release_info_for_item(item)),
+        "swarm_info": swarm_info_for_item(item),
         "recognition_data": _safe_value(item.recognition_data),
         "status": item.status,
         "decision": item.decision,
@@ -470,6 +472,16 @@ def get_item(item_id: int, db: Session = Depends(get_db)):
     if item is None:
         raise HTTPException(status_code=404, detail="RSS item not found")
     return _item_dict(item)
+
+
+@router.post("/rss/items/{item_id}/refresh-detail")
+def refresh_item_detail(item_id: int, db: Session = Depends(get_db)):
+    item = db.get(RssItem, item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="RSS item not found")
+    enrich_item_with_detail(db, item, force=True)
+    refreshed = db.get(RssItem, item_id)
+    return _item_dict(refreshed)
 
 
 @router.post("/rss/items/{item_id}/recognize")

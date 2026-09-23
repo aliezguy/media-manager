@@ -40,6 +40,28 @@ def test_parse_audiences_free_marker_and_expiry():
     assert result["recognized"] is True
 
 
+def test_parse_detail_page_extracts_swarm_counts():
+    result = rss_detail_service.parse_detail_page(
+        """
+        <html><body>
+        <h1 id='top'>Example 1080p</h1>
+        <table id='detailsTable'>
+          <tr><td class='rowhead'>做种</td><td><a>12</a></td></tr>
+          <tr><td class='rowhead'>下载</td><td>3</td></tr>
+          <tr><td class='rowhead'>完成</td><td>45</td></tr>
+        </table>
+        </body></html>
+        """
+    )
+
+    assert result["swarm_info"] == {
+        "seeders": 12,
+        "leechers": 3,
+        "completed": 45,
+        "source": "mp_detail",
+    }
+
+
 def test_parse_login_or_cloudflare_page_stays_unknown():
     result = rss_detail_service.parse_detail_page(
         "<title>Just a moment...</title><p>Enable JavaScript and cookies</p>"

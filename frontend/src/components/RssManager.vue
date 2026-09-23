@@ -36,6 +36,13 @@ interface VideoSize {
   text: string | null
 }
 
+interface SwarmInfo {
+  seeders: number | null
+  leechers: number | null
+  completed: number | null
+  source: string | null
+}
+
 interface ReleaseInfo {
   source: string | null
   resolution: string | null
@@ -78,6 +85,7 @@ interface RssItem {
   raw_data: unknown
   free_info: FreeInfo | null
   video_size: VideoSize | null
+  swarm_info: SwarmInfo | null
   release_info: ReleaseInfo | null
   recognition_data: RecognitionData | null
   status: string
@@ -203,6 +211,7 @@ const feedForm = reactive<FeedForm>({
 
 const detailVisible = ref(false)
 const detailLoading = ref(false)
+const detailRefreshLoading = ref(false)
 const selectedItem = ref<RssItem | null>(null)
 const cleanupConfigVisible = ref(false)
 const cleanupConfig = reactive<RssCleanupConfig>({
@@ -342,6 +351,13 @@ const formatVideoSize = (size: VideoSize | null | undefined): string => {
   }
   const precision = value >= 100 ? 0 : value >= 10 ? 1 : 2
   return `${value.toFixed(precision)} ${units[unitIndex]}`
+}
+
+const formatSwarmInfo = (info: SwarmInfo | null | undefined): string => {
+  if (!info || (info.seeders === null && info.leechers === null)) return '未知'
+  const seeders = info.seeders === null ? '—' : info.seeders
+  const leechers = info.leechers === null ? '—' : info.leechers
+  return `做种 ${seeders} · 下载 ${leechers}`
 }
 
 const formatReleaseInfo = (info: ReleaseInfo | null | undefined): string => {
@@ -785,6 +801,22 @@ const openDetail = async (item: RssItem) => {
   }
 }
 
+const refreshItemDetail = async () => {
+  if (!selectedItem.value) return
+  detailRefreshLoading.value = true
+  try {
+    const response = await axios.post<RssItem>(`/api/rss/items/${selectedItem.value.item_id}/refresh-detail`)
+    selectedItem.value = response.data
+    const index = items.value.findIndex(row => row.item_id === response.data.item_id)
+    if (index >= 0) items.value[index] = response.data
+    ElMessage.success('站点详情已刷新')
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '刷新站点详情失败'))
+  } finally {
+    detailRefreshLoading.value = false
+  }
+}
+
 const retryRecognition = async (item: RssItem) => {
   recognizeLoadingId.value = item.item_id
   try {
@@ -1029,6 +1061,14 @@ onUnmounted(() => {
         <el-table-column label="视频大小" width="120">
           <template #default="{ row }">{{ formatVideoSize(row.video_size) }}</template>
         </el-table-column>
+        <el-table-column label="做种情况" width="150">
+          <template #default="{ row }">
+            <div class="swarm-cell">
+              <strong>{{ formatSwarmInfo(row.swarm_info) }}</strong>
+              <span v-if="row.swarm_info?.completed !== null && row.swarm_info?.completed !== undefined">完成 {{ row.swarm_info.completed }}</span>
+            </div>
+          </template>
+        </el-table-column>
         <el-table-column label="版本信息" min-width="230" show-overflow-tooltip>
           <template #default="{ row }">{{ formatReleaseInfo(row.release_info) }}</template>
         </el-table-column>
@@ -1181,6 +1221,9 @@ onUnmounted(() => {
         <div class="detail-actions">
           <el-tag :type="statusType(selectedItem)">{{ statusLabel(selectedItem) }}</el-tag>
           <div class="detail-action-buttons">
+            <el-button :loading="detailRefreshLoading" @click="refreshItemDetail">
+              <RefreshCw :size="14" />刷新站点详情
+            </el-button>
             <template v-if="canReview(selectedItem)">
               <el-button
                 type="success"
@@ -1230,6 +1273,9 @@ onUnmounted(() => {
             <template v-else>—</template>
           </el-descriptions-item>
           <el-descriptions-item label="视频大小">{{ formatVideoSize(selectedItem.video_size) }}</el-descriptions-item>
+          <el-descriptions-item label="做种情况">
+            {{ formatSwarmInfo(selectedItem.swarm_info) }}<span v-if="selectedItem.swarm_info?.completed !== null && selectedItem.swarm_info?.completed !== undefined"> · 完成 {{ selectedItem.swarm_info.completed }}</span>
+          </el-descriptions-item>
           <el-descriptions-item label="版本信息">{{ formatReleaseInfo(selectedItem.release_info) }}</el-descriptions-item>
           <el-descriptions-item label="来源">{{ feedName(selectedItem.feed_id) }}</el-descriptions-item>
           <el-descriptions-item label="发布时间">{{ formatDate(selectedItem.published_at) }}</el-descriptions-item>
@@ -1295,6 +1341,9 @@ h2 { font-size: 17px; color: #fff; }
 .media-cell span, .muted { font-size: 12px; color: #64748b; }
 .free-cell { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
 .free-cell span { color: #64748b; font-size: 11px; }
+.swarm-cell { display: flex; flex-direction: column; gap: 3px; }
+.swarm-cell strong { color: #cbd5e1; font-size: 12px; }
+.swarm-cell span { color: #64748b; font-size: 11px; }
 .pagination-wrap { display: flex; justify-content: flex-end; padding: 14px 16px; }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
 .rule-editor { margin: 4px 0 18px; padding: 13px; border: 1px solid rgba(59,130,246,.2); border-radius: 10px; background: rgba(59,130,246,.045); }

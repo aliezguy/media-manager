@@ -24,6 +24,7 @@ _SIZE_RE = re.compile(
     r"(?P<size>\d+(?:[.,]\d+)?\s*(?:B|KB|KiB|MB|MiB|GB|GiB|TB|TiB))",
     re.IGNORECASE,
 )
+_COUNT_RE = re.compile(r"(?<!\d)(?P<count>\d[\d,]*)(?!\d)")
 _DISCOUNT_RE = re.compile(
     r"(?:优惠|折扣|discount|下载系数)[^%]{0,40}?(?P<percent>\d{1,3})\s*%",
     re.IGNORECASE,
@@ -65,6 +66,15 @@ def _unknown_free_info(source: str = "mp_detail") -> dict[str, Any]:
         "remaining_seconds": None,
         "discount_percent": None,
         "download_factor": None,
+        "source": source,
+    }
+
+
+def _unknown_swarm_info(source: str | None = None) -> dict[str, Any]:
+    return {
+        "seeders": None,
+        "leechers": None,
+        "completed": None,
         "source": source,
     }
 
@@ -134,6 +144,80 @@ def _extract_download_factor(soup: BeautifulSoup, heading: Any) -> tuple[float |
     return None, None
 
 
+_SWARM_LABELS = {
+    "seeders": {
+        "做种",
+        "做种数",
+        "做种人数",
+        "seed",
+        "seeds",
+        "seeder",
+        "seeders",
+        "seedercount",
+        "seederscount",
+    },
+    "leechers": {
+        "下载",
+        "下载数",
+        "下载人数",
+        "下载者",
+        "leech",
+        "leeches",
+        "leecher",
+        "leechers",
+        "leechercount",
+        "leecherscount",
+    },
+    "completed": {
+        "完成",
+        "完成数",
+        "完成次数",
+        "timescompleted",
+        "completed",
+        "completions",
+    },
+}
+
+
+def _normalized_label(value: Any) -> str:
+    return re.sub(r"[\s:：_\-/()（）]+", "", str(value or "").casefold())
+
+
+def _parse_count(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value >= 0 else None
+    if isinstance(value, float):
+        return int(value) if value >= 0 and value.is_integer() else None
+    match = _COUNT_RE.search(str(value or "").replace(" ", ""))
+    if not match:
+        return None
+    return int(match.group("count").replace(",", ""))
+
+
+def _extract_swarm_info(soup: BeautifulSoup) -> dict[str, Any]:
+    result = _unknown_swarm_info("mp_detail")
+    label_map = {
+        label: field
+        for field, labels in _SWARM_LABELS.items()
+        for label in labels
+    }
+    for row in soup.select("#detailsTable tr, tr"):
+        cells = row.find_all(["th", "td"])
+        if len(cells) < 2:
+            continue
+        field = label_map.get(_normalized_label(cells[0].get_text(" ", strip=True)))
+        if field is None:
+            continue
+        count = _parse_count(cells[-1].get_text(" ", strip=True))
+        if count is not None:
+            result[field] = count
+    if all(result[field] is None for field in ("seeders", "leechers", "completed")):
+        result["source"] = None
+    return result
+
+
 def parse_detail_page(html: str, now: datetime | None = None) -> dict[str, Any]:
     """Parse safe, normalized metadata from a tracker detail page."""
     document = str(html or "")
@@ -145,6 +229,7 @@ def parse_detail_page(html: str, now: datetime | None = None) -> dict[str, Any]:
         return {
             "recognized": False,
             "free_info": _unknown_free_info(),
+            "swarm_info": _unknown_swarm_info(),
             "size_text": None,
             "detail_reason": "login_or_challenge",
         }
@@ -213,6 +298,7 @@ def parse_detail_page(html: str, now: datetime | None = None) -> dict[str, Any]:
     size_match = re.search(r"(?:大小|size)\s*[:：]\s*" + _SIZE_RE.pattern, page_text, re.IGNORECASE)
     if size_match:
         size_text = size_match.group("size").replace(",", "").strip()
+    swarm_info = _extract_swarm_info(soup)
 
     return {
         "recognized": bool(heading or free_marker or size_text or download_factor is not None),
@@ -224,6 +310,7 @@ def parse_detail_page(html: str, now: datetime | None = None) -> dict[str, Any]:
             "download_factor": download_factor,
             "source": "mp_detail",
         },
+        "swarm_info": swarm_info,
         "size_text": size_text,
         "detail_reason": (
             detail_reason
@@ -285,7 +372,7 @@ def clear_detail_cache() -> None:
     _detail_cache.clear()
 
 
-def fetch_detail_metadata(detail_url: str) -> dict[str, Any]:
+def fetch_detail_metadata(detail_url: str, force: bool = False) -> dict[str, Any]:
     """Fetch a tracker detail page with MoviePilot-managed site credentials."""
     from services.mp_service import get_mp_site_credentials
 
@@ -294,12 +381,13 @@ def fetch_detail_metadata(detail_url: str) -> dict[str, Any]:
         return {
             "recognized": False,
             "free_info": _unknown_free_info(),
+            "swarm_info": _unknown_swarm_info(),
             "size_text": None,
             "detail_fetch": _detail_fetch(
                 status="skipped", reason="invalid_detail_url"
             ),
         }
-    cached = _cached(url)
+    cached = None if force else _cached(url)
     if cached is not None:
         return cached
 
@@ -310,6 +398,7 @@ def fetch_detail_metadata(detail_url: str) -> dict[str, Any]:
             {
                 "recognized": False,
                 "free_info": _unknown_free_info(),
+                "swarm_info": _unknown_swarm_info(),
                 "size_text": None,
                 "detail_fetch": _detail_fetch(
                     status="failed", reason="mp_site_credentials_missing"
@@ -339,6 +428,7 @@ def fetch_detail_metadata(detail_url: str) -> dict[str, Any]:
                     {
                         "recognized": False,
                         "free_info": _unknown_free_info(),
+                        "swarm_info": _unknown_swarm_info(),
                         "size_text": None,
                         "detail_fetch": _detail_fetch(
                             status="failed",
@@ -354,6 +444,7 @@ def fetch_detail_metadata(detail_url: str) -> dict[str, Any]:
                     {
                         "recognized": False,
                         "free_info": _unknown_free_info(),
+                        "swarm_info": _unknown_swarm_info(),
                         "size_text": None,
                         "detail_fetch": _detail_fetch(
                             status="failed",
@@ -386,6 +477,7 @@ def fetch_detail_metadata(detail_url: str) -> dict[str, Any]:
         {
             "recognized": False,
             "free_info": _unknown_free_info(),
+            "swarm_info": _unknown_swarm_info(),
             "size_text": None,
             "detail_fetch": _detail_fetch(
                 status="failed",

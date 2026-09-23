@@ -77,6 +77,11 @@ _FREE_STATUS_FIELDS = (
 _FREE_EXPIRY_FIELDS = ("free_until", "expires", "expiration", "promotion_end")
 _FREE_TEXT_FIELDS = ("description", "summary", "title", "tags", "category")
 _SIZE_FIELDS = ("size", "filesize", "file_size", "content_length", "length", "bytes")
+_SWARM_FIELD_ALIASES = {
+    "seeders": ("seeders", "seeder", "seeds", "seed_count", "seeders_count", "num_seeders"),
+    "leechers": ("leechers", "leecher", "leech", "leechers_count", "num_leechers"),
+    "completed": ("completed", "completions", "times_completed", "timescomplete", "complete_count"),
+}
 _FREE_KEYS = {"free", "freeleech", "免费", "100%free", "100%freeleech"}
 _NOT_FREE_KEYS = {
     "false",
@@ -302,6 +307,32 @@ def _parse_size_bytes(value: Any) -> int | None:
     if not match:
         return None
     return int(float(match.group("value")) * _SIZE_MULTIPLIERS[match.group("unit").casefold()])
+
+
+def _parse_count(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value >= 0 else None
+    if isinstance(value, float):
+        return int(value) if value >= 0 and value.is_integer() else None
+    text = str(value or "").strip().replace(",", "")
+    return int(text) if text.isdigit() else None
+
+
+def extract_swarm_info(entry: Any) -> dict[str, Any]:
+    """Extract optional seeder/leecher/completion counts advertised by RSS."""
+    values = _entry_values(entry)
+    result = {"seeders": None, "leechers": None, "completed": None, "source": None}
+    for field, aliases in _SWARM_FIELD_ALIASES.items():
+        for alias in aliases:
+            value = values.get(_normalized_key(alias))
+            count = _parse_count(value)
+            if count is not None:
+                result[field] = count
+                result["source"] = "rss"
+                break
+    return result
 
 
 def _video_size(entry: Any) -> tuple[int | None, str | None]:
@@ -629,6 +660,26 @@ def video_size_for_item(item: Any) -> dict[str, Any]:
     }
 
 
+def swarm_info_for_item(item: Any) -> dict[str, Any]:
+    """Return safe tracker swarm counts stored on an RSS item."""
+    raw_data = (
+        item.get("raw_data")
+        if isinstance(item, dict)
+        else getattr(item, "raw_data", None)
+    )
+    stored = raw_data.get("swarm_info") if isinstance(raw_data, dict) else None
+    result = {"seeders": None, "leechers": None, "completed": None, "source": None}
+    if not isinstance(stored, dict):
+        return result
+    for field in ("seeders", "leechers", "completed"):
+        value = _parse_count(stored.get(field))
+        if value is not None:
+            result[field] = value
+    if stored.get("source") in {"rss", "mp_detail", "qb"}:
+        result["source"] = stored["source"]
+    return result
+
+
 def release_info_for_item(item: Any) -> dict[str, Any]:
     """Return parsed release/version tags, including for legacy RSS rows."""
     raw_data = (
@@ -662,6 +713,7 @@ def _raw_entry(entry: Any) -> dict[str, Any]:
         "size_bytes": size_bytes,
         "size_text": size_text,
         "release_info": parse_release_info(entry.get("title")),
+        "swarm_info": extract_swarm_info(entry),
     }
     source_values = _entry_values(entry)
     for field in (
@@ -683,6 +735,18 @@ def _merge_detail_result(raw_data: dict[str, Any], detail: dict[str, Any]) -> No
     detail_free_info = detail.get("free_info")
     if isinstance(detail_free_info, dict):
         raw_data["free_info"] = detail_free_info
+    detail_swarm_info = detail.get("swarm_info")
+    if isinstance(detail_swarm_info, dict):
+        current_swarm_info = raw_data.get("swarm_info")
+        if not isinstance(current_swarm_info, dict):
+            current_swarm_info = extract_swarm_info({})
+        merged_swarm_info = dict(current_swarm_info)
+        for field in ("seeders", "leechers", "completed"):
+            if _parse_count(detail_swarm_info.get(field)) is not None:
+                merged_swarm_info[field] = _parse_count(detail_swarm_info[field])
+        if any(merged_swarm_info[field] is not None for field in ("seeders", "leechers", "completed")):
+            merged_swarm_info["source"] = detail_swarm_info.get("source") or merged_swarm_info.get("source")
+        raw_data["swarm_info"] = merged_swarm_info
     size_text = detail.get("size_text")
     if (
         raw_data.get("size_bytes") is None
@@ -724,7 +788,7 @@ def enrich_entries_with_detail(entries: list[dict[str, Any]]) -> list[dict[str, 
     return entries
 
 
-def enrich_item_with_detail(db: Session, item: RssItem) -> bool:
+def enrich_item_with_detail(db: Session, item: RssItem, force: bool = False) -> bool:
     """Enrich and commit one persisted item so partial progress survives interruptions."""
     raw_data = dict(item.raw_data) if isinstance(item.raw_data, dict) else {}
     free_info = raw_data.get("free_info")
@@ -732,7 +796,7 @@ def enrich_item_with_detail(db: Session, item: RssItem) -> bool:
     if not isinstance(free_info, dict):
         free_info = extract_free_info({})
         raw_data["free_info"] = free_info
-    if free_info_for_item({"raw_data": raw_data})["status"] != "unknown":
+    if not force and free_info_for_item({"raw_data": raw_data})["status"] != "unknown":
         return False
     if not isinstance(detail_url, str) or not detail_url.strip():
         raw_data["detail_fetch"] = {
@@ -751,7 +815,7 @@ def enrich_item_with_detail(db: Session, item: RssItem) -> bool:
         )
         return True
     try:
-        detail = fetch_detail_metadata(detail_url)
+        detail = fetch_detail_metadata(detail_url, force=True) if force else fetch_detail_metadata(detail_url)
         _merge_detail_result(raw_data, detail)
     except Exception as exc:
         logger.warning(
