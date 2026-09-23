@@ -246,6 +246,7 @@ def test_enrich_entries_with_detail_preserves_rss_values(monkeypatch):
             },
             "size_bytes": 4_500_000_000,
             "size_text": None,
+            "swarm_info": {"seeders": 12, "leechers": 3, "completed": 45, "source": "rss"},
         },
     }
 
@@ -254,6 +255,45 @@ def test_enrich_entries_with_detail_preserves_rss_values(monkeypatch):
     assert called == []
     assert entry["raw_data"]["size_bytes"] == 4_500_000_000
     assert entry["raw_data"]["free_info"]["source"] == "field"
+
+
+def test_enrich_item_with_detail_fetches_missing_swarm_for_known_free_item(
+    monkeypatch, db_session
+):
+    feed = _feed(db_session)
+    item = RssItem(
+        feed_id=feed.id,
+        guid="known-free-missing-swarm",
+        fingerprint="i" * 64,
+        title="Known free release",
+        download_url="https://tracker.test/release.torrent",
+        raw_data={
+            "link": "https://tracker.test/details/known-free",
+            "free_info": {"status": "free", "free_until": "2099-01-01T00:00:00+00:00"},
+        },
+    )
+    db_session.add(item)
+    db_session.commit()
+
+    monkeypatch.setattr(
+        rss_service,
+        "fetch_detail_metadata",
+        lambda detail_url: {
+            "free_info": {"status": "free", "source": "mp_detail"},
+            "swarm_info": {
+                "seeders": 12,
+                "leechers": 3,
+                "completed": 45,
+                "source": "mp_detail",
+            },
+            "detail_fetch": {"status": "ok", "http_status": 200},
+        },
+    )
+
+    assert rss_service.enrich_item_with_detail(db_session, item) is True
+    db_session.expire_all()
+    refreshed = db_session.get(RssItem, item.id)
+    assert refreshed.raw_data["swarm_info"]["seeders"] == 12
 
 
 def test_enrich_entries_with_detail_keeps_unknown_on_failure(monkeypatch):
@@ -418,6 +458,7 @@ def test_enrich_entries_skips_detail_when_rss_deadline_is_current(monkeypatch):
                 "download_factor": None,
                 "source": "field",
             },
+            "swarm_info": {"seeders": 12, "leechers": 3, "completed": 45, "source": "rss"},
         }
     }
 

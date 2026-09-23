@@ -770,7 +770,12 @@ def enrich_entries_with_detail(entries: list[dict[str, Any]]) -> list[dict[str, 
         if not isinstance(free_info, dict):
             continue
         current_info = free_info_for_item({"raw_data": raw_data})
-        if current_info["status"] != "unknown":
+        current_swarm_info = swarm_info_for_item({"raw_data": raw_data})
+        has_swarm_info = any(
+            current_swarm_info[field] is not None
+            for field in ("seeders", "leechers", "completed")
+        )
+        if current_info["status"] != "unknown" and has_swarm_info:
             continue
         detail_url = raw_data.get("link")
         if not isinstance(detail_url, str) or not detail_url.strip():
@@ -796,7 +801,16 @@ def enrich_item_with_detail(db: Session, item: RssItem, force: bool = False) -> 
     if not isinstance(free_info, dict):
         free_info = extract_free_info({})
         raw_data["free_info"] = free_info
-    if not force and free_info_for_item({"raw_data": raw_data})["status"] != "unknown":
+    current_swarm_info = swarm_info_for_item({"raw_data": raw_data})
+    has_swarm_info = any(
+        current_swarm_info[field] is not None
+        for field in ("seeders", "leechers", "completed")
+    )
+    if (
+        not force
+        and free_info_for_item({"raw_data": raw_data})["status"] != "unknown"
+        and has_swarm_info
+    ):
         return False
     if not isinstance(detail_url, str) or not detail_url.strip():
         raw_data["detail_fetch"] = {
@@ -836,12 +850,15 @@ def enrich_item_with_detail(db: Session, item: RssItem, force: bool = False) -> 
     db.refresh(item)
     detail_fetch = raw_data.get("detail_fetch")
     logger.info(
-        "RSS detail enrichment | feed_id=%s item_id=%s status=%s free_status=%s download_factor=%s http=%s reason=%s response_excerpt=%s",
+        "RSS detail enrichment | feed_id=%s item_id=%s status=%s free_status=%s download_factor=%s seeders=%s leechers=%s completed=%s http=%s reason=%s response_excerpt=%s",
         item.feed_id,
         item.id,
         detail_fetch.get("status") if isinstance(detail_fetch, dict) else "unknown",
         (raw_data.get("free_info") or {}).get("status") if isinstance(raw_data.get("free_info"), dict) else "unknown",
         (raw_data.get("free_info") or {}).get("download_factor") if isinstance(raw_data.get("free_info"), dict) else None,
+        (raw_data.get("swarm_info") or {}).get("seeders") if isinstance(raw_data.get("swarm_info"), dict) else None,
+        (raw_data.get("swarm_info") or {}).get("leechers") if isinstance(raw_data.get("swarm_info"), dict) else None,
+        (raw_data.get("swarm_info") or {}).get("completed") if isinstance(raw_data.get("swarm_info"), dict) else None,
         detail_fetch.get("http_status") if isinstance(detail_fetch, dict) else None,
         detail_fetch.get("reason") if isinstance(detail_fetch, dict) else None,
         detail_fetch.get("response_excerpt") if isinstance(detail_fetch, dict) else None,

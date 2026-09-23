@@ -207,12 +207,13 @@ def _extract_swarm_info(soup: BeautifulSoup) -> dict[str, Any]:
         cells = row.find_all(["th", "td"])
         if len(cells) < 2:
             continue
-        field = label_map.get(_normalized_label(cells[0].get_text(" ", strip=True)))
-        if field is None:
-            continue
-        count = _parse_count(cells[-1].get_text(" ", strip=True))
-        if count is not None:
-            result[field] = count
+        for index, cell in enumerate(cells[:-1]):
+            field = label_map.get(_normalized_label(cell.get_text(" ", strip=True)))
+            if field is None:
+                continue
+            count = _parse_count(cells[index + 1].get_text(" ", strip=True))
+            if count is not None:
+                result[field] = count
     if all(result[field] is None for field in ("seeders", "leechers", "completed")):
         result["source"] = None
     return result

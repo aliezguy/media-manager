@@ -62,6 +62,21 @@ def test_parse_detail_page_extracts_swarm_counts():
     }
 
 
+def test_parse_detail_page_extracts_swarm_counts_from_two_pairs_in_one_row():
+    result = rss_detail_service.parse_detail_page(
+        """
+        <html><body><h1 id='top'>Example</h1>
+        <table id='detailsTable'><tr>
+          <td class='rowhead'>做种数</td><td>12</td>
+          <td class='rowhead'>下载数</td><td>3</td>
+        </tr></table></body></html>
+        """
+    )
+
+    assert result["swarm_info"]["seeders"] == 12
+    assert result["swarm_info"]["leechers"] == 3
+
+
 def test_parse_login_or_cloudflare_page_stays_unknown():
     result = rss_detail_service.parse_detail_page(
         "<title>Just a moment...</title><p>Enable JavaScript and cookies</p>"
