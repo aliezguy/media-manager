@@ -9,7 +9,11 @@ const config: UserConfig = {
   plugins: [vue()],
   server: {
     host: '0.0.0.0',
-    port: 5173,
+    // Lucky 反向代理固定转发到此端口，避免端口被占用后 Vite 自动递增导致代理失效。
+    port: 5178,
+    strictPort: true,
+    // 允许 Lucky 使用外部域名转发到 Vite 开发服务器。
+    allowedHosts: true,
     // 🔥 关键配置：开发环境代理
     proxy: {
       '/api': {
