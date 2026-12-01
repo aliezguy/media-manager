@@ -36,3 +36,4 @@ croniter>=6.2.0
 pypinyin>=0.51.0
 beautifulsoup4>=4.12.0
 lxml>=5.0.0
+cryptography>=44.0.0

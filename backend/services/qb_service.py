@@ -1,8 +1,11 @@
 import qbittorrentapi
+import ipaddress
 import logging
 import re
 import time
+from datetime import datetime
 from collections.abc import Mapping
+from pathlib import PurePosixPath
 from urllib.parse import urlsplit
 
 import requests
@@ -15,6 +18,7 @@ _SECRET_RE = re.compile(
     r"(?i)(passkey|token|password|apikey|api_key)(\s*[:=]\s*)([^&\s,;]+)"
 )
 _RETRY_DELAYS = (1, 2)
+_RECONCILE_DELAYS = (0.5, 1.0, 2.0)
 
 
 def _submission_result(status, qb_hash=None, http_status=None, error=None):
@@ -27,7 +31,15 @@ def _submission_result(status, qb_hash=None, http_status=None, error=None):
 
 
 def _safe_qb_error(error, qb_config=None):
-    text = _SECRET_RE.sub(r"\1\2***", str(error or "qBittorrent 请求失败"))
+    detail = str(error).strip() if error is not None else ""
+    if not detail:
+        detail = type(error).__name__ if error is not None else "qBittorrent 请求失败"
+        status = getattr(error, "http_status_code", None) or getattr(
+            getattr(error, "response", None), "status_code", None
+        )
+        if status:
+            detail += f" (HTTP {status})"
+    text = _SECRET_RE.sub(r"\1\2***", detail)
     for key in ("username", "password"):
         value = str((qb_config or {}).get(key) or "")
         if value:
@@ -73,6 +85,138 @@ def _torrent_value(torrent, key):
     return getattr(torrent, key, None)
 
 
+def _normalized_reconcile_title(value):
+    return "".join(character for character in str(value or "").casefold() if character.isalnum())
+
+
+def find_torrents_for_reconciliation(config_id, title, size_bytes):
+    """Read qB torrents and match declared size plus task or single-file title."""
+    expected_title = _normalized_reconcile_title(title)
+    try:
+        expected_size = int(size_bytes)
+    except (TypeError, ValueError):
+        expected_size = 0
+    if not expected_title or expected_size <= 0:
+        return {"available": True, "candidates": [], "error": None}
+
+    qb_configs = load_config().get("qb_configs", [])
+    qb_config = next(
+        (
+            config
+            for config in qb_configs
+            if config.get("id") == config_id and config.get("active", True)
+        ),
+        None,
+    )
+    if qb_config is None:
+        return {"available": False, "candidates": [], "error": "qB 配置不存在或未启用"}
+    client = get_qb_client(qb_config)
+    if client is None:
+        return {"available": False, "candidates": [], "error": "无法连接 qBittorrent"}
+
+    try:
+        candidates = []
+        file_candidates = []
+        for torrent in client.torrents_info() or []:
+            torrent_hash = str(_torrent_value(torrent, "hash") or "").strip()
+            torrent_title = _normalized_reconcile_title(_torrent_value(torrent, "name"))
+            try:
+                torrent_size = int(_torrent_value(torrent, "size"))
+            except (TypeError, ValueError):
+                continue
+            tolerance = max(1024**2, int(expected_size * 0.01))
+            if not torrent_hash or abs(torrent_size - expected_size) > tolerance:
+                continue
+            candidate = {
+                "hash": torrent_hash,
+                "name": str(_torrent_value(torrent, "name") or ""),
+                "size": torrent_size,
+            }
+            if torrent_title == expected_title:
+                candidates.append(candidate)
+            else:
+                file_candidates.append(candidate)
+        if not candidates:
+            for candidate in file_candidates:
+                files = client.torrents_files(torrent_hash=candidate["hash"]) or []
+                if len(files) != 1:
+                    continue
+                file_info = files[0]
+                file_name = str(_torrent_value(file_info, "name") or "")
+                try:
+                    file_size = int(_torrent_value(file_info, "size"))
+                except (TypeError, ValueError):
+                    continue
+                file_title = _normalized_reconcile_title(PurePosixPath(file_name).stem)
+                if file_title.endswith(expected_title) and abs(file_size - expected_size) <= tolerance:
+                    candidates.append(candidate)
+        return {"available": True, "candidates": candidates, "error": None}
+    except Exception as exc:
+        return {
+            "available": False,
+            "candidates": [],
+            "error": _safe_qb_error(exc, qb_config),
+        }
+
+
+def find_torrent_by_tag(config_id, tag):
+    """Return a unique qB task carrying the RSS item marker."""
+    config = next((row for row in load_config().get("qb_configs", []) if row.get("id") == config_id), None)
+    if config is None:
+        return None
+    client = get_qb_client(config)
+    if client is None:
+        return None
+    try:
+        matches = list(client.torrents_info(tag=tag) or [])
+    except Exception as exc:
+        logger.warning("qB RSS marker lookup failed | config_id=%s error=%s", config_id, _safe_qb_error(exc, config))
+        return None
+    if len(matches) != 1:
+        return None
+    torrent = matches[0]
+    return {
+        "hash": str(_torrent_value(torrent, "hash") or ""),
+        "name": str(_torrent_value(torrent, "name") or ""),
+        "size": _torrent_value(torrent, "size"),
+    }
+
+
+def find_torrents_by_added_time(config_id, title, size_bytes, submitted_at):
+    """Find old untagged tasks only when release, size and add time agree."""
+    config = next((row for row in load_config().get("qb_configs", []) if row.get("id") == config_id), None)
+    if config is None or not isinstance(submitted_at, datetime):
+        return []
+    client = get_qb_client(config)
+    if client is None:
+        return []
+    release_title = str(title or "")
+    if release_title.startswith("[") and "]" in release_title:
+        release_title = release_title.split("]", 1)[1].split("[", 1)[0]
+    wanted = _normalized_reconcile_title(release_title)
+    if not wanted:
+        return []
+    target_time = submitted_at.timestamp()
+    matches = []
+    try:
+        for torrent in client.torrents_info() or []:
+            qb_hash = str(_torrent_value(torrent, "hash") or "")
+            name = str(_torrent_value(torrent, "name") or "")
+            try:
+                added_on = int(_torrent_value(torrent, "added_on"))
+                size = int(_torrent_value(torrent, "size"))
+            except (TypeError, ValueError):
+                continue
+            if (qb_hash and abs(added_on - target_time) <= 120
+                    and abs(size - size_bytes) <= max(1024**2, int(size_bytes * .01))
+                    and wanted in _normalized_reconcile_title(name)):
+                matches.append({"hash": qb_hash, "name": name, "size": size})
+    except Exception as exc:
+        logger.warning("qB legacy RSS lookup failed | config_id=%s error=%s", config_id, _safe_qb_error(exc, config))
+        return []
+    return matches
+
+
 def _reconcile_by_marker(client, marker_tag, title=None):
     if not marker_tag:
         return None
@@ -93,6 +237,88 @@ def _reconcile_by_marker(client, marker_tag, title=None):
     return None
 
 
+def _reconcile_by_marker_with_retry(client, marker_tag, title=None):
+    """Poll briefly because qB may expose a task after returning ``Ok.``."""
+    if not marker_tag:
+        return None
+    for attempt in range(len(_RECONCILE_DELAYS) + 1):
+        qb_hash = _reconcile_by_marker(client, marker_tag, title)
+        if qb_hash:
+            return qb_hash
+        if attempt < len(_RECONCILE_DELAYS):
+            time.sleep(_RECONCILE_DELAYS[attempt])
+    return None
+
+
+def _reconcile_by_title(client, title, category=None):
+    """Find an existing qB task when no marker tag is written."""
+    normalized_title = " ".join(str(title or "").split()).casefold()
+    if not normalized_title:
+        return None
+    category_name = str(category or "").strip().casefold()
+    torrents = list(client.torrents_info() or [])
+    matches = []
+    for torrent in torrents:
+        if not _torrent_value(torrent, "hash"):
+            continue
+        torrent_title = " ".join(
+            str(_torrent_value(torrent, "name") or "").split()
+        ).casefold()
+        if torrent_title != normalized_title:
+            continue
+        if category_name:
+            torrent_category = (
+                str(_torrent_value(torrent, "category") or "").strip().casefold()
+            )
+            if torrent_category and torrent_category != category_name:
+                continue
+        matches.append(torrent)
+    if len(matches) == 1:
+        return str(_torrent_value(matches[0], "hash"))
+    return None
+
+
+def _reconcile_existing(client, marker_tag=None, title=None, category=None):
+    if marker_tag:
+        return _reconcile_by_marker(client, marker_tag, title)
+    return _reconcile_by_title(client, title, category)
+
+
+def _reconcile_existing_with_retry(
+    client, marker_tag=None, title=None, category=None
+):
+    """Poll briefly because qB may expose a task after returning ``Ok.``."""
+    if marker_tag:
+        return _reconcile_by_marker_with_retry(client, marker_tag, title)
+    for attempt in range(len(_RECONCILE_DELAYS) + 1):
+        qb_hash = _reconcile_by_title(client, title, category)
+        if qb_hash:
+            return qb_hash
+        if attempt < len(_RECONCILE_DELAYS):
+            time.sleep(_RECONCILE_DELAYS[attempt])
+    return None
+
+
+def _category_save_path(client, category):
+    """Read a qB category's configured save path without exposing credentials."""
+    category_name = str(category or "").strip()
+    if not category_name:
+        return None
+    try:
+        categories = client.torrents_categories() or {}
+        config = categories.get(category_name)
+        if config is None:
+            return None
+        if isinstance(config, Mapping):
+            path = config.get("savePath") or config.get("save_path")
+        else:
+            path = getattr(config, "savePath", None) or getattr(config, "save_path", None)
+        return str(path).strip() or None
+    except Exception as exc:
+        logger.warning("qB 分类保存路径读取失败 | category=%s error=%s", category_name, _safe_qb_error(exc))
+        return None
+
+
 def add_torrent(
     config_id,
     download_url,
@@ -109,9 +335,6 @@ def add_torrent(
         scheme = ""
     if scheme not in {"magnet", "http", "https"}:
         return _submission_result("failed", error="下载地址无效")
-    if not str(save_path or "").strip():
-        return _submission_result("failed", error="qB 保存路径未配置")
-
     qb_configs = load_config().get("qb_configs", [])
     qb_config = next(
         (
@@ -128,7 +351,7 @@ def add_torrent(
         return _submission_result("failed", error="无法连接 qBittorrent")
 
     try:
-        existing_hash = _reconcile_by_marker(client, marker_tag, title)
+        existing_hash = _reconcile_existing(client, marker_tag, title, category)
     except Exception as exc:
         return _submission_result(
             "uncertain",
@@ -138,23 +361,45 @@ def add_torrent(
     if existing_hash:
         return _submission_result("submitted", existing_hash, 200)
 
+    resolved_save_path = _category_save_path(client, category) or str(save_path or "").strip()
+    if not resolved_save_path:
+        return _submission_result("failed", error="qB 保存路径未配置且分类没有默认路径")
+
+    logger.info(
+        "qB RSS submit target | qb_config_id=%s category=%s save_path=%s marker=%s",
+        config_id,
+        str(category or ""),
+        resolved_save_path,
+        marker_tag or "",
+    )
+
     params = {
         "urls": str(download_url).strip(),
-        "save_path": str(save_path).strip(),
+        "save_path": resolved_save_path,
         "category": category,
-        "tags": _normalize_tags(tags, marker_tag),
     }
+    normalized_tags = _normalize_tags(tags, marker_tag)
+    if normalized_tags:
+        params["tags"] = normalized_tags
     last_error = None
     for attempt in range(len(_RETRY_DELAYS) + 1):
         try:
             response = client.torrents_add(**params)
+            logger.info(
+                "qB RSS add response | config_id=%s marker=%s http_status=200 body=%s",
+                config_id,
+                marker_tag or "",
+                _safe_qb_error(response, qb_config),
+            )
             if isinstance(response, str) and response.strip().casefold().startswith("fails"):
                 return _submission_result("failed", http_status=200, error="qB 拒绝添加种子")
             qb_hash = _extract_qb_hash(response)
             if qb_hash:
                 return _submission_result("submitted", qb_hash, 200)
             try:
-                qb_hash = _reconcile_by_marker(client, marker_tag, title)
+                qb_hash = _reconcile_existing_with_retry(
+                    client, marker_tag, title, category
+                )
             except Exception:
                 qb_hash = None
             if qb_hash:
@@ -186,7 +431,7 @@ def add_torrent(
             return _submission_result("failed", error=_safe_qb_error(exc, qb_config))
 
         try:
-            qb_hash = _reconcile_by_marker(client, marker_tag, title)
+            qb_hash = _reconcile_existing(client, marker_tag, title, category)
         except Exception:
             qb_hash = None
         if qb_hash:
@@ -218,12 +463,19 @@ def get_qb_client(qb_config):
             host = f"http://{host}"
             
         logger.info("🔄 正在连接 qBittorrent 配置: %s", qb_config.get("id") or qb_config.get("name"))
-            
+
+        requests_args = {'timeout': (3.1, 30)}
+        try:
+            if ipaddress.ip_address(urlsplit(host).hostname).is_private:
+                requests_args['proxies'] = {'http': '', 'https': '', 'all': ''}
+        except ValueError:
+            pass
+
         qbt_client = qbittorrentapi.Client(
             host=host,
             username=username,
             password=password,
-            REQUESTS_ARGS={'timeout': (3.1, 30)}
+            REQUESTS_ARGS=requests_args
         )
         
         try:
@@ -396,3 +648,59 @@ def get_torrent_files(config_id: str, torrent_hash: str):
     except Exception as e:
         logger.error(f"❌ 获取种子文件失败: {e}", exc_info=True)
         return []
+
+
+def get_torrent_episode_data(config_id: str, torrent_hash: str) -> dict:
+    """Read one qB torrent and its files with an explicit availability result."""
+    config = next(
+        (
+            item
+            for item in load_config().get("qb_configs", [])
+            if item.get("id") == config_id and item.get("active", True)
+        ),
+        None,
+    )
+    if config is None:
+        return {"available": False, "torrent": None, "files": [], "error": "qB 配置不存在或未启用"}
+    client = get_qb_client(config)
+    if client is None:
+        return {"available": False, "torrent": None, "files": [], "error": "无法连接 qBittorrent"}
+
+    try:
+        torrents = client.torrents_info() or []
+        torrent = next(
+            (
+                item for item in torrents
+                if str(_torrent_value(item, "hash") or "").casefold() == str(torrent_hash or "").casefold()
+            ),
+            None,
+        )
+        if torrent is None:
+            return {"available": True, "torrent": None, "files": [], "error": None}
+        raw_files = client.torrents_files(torrent_hash=torrent_hash) or []
+        files = [
+            {
+                "name": _torrent_value(item, "name"),
+                "size": _torrent_value(item, "size"),
+                "progress": _torrent_value(item, "progress"),
+            }
+            for item in raw_files
+        ]
+        return {
+            "available": True,
+            "torrent": {
+                "hash": str(_torrent_value(torrent, "hash") or ""),
+                "name": str(_torrent_value(torrent, "name") or ""),
+                "progress": _torrent_value(torrent, "progress"),
+                "state": _torrent_value(torrent, "state"),
+            },
+            "files": files,
+            "error": None,
+        }
+    except Exception as exc:
+        return {
+            "available": False,
+            "torrent": None,
+            "files": [],
+            "error": _safe_qb_error(exc, config),
+        }

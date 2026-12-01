@@ -177,6 +177,11 @@ _SWARM_LABELS = {
         "completions",
     },
 }
+_SWARM_NODE_SELECTORS = {
+    "seeders": ("#seeders", "#seeder-count", "[title='做种']", "[aria-label*='做种']"),
+    "leechers": ("#leechers", "#leecher-count", "[title='下载']", "[aria-label*='下载']"),
+    "completed": ("#completed", "[title='完成']", "[aria-label*='完成']"),
+}
 
 
 def _normalized_label(value: Any) -> str:
@@ -198,6 +203,15 @@ def _parse_count(value: Any) -> int | None:
 
 def _extract_swarm_info(soup: BeautifulSoup) -> dict[str, Any]:
     result = _unknown_swarm_info("mp_detail")
+    for field, selectors in _SWARM_NODE_SELECTORS.items():
+        for selector in selectors:
+            node = soup.select_one(selector)
+            if node is None:
+                continue
+            count = _parse_count(node.get_text(" ", strip=True))
+            if count is not None:
+                result[field] = count
+                break
     label_map = {
         label: field
         for field, labels in _SWARM_LABELS.items()
@@ -212,7 +226,7 @@ def _extract_swarm_info(soup: BeautifulSoup) -> dict[str, Any]:
             if field is None:
                 continue
             count = _parse_count(cells[index + 1].get_text(" ", strip=True))
-            if count is not None:
+            if count is not None and result[field] is None:
                 result[field] = count
     if all(result[field] is None for field in ("seeders", "leechers", "completed")):
         result["source"] = None
@@ -237,6 +251,11 @@ def parse_detail_page(html: str, now: datetime | None = None) -> dict[str, Any]:
 
     reference = _detail_reference(now)
     heading = soup.find("h1", id="top") or soup.find("h1")
+    detail_page_detected = bool(
+        heading
+        or "种子详情" in title_text
+        or "torrent detail" in title_text
+    )
     scope = heading or soup
     scope_text = scope.get_text(" ", strip=True)
     lower_scope_text = scope_text.casefold()
@@ -273,6 +292,12 @@ def parse_detail_page(html: str, now: datetime | None = None) -> dict[str, Any]:
     elif download_factor is not None:
         status = "not_free"
         detail_reason = "download_factor"
+    elif detail_page_detected:
+        # 已确认是登录后的详情页，但没有任何促销标签时，站点默认按普通 1x 处理。
+        # 登录页/挑战页在上面已经提前返回 unknown，不会落入这里。
+        status = "not_free"
+        download_factor = 1.0
+        detail_reason = "default_download_factor"
     else:
         status = "unknown"
         detail_reason = "free_marker_missing"
@@ -290,6 +315,8 @@ def parse_detail_page(html: str, now: datetime | None = None) -> dict[str, Any]:
     discount_percent = int(discount_match.group("percent")) if discount_match else None
     if discount_percent is None and factor_percent is not None:
         discount_percent = factor_percent
+    if discount_percent is None and detail_reason == "default_download_factor":
+        discount_percent = 0
     if discount_percent is not None and not 0 <= discount_percent <= 100:
         discount_percent = None
     if free_marker and discount_percent is None:
@@ -364,6 +391,11 @@ def _cached(url: str) -> dict[str, Any] | None:
 
 
 def _cache(url: str, value: dict[str, Any]) -> dict[str, Any]:
+    detail_fetch = value.get("detail_fetch")
+    if isinstance(detail_fetch, dict) and detail_fetch.get("status") == "failed":
+        # 认证、网络和 HTTP 失败是可恢复的，不能把暂时失败缓存 25 分钟。
+        _detail_cache.pop(url, None)
+        return dict(value)
     _detail_cache[url] = (time.monotonic(), dict(value))
     return dict(value)
 
@@ -375,7 +407,10 @@ def clear_detail_cache() -> None:
 
 def fetch_detail_metadata(detail_url: str, force: bool = False) -> dict[str, Any]:
     """Fetch a tracker detail page with MoviePilot-managed site credentials."""
-    from services.mp_service import get_mp_site_credentials
+    from services.mp_service import (
+        get_mp_site_credentials,
+        invalidate_mp_site_cookie,
+    )
 
     url = str(detail_url or "").strip()
     if not url or urlsplit(url).scheme not in {"http", "https"}:
@@ -421,6 +456,7 @@ def fetch_detail_metadata(detail_url: str, force: bool = False) -> dict[str, Any
             )
             last_response = response
             if response.status_code in {401, 403} and attempt == 0:
+                invalidate_mp_site_cookie(url, f"http_{response.status_code}")
                 credentials = get_mp_site_credentials(url, force_refresh=True) or credentials
                 continue
             if not 200 <= response.status_code < 300:
@@ -440,6 +476,12 @@ def fetch_detail_metadata(detail_url: str, force: bool = False) -> dict[str, Any
                     },
                 )
             if _is_login_or_challenge(response):
+                if attempt == 0:
+                    invalidate_mp_site_cookie(url, "login_or_challenge")
+                    refreshed = get_mp_site_credentials(url, force_refresh=True)
+                    if refreshed:
+                        credentials = refreshed
+                        continue
                 return _cache(
                     url,
                     {

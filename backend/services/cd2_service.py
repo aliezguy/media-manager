@@ -640,9 +640,14 @@ def get_client() -> CD2Client:
     """Return a singleton CD2Client, logging in automatically."""
     global _client
     if _client is None:
-        _client = CD2Client()
-        _client.connect()
-        _client.login()
+        client = CD2Client()
+        try:
+            client.connect()
+            client.login()
+        except Exception:
+            client.close()
+            raise
+        _client = client
     return _client
 
 

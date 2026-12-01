@@ -10,11 +10,31 @@ _TOKEN_RE = re.compile(
     r"|(?P<source>(?<!\w)(?:UHD\s*Blu[- ]?ray|Blu[- ]?ray|WEB[- .]?DL|WEB[- .]?Rip|HDTV)(?!\w))"
     r"|(?P<quality>(?<!\w)(?:REMUX|HQ)(?!\w))"
     r"|(?P<codec>(?<!\w)(?:H[ .-]?265|HEVC|x265|H[ .-]?264|AVC|x264|AV1|VP9)(?!\w))"
-    r"|(?P<hdr>(?<!\w)(?:HDR10\+|HDR10|HDR|HLG|Dolby\s+Vision|DV)(?!\w))"
+    r"|(?P<hdr>(?<!\w)(?:HDR10\+|HDR10|HDR|HLG|Dolby[ ._-]*Vision|DoVi|DV)(?!\w))"
     r"|(?P<audio>(?<!\w)(?:DTS[- .]?HD\s*MA|DTS[- .]?X|TrueHD\s+Atmos|TrueHD|Atmos|DD\+|E-?AC-?3|DTS|AAC|FLAC|OPUS)(?!\w))"
     r"|(?P<subtitle>(?:中文字幕|简中字|繁中字|中字|国语|粤语|双语|内封|特效字幕))",
     re.IGNORECASE,
 )
+_VIDEO_SUFFIX_RE = re.compile(r"\.(?:mkv|mp4|m4v|avi|ts|mov|strm)$", re.IGNORECASE)
+_GROUP_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9@]{1,31}$")
+_NON_GROUP_SUFFIXES = {"web", "dl", "rip", "dv", "dovi", "hdr", "hdr10", "hlg", "sdr", "hq", "remux"}
+
+
+def _release_group(title: str) -> str | None:
+    text = re.sub(r"(?:\[[^\]]*\])+$", "", title).strip()
+    text = _VIDEO_SUFFIX_RE.sub("", text)
+    if "-" not in text:
+        return None
+    group = text.rsplit("-", 1)[1]
+    if (
+        not _GROUP_RE.fullmatch(group)
+        or not re.search(r"[A-Za-z]", group)
+        or group.casefold() in _NON_GROUP_SUFFIXES
+        or _TOKEN_RE.fullmatch(group)
+        or re.fullmatch(r"(?:S\d{1,3}E\d{1,3}|\d{1,3}FPS)", group, re.I)
+    ):
+        return None
+    return group
 
 
 def _canonical(kind: str, value: str) -> str:
@@ -39,7 +59,7 @@ def _canonical(kind: str, value: str) -> str:
             return "H.264"
         return text.upper() if folded == "av1" else text
     if kind == "hdr":
-        if folded in {"dv", "dolby vision"}:
+        if re.sub(r"[\s._-]+", "", folded) in {"dv", "dovi", "dolbyvision"}:
             return "Dolby Vision"
         return text.upper()
     if kind == "audio":
@@ -66,6 +86,7 @@ def parse_release_info(title: Any) -> dict[str, Any]:
         "quality_tags": [],
         "subtitle": [],
         "raw_tags": [],
+        "release_group": _release_group(text),
     }
     seen: set[str] = set()
     for match in _TOKEN_RE.finditer(text):

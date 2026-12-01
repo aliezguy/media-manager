@@ -57,7 +57,7 @@ def _get_table_columns(eng, table_name: str) -> set[str]:
         return set()
 
 
-def _add_column_type(dialect: str, col_name: str) -> str:
+def _add_column_type(dialect: str, col_name: str, table_name: str | None = None) -> str:
     """方言敏感列类型。
 
     - JSON 缓存列 douban_cast_cache：SQLite 落 TEXT / MySQL 原生 JSON
@@ -65,6 +65,19 @@ def _add_column_type(dialect: str, col_name: str) -> str:
     - 其余 VARCHAR 列统一补长度 VARCHAR(255)（裸 VARCHAR 在 MySQL 必报 1064，
       SQLite 忽略长度故双兼容）
     """
+    if table_name == "rss_items":
+        if col_name in {"tmdb_id", "season_number"}:
+            return "INTEGER"
+        if col_name == "episode_numbers":
+            return "JSON" if dialect == "mysql" else "TEXT"
+        if col_name == "recheck_reason":
+            return "VARCHAR(128)"
+        if col_name == "next_recheck_at":
+            return "DATETIME"
+        if col_name == "last_rechecked_at":
+            return "DATETIME"
+        if col_name == "recognition_started_at":
+            return "DATETIME"
     if col_name == "douban_cast_cache":
         return "JSON" if dialect == "mysql" else "TEXT"
     if col_name == "translation_source":
@@ -83,6 +96,8 @@ def _add_column_type(dialect: str, col_name: str) -> str:
         return "VARCHAR(255) DEFAULT ''"
     if col_name == "overview_updated_at":
         return "DATETIME"
+    if col_name == "refresh_token":
+        return "VARCHAR(64)"
     return "VARCHAR(255)"
 
 
@@ -223,6 +238,34 @@ def _run_migrations(eng=None):
                     "INTEGER NOT NULL DEFAULT 0"
                 ))
                 logger.info("📦 [Migration] rss_items 添加字段: recognition_version")
+
+            rss_item_cols = _get_table_columns(eng, "rss_items")
+            for col_name in (
+                "tmdb_id",
+                "season_number",
+                "episode_numbers",
+                "recheck_reason",
+                "next_recheck_at",
+                "last_rechecked_at",
+                "recognition_started_at",
+            ):
+                if rss_item_cols and col_name not in rss_item_cols:
+                    conn.execute(text(
+                        f"ALTER TABLE rss_items ADD COLUMN {col_name} "
+                        f"{_add_column_type(dialect, col_name, table_name='rss_items')}"
+                    ))
+                    logger.info("📦 [Migration] rss_items 添加字段: %s", col_name)
+
+            # ---- netdisk_library_snapshots: 刷新租约所有权令牌 ----
+            snapshot_cols = _get_table_columns(eng, "netdisk_library_snapshots")
+            if snapshot_cols and "refresh_token" not in snapshot_cols:
+                conn.execute(text(
+                    "ALTER TABLE netdisk_library_snapshots ADD COLUMN refresh_token "
+                    f"{_add_column_type(dialect, 'refresh_token')}"
+                ))
+                logger.info(
+                    "📦 [Migration] netdisk_library_snapshots 添加字段: refresh_token"
+                )
 
             conn.commit()
     except Exception as e:

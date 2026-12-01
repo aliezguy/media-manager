@@ -10,3 +10,4 @@ frontend/dist
 backend/config.json
 backend/*.db
 backend/data
+backend/tests

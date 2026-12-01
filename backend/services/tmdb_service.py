@@ -1,6 +1,7 @@
 import requests
 import logging
 import time as _time
+from datetime import date, datetime, timezone
 from config.settings import load_config
 
 logger = logging.getLogger("uvicorn")
@@ -70,6 +71,93 @@ def get_tmdb_info(tmdb_id, media_type="tv"):
 # TMDB 图片外链缓存 — 避免同一 TMDB ID 重复请求
 # ---------------------------------------------------------------------------
 _tmdb_image_cache: dict = {}
+
+_TMDB_SEASON_CACHE_TTL_SECONDS = 30 * 60
+_tmdb_season_cache: dict[tuple[int, int], tuple[float, dict]] = {}
+
+
+def get_tmdb_season_episodes(tmdb_id: int, season_number: int) -> dict:
+    """Return aired episode metadata for one TV season, caching successful reads only."""
+    try:
+        tmdb_id = int(tmdb_id)
+        season_number = int(season_number)
+    except (TypeError, ValueError):
+        return {"available": False, "episodes": [], "updated_at": None, "error": "TMDB ID 或季数无效"}
+    if tmdb_id <= 0 or season_number < 0:
+        return {"available": False, "episodes": [], "updated_at": None, "error": "TMDB ID 或季数无效"}
+
+    cache_key = (tmdb_id, season_number)
+    cached = _tmdb_season_cache.get(cache_key)
+    now_monotonic = _time.monotonic()
+    if cached and now_monotonic - cached[0] < _TMDB_SEASON_CACHE_TTL_SECONDS:
+        return {**cached[1], "episodes": [dict(item) for item in cached[1]["episodes"]]}
+
+    cfg = load_config()
+    api_key = cfg.get("tmdb_api_key")
+    if not api_key:
+        return {"available": False, "episodes": [], "updated_at": None, "error": "TMDB API Key 未配置"}
+
+    base_url = cfg.get("tmdb_base_url", "") or "https://api.tmdb.org/3"
+    url = f"{base_url}/tv/{tmdb_id}/season/{season_number}"
+    try:
+        response = _tmdb_get(
+            url,
+            params={"api_key": api_key, "language": "zh-CN"},
+            timeout=20,
+        )
+    except Exception as exc:
+        logger.warning("TMDB 季集清单请求异常 | tmdb=%s season=%s error=%s", tmdb_id, season_number, exc)
+        return {"available": False, "episodes": [], "updated_at": None, "error": "TMDB 请求失败"}
+    if response is None or response.status_code != 200:
+        status = getattr(response, "status_code", None)
+        logger.warning("TMDB 季集清单不可用 | tmdb=%s season=%s http=%s", tmdb_id, season_number, status)
+        return {
+            "available": False,
+            "episodes": [],
+            "updated_at": None,
+            "error": f"TMDB HTTP {status}" if status else "TMDB 请求失败",
+        }
+
+    try:
+        payload = response.json()
+    except Exception:
+        payload = None
+    raw_episodes = payload.get("episodes") if isinstance(payload, dict) else None
+    if not isinstance(raw_episodes, list):
+        return {"available": False, "episodes": [], "updated_at": None, "error": "TMDB 季集清单格式无效"}
+
+    today = date.today()
+    episodes = []
+    for raw_episode in raw_episodes:
+        if not isinstance(raw_episode, dict):
+            continue
+        try:
+            episode_number = int(raw_episode.get("episode_number"))
+        except (TypeError, ValueError):
+            continue
+        if episode_number <= 0:
+            continue
+        air_date = str(raw_episode.get("air_date") or "").strip()
+        try:
+            aired = date.fromisoformat(air_date) <= today
+        except ValueError:
+            aired = False
+        if not aired:
+            continue
+        episodes.append({
+            "episode_number": episode_number,
+            "name": str(raw_episode.get("name") or "").strip(),
+            "air_date": air_date,
+        })
+
+    result = {
+        "available": True,
+        "episodes": sorted(episodes, key=lambda item: item["episode_number"]),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+        "error": None,
+    }
+    _tmdb_season_cache[cache_key] = (now_monotonic, result)
+    return {**result, "episodes": [dict(item) for item in result["episodes"]]}
 
 
 def get_tmdb_image_urls(tmdb_id: str, media_type: str = "tv") -> dict:

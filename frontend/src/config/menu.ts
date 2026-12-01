@@ -7,7 +7,7 @@
 import type { Component } from 'vue'
 import {
   LayoutDashboard, CalendarClock, Download, Brush, Tags, Users,
-  Library, Settings, History, MessageSquare, Rss,
+  Library, Settings, History, MessageSquare, Rss, HardDrive,
 } from 'lucide-vue-next'
 
 // 页面组件
@@ -22,6 +22,7 @@ import ActorLocalizationStudio from '../components/ActorLocalizationStudio.vue'
 import ActorLibrary from '../components/ActorLibrary.vue'
 import DanmuManager from '../components/DanmuManager.vue'
 import RssManager from '../components/RssManager.vue'
+import NetdiskLibrary from '../components/NetdiskLibrary.vue'
 
 export interface MenuItem {
   /** 唯一索引，App.vue 组件切换 / 侧边栏选中态 / Tab 激活态共用 */
@@ -50,6 +51,7 @@ export const menuGroups: MenuGroup[] = [
     items: [
       { index: 'scheduler', label: '定时扫描', icon: CalendarClock, component: ScheduledTasks },
       { index: 'rss', label: 'RSS下载', icon: Rss, component: RssManager },
+      { index: 'netdisk', label: '网盘库', icon: HardDrive, component: NetdiskLibrary },
       { index: 'qb', label: '下载管理', icon: Download, component: QbManager },
       { index: 'cleanup', label: '种子清理', icon: Brush, component: TorrentCleanup },
       { index: 'history', label: '追更洗版日志', icon: History, component: WashHistory },

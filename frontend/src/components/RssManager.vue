@@ -94,8 +94,24 @@ interface RssItem {
   qb_hash: string | null
   submitted_at: string | null
   last_error: unknown
+  tmdb_id?: number | null
+  season_number?: number | null
+  episode_numbers?: number[] | null
+  recheck_reason?: string | null
+  next_recheck_at?: string | null
+  last_rechecked_at?: string | null
   created_at: string | null
   updated_at: string | null
+}
+
+interface RssAuditEvent {
+  event_id: number
+  event_type: string
+  from_status: string | null
+  to_status: string | null
+  reason: string | null
+  details: unknown
+  created_at: string | null
 }
 
 interface PaginatedResponse<T> {
@@ -118,11 +134,20 @@ interface PollResult {
   recognized: number
   recognition_failed: number
   skipped: number
+  warnings?: string[]
   errors: Array<{ feed_id: number; item_id: number | null; message: string }>
 }
 
 interface BatchRecognizeResult {
   recognized: number
+  failed: number
+  skipped: number
+  results: Array<{ item_id: number; status: string; reason?: string; error?: string | null }>
+}
+
+interface BatchRecheckResult {
+  rechecked: number
+  reconciled: number
   failed: number
   skipped: number
   results: Array<{ item_id: number; status: string; reason?: string; error?: string | null }>
@@ -134,8 +159,15 @@ interface RssCleanupConfig {
   last_run_at: string | null
 }
 
+interface CategoryConfig {
+  movie: string[]
+  tv: string[]
+  all: string[]
+}
+
 interface FilterRules {
   media_types: string[]
+  media_categories: string[]
   include_keywords: string[]
   exclude_keywords: string[]
   years: string[]
@@ -144,6 +176,21 @@ interface FilterRules {
   exclude_tags: string[]
   free_only: boolean
   mode: 'manual' | 'auto'
+  min_seeders: number | null
+  exclude_short_drama: boolean
+  exclude_mp_subscribed: boolean
+  version_policy: 'any' | 'normal_or_dv' | 'dv_only' | 'normal_only'
+  unknown_seeders: 'hold' | 'reject'
+  unknown_version: 'hold' | 'reject'
+  remove_torrent_after_completion: boolean
+  free_guard_base_minutes: number
+  free_guard_minutes_per_gib: number
+  free_pause_before_minutes: number
+}
+
+interface GlobalRssRules extends FilterRules {
+  enabled: boolean
+  same_release_group_after_first: boolean
 }
 
 interface FeedForm {
@@ -154,6 +201,7 @@ interface FeedForm {
   category: string
   tags: string
   media_types: string[]
+  media_categories: string[]
   include_keywords: string
   exclude_keywords: string
   years: string
@@ -162,6 +210,16 @@ interface FeedForm {
   exclude_tags: string
   filter_mode: 'manual' | 'auto'
   free_only: boolean
+  min_seeders: number | null
+  exclude_short_drama: boolean
+  exclude_mp_subscribed: boolean
+  version_policy: FilterRules['version_policy']
+  unknown_seeders: FilterRules['unknown_seeders']
+  unknown_version: FilterRules['unknown_version']
+  remove_torrent_after_completion: boolean
+  free_guard_base_minutes: number
+  free_guard_minutes_per_gib: number
+  free_pause_before_minutes: number
   enabled: boolean
   auto_submit: boolean
 }
@@ -175,10 +233,13 @@ const feedsError = ref('')
 const itemsError = ref('')
 const pollLoadingId = ref<number | null>(null)
 const recognizeLoadingId = ref<number | null>(null)
+const recheckLoadingId = ref<number | null>(null)
 const submitLoadingId = ref<number | null>(null)
 const decisionLoadingId = ref<number | null>(null)
 const batchRecognizeLoading = ref(false)
+const batchRecheckLoading = ref(false)
 const cleanupLoading = ref(false)
+const completedCleanupLoading = ref(false)
 const selectedItems = ref<RssItem[]>([])
 const itemsTableRef = ref<TableInstance>()
 const countdownNow = ref(Date.now())
@@ -197,6 +258,7 @@ const feedForm = reactive<FeedForm>({
   category: '',
   tags: '',
   media_types: [],
+  media_categories: [],
   include_keywords: '',
   exclude_keywords: '',
   years: '',
@@ -205,6 +267,16 @@ const feedForm = reactive<FeedForm>({
   exclude_tags: '',
   filter_mode: 'manual',
   free_only: false,
+  min_seeders: null,
+  exclude_short_drama: false,
+  exclude_mp_subscribed: false,
+  version_policy: 'any',
+  unknown_seeders: 'hold',
+  unknown_version: 'hold',
+  remove_torrent_after_completion: false,
+  free_guard_base_minutes: 30,
+  free_guard_minutes_per_gib: 2,
+  free_pause_before_minutes: 10,
   enabled: true,
   auto_submit: false,
 })
@@ -213,6 +285,8 @@ const detailVisible = ref(false)
 const detailLoading = ref(false)
 const detailRefreshLoading = ref(false)
 const selectedItem = ref<RssItem | null>(null)
+const auditEvents = ref<RssAuditEvent[]>([])
+const auditEventsLoading = ref(false)
 const cleanupConfigVisible = ref(false)
 const cleanupConfig = reactive<RssCleanupConfig>({
   cron_expression: '0 3 * * *',
@@ -220,11 +294,43 @@ const cleanupConfig = reactive<RssCleanupConfig>({
   last_run_at: null,
 })
 const cleanupConfigSaving = ref(false)
+const globalRulesVisible = ref(false)
+const globalRulesSaving = ref(false)
+const globalRules = reactive<GlobalRssRules>({
+  enabled: false,
+  media_types: ['电视剧'],
+  media_categories: ['国产剧'],
+  include_keywords: [],
+  exclude_keywords: [],
+  years: [],
+  resolutions: [],
+  required_tags: [],
+  exclude_tags: [],
+  free_only: false,
+  mode: 'manual',
+  min_seeders: 5,
+  exclude_short_drama: true,
+  exclude_mp_subscribed: false,
+  version_policy: 'normal_or_dv',
+  same_release_group_after_first: false,
+  unknown_seeders: 'hold',
+  unknown_version: 'hold',
+  remove_torrent_after_completion: false,
+  free_guard_base_minutes: 30,
+  free_guard_minutes_per_gib: 2,
+  free_pause_before_minutes: 10,
+})
+const categoryConfig = ref<CategoryConfig>({
+  movie: ['动画电影', '华语电影', '外语电影'],
+  tv: ['国漫', '日漫', '其他动漫', '纪录片', '儿童', '综艺', '国产剧', '欧美剧', '日韩剧', '未分类'],
+  all: ['国漫', '日漫', '其他动漫', '纪录片', '儿童', '综艺', '国产剧', '欧美剧', '日韩剧', '未分类', '动画电影', '华语电影', '外语电影'],
+})
 
 const filters = reactive({
   feed_id: '',
   status: '',
   media_type: '',
+  category: '',
   keyword: '',
   free_status: '',
 })
@@ -232,11 +338,13 @@ const page = ref(1)
 const pageSize = ref(50)
 const total = ref(0)
 
-const feedRules: FormRules<FeedForm> = {
+const feedRules = computed<FormRules<FeedForm>>(() => ({
   name: [{ required: true, message: '请输入订阅名称', trigger: 'blur' }],
-  url: [{ required: true, message: '请输入 RSS 地址', trigger: 'blur' }],
+  url: editingFeed.value
+    ? []
+    : [{ required: true, message: '请输入 RSS 地址', trigger: 'blur' }],
   save_path: [{ required: true, message: '请输入保存路径', trigger: 'blur' }],
-}
+}))
 
 const activeQbConfigs = computed(() => qbConfigs.value.filter(config => config.active !== false))
 
@@ -247,15 +355,38 @@ const MEDIA_TYPE_OPTIONS = [
   { label: '综艺', value: '综艺' },
   { label: '纪录片', value: '纪录片' },
   { label: '动漫', value: '动漫' },
-  { label: '电视（tv）', value: 'tv' },
-  { label: '电影（movie）', value: 'movie' },
-  { label: '剧集（series）', value: 'series' },
-  { label: '动画（anime）', value: 'anime' },
 ] as const satisfies ReadonlyArray<{ label: string; value: string }>
+
+const MEDIA_TYPE_LABELS: Record<string, string> = {
+  电视剧: '电视剧',
+  电视: '电视剧',
+  剧集: '电视剧',
+  tv: '电视剧',
+  series: '电视剧',
+  show: '电视剧',
+  电影: '电影',
+  movie: '电影',
+  综艺: '综艺',
+  variety: '综艺',
+  纪录片: '纪录片',
+  documentary: '纪录片',
+  doc: '纪录片',
+  动漫: '动漫',
+  动画: '动漫',
+  anime: '动漫',
+}
+
+const secondaryCategoryOptions = computed(() => (
+  filters.media_type === '电影'
+    ? categoryConfig.value.movie
+    : filters.media_type
+      ? categoryConfig.value.tv
+      : categoryConfig.value.all
+))
 
 const mediaTypeLabel = (value: string | null | undefined): string => {
   if (!value) return '—'
-  return MEDIA_TYPE_OPTIONS.find(option => option.value === value)?.label || value
+  return MEDIA_TYPE_LABELS[value.trim().toLowerCase()] || value
 }
 
 const STATUS_LABELS: Record<string, string> = {
@@ -265,7 +396,9 @@ const STATUS_LABELS: Record<string, string> = {
   RECOGNITION_FAILED: '识别失败',
   SUBMITTING: '投递中',
   SUBMITTED: '已提交',
+  CLEANED: '已清理 qB',
   SUBMIT_FAILED: '投递失败',
+  SUBMISSION_UNCERTAIN: 'qB 结果待核实',
 }
 
 const DECISION_LABELS: Record<string, string> = {
@@ -425,8 +558,17 @@ const normalizeFilterRules = (value: unknown): FilterRules => {
   const array = (key: string): string[] => Array.isArray(source[key])
     ? source[key].map(item => String(item).trim()).filter(Boolean)
     : []
+  const numeric = (key: string): number | null => {
+    const value = source[key]
+    return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null
+  }
+  const versionPolicy = ['any', 'normal_or_dv', 'dv_only', 'normal_only'].includes(String(source.version_policy))
+    ? String(source.version_policy) as FilterRules['version_policy']
+    : 'any'
+  const unknownPolicy = (key: string): FilterRules['unknown_seeders'] => source[key] === 'reject' ? 'reject' : 'hold'
   return {
     media_types: array('media_types'),
+    media_categories: array('media_categories'),
     include_keywords: array('include_keywords'),
     exclude_keywords: array('exclude_keywords'),
     years: array('years'),
@@ -435,26 +577,62 @@ const normalizeFilterRules = (value: unknown): FilterRules => {
     exclude_tags: array('exclude_tags'),
     free_only: source.free_only === true,
     mode: source.mode === 'auto' ? 'auto' : 'manual',
+    min_seeders: numeric('min_seeders'),
+    exclude_short_drama: source.exclude_short_drama === true,
+    exclude_mp_subscribed: source.exclude_mp_subscribed === true,
+    version_policy: versionPolicy,
+    unknown_seeders: unknownPolicy('unknown_seeders'),
+    unknown_version: unknownPolicy('unknown_version'),
+    remove_torrent_after_completion: source.remove_torrent_after_completion === true,
+    free_guard_base_minutes: numeric('free_guard_base_minutes') ?? 30,
+    free_guard_minutes_per_gib: numeric('free_guard_minutes_per_gib') ?? 2,
+    free_pause_before_minutes: numeric('free_pause_before_minutes') ?? 10,
   }
 }
+
+const normalizeGlobalRules = (value: unknown): GlobalRssRules => {
+  const rules = normalizeFilterRules(value)
+  return {
+    ...rules,
+    enabled: Boolean(value && typeof value === 'object' && (value as Record<string, unknown>).enabled === true),
+    same_release_group_after_first: Boolean(value && typeof value === 'object' && (value as Record<string, unknown>).same_release_group_after_first === true),
+  }
+}
+
+const versionPolicyLabel = (value: FilterRules['version_policy']): string => ({
+  any: '版本不限',
+  normal_or_dv: '普通或 DV',
+  dv_only: '仅 DV',
+  normal_only: '仅普通版',
+}[value])
 
 const ruleSummary = (value: unknown): string => {
   const rules = normalizeFilterRules(value)
   const parts = [
     rules.media_types.length ? `类型 ${rules.media_types.map(mediaTypeLabel).join('/')}` : '',
+    rules.media_categories.length ? `分类 ${rules.media_categories.join('/')}` : '',
     rules.include_keywords.length ? `包含 ${rules.include_keywords.join('/')}` : '',
     rules.exclude_keywords.length ? `排除 ${rules.exclude_keywords.join('/')}` : '',
     rules.years.length ? `年份 ${rules.years.join('/')}` : '',
     rules.resolutions.length ? `清晰度 ${rules.resolutions.join('/')}` : '',
     rules.required_tags.length ? `标签 ${rules.required_tags.join('/')}` : '',
     rules.exclude_tags.length ? `排除版本 ${rules.exclude_tags.join('/')}` : '',
+    rules.min_seeders !== null ? `做种 > ${rules.min_seeders}` : '',
+    rules.exclude_short_drama ? '排除短剧' : '',
+    rules.exclude_mp_subscribed ? '排除 MP 已订阅' : '',
+    rules.version_policy !== 'any' ? versionPolicyLabel(rules.version_policy) : '',
+    value && typeof value === 'object' && (value as Record<string, unknown>).same_release_group_after_first === true ? '后续同一制作组' : '',
     rules.free_only ? '仅免费资源' : '',
+    rules.remove_torrent_after_completion ? '完成后清理 qB' : '',
+    rules.free_only ? `免费预留 ${rules.free_guard_base_minutes} 分钟 + 每 GiB ${rules.free_guard_minutes_per_gib} 分钟` : '',
+    rules.free_only ? `提前 ${rules.free_pause_before_minutes} 分钟暂停` : '',
   ].filter(Boolean)
   return parts.length ? `${rules.mode === 'auto' ? '自动' : '手动'} · ${parts.join(' · ')}` : '未配置筛选条件'
 }
 
 const formRulePreview = computed(() => ruleSummary({
   media_types: feedForm.media_types,
+  media_categories: feedForm.media_categories,
   include_keywords: parseList(feedForm.include_keywords),
   exclude_keywords: parseList(feedForm.exclude_keywords),
   years: parseList(feedForm.years),
@@ -463,11 +641,19 @@ const formRulePreview = computed(() => ruleSummary({
   exclude_tags: parseList(feedForm.exclude_tags),
   free_only: feedForm.free_only,
   mode: feedForm.filter_mode,
+  min_seeders: feedForm.min_seeders,
+  exclude_short_drama: feedForm.exclude_short_drama,
+  exclude_mp_subscribed: feedForm.exclude_mp_subscribed,
+  version_policy: feedForm.version_policy,
+  unknown_seeders: feedForm.unknown_seeders,
+  unknown_version: feedForm.unknown_version,
+  remove_torrent_after_completion: feedForm.remove_torrent_after_completion,
+  free_guard_base_minutes: feedForm.free_guard_base_minutes,
+  free_guard_minutes_per_gib: feedForm.free_guard_minutes_per_gib,
+  free_pause_before_minutes: feedForm.free_pause_before_minutes,
 }))
 
 const feedName = (feedId: number): string => feeds.value.find(feed => feed.feed_id === feedId)?.name || `#${feedId}`
-
-const feedForItem = (item: RssItem): RssFeed | undefined => feeds.value.find(feed => feed.feed_id === item.feed_id)
 
 const lastErrorText = (value: unknown): string => {
   if (typeof value === 'string') return value
@@ -475,8 +661,9 @@ const lastErrorText = (value: unknown): string => {
   return stringify(value)
 }
 
-const isUncertainResult = (item: RssItem): boolean => item.status === 'SUBMIT_FAILED'
-  && /qB 返回空 hash，未能确认结果|qB 提交结果不确定/.test(lastErrorText(item.last_error))
+const isUncertainResult = (item: RssItem): boolean => item.status === 'SUBMISSION_UNCERTAIN'
+  || (item.status === 'SUBMIT_FAILED'
+    && /qB 返回空 hash，未能确认结果|qB 提交结果不确定/.test(lastErrorText(item.last_error)))
 
 const statusLabel = (item: RssItem): string => {
   if (isUncertainResult(item)) return '结果不确定'
@@ -484,23 +671,115 @@ const statusLabel = (item: RssItem): string => {
 }
 
 const statusType = (item: RssItem) => {
-  if (item.status === 'SUBMITTED' || item.status === 'RECOGNIZED') return 'success'
+  if (item.status === 'SUBMITTED' || item.status === 'RECOGNIZED' || item.status === 'CLEANED') return 'success'
   if (item.status === 'SUBMIT_FAILED' && !isUncertainResult(item)) return 'danger'
   if (item.status === 'RECOGNITION_FAILED') return 'danger'
   if (item.status === 'SUBMITTING' || item.status === 'RECOGNIZING' || isUncertainResult(item)) return 'warning'
   return 'info'
 }
 
+const recheckReasonLabel = (reason: string | null | undefined): string => ({
+  seeders_below_minimum: '做种数未达标',
+  seeders_unknown: '做种数未知',
+  free_status_unknown: '免费状态未知',
+  version_unknown: '版本未知',
+  detail_unavailable: '详情暂不可用',
+  mp_subscription_unknown: 'MoviePilot 订阅状态未知',
+}[reason || ''] || reason || '无需复查')
+
+const recheckStateLabel = (item: RssItem): string => {
+  if (isUncertainResult(item)) return 'qB 待核实'
+  if (!item.recheck_reason) return item.last_rechecked_at ? '已复查' : '—'
+  if (item.next_recheck_at && new Date(item.next_recheck_at).getTime() <= countdownNow.value) {
+    return '待复查 · ' + recheckReasonLabel(item.recheck_reason)
+  }
+  return '复查中 · ' + recheckReasonLabel(item.recheck_reason)
+}
+
+const auditEventLabel = (eventType: string): string => ({
+  discovered: 'RSS 已抓取',
+  source_refreshed: 'RSS 信息有更新',
+  detail_refreshed: '站点详情已刷新',
+  detail_skipped: '跳过站点详情获取',
+  detail_failed: '站点详情获取失败',
+  recognized: '媒体识别完成',
+  recognition_failed: '媒体识别失败',
+  mp_subscription_checked: 'MoviePilot 订阅状态已核对',
+  submitted: '已提交到 qB',
+  submit_failed: 'qB 投递未确认成功',
+  non_free_retained: '非免费记录已保留',
+  rechecked: '规则复查完成',
+  reconciled: '已与 qB 对账',
+  free_deadline_paused: '免费截止保护已发送暂停请求',
+  free_deadline_pause_unconfirmed: '暂停结果未确认（qB 文件缺失）',
+  submission_uncertain: 'qB 结果待核实',
+  reconciliation_checked: 'qB 对账未能确认',
+  decision_changed: '人工审核决定变更',
+}[eventType] || eventType)
+
+const auditStatusLabel = (status: string | null): string => status
+  ? STATUS_LABELS[status] || status
+  : '—'
+
+const auditDetailsSummary = (value: unknown): string => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return ''
+  const details = value as Record<string, unknown>
+  const parts: string[] = []
+  const freeInfo = details.free_info as Record<string, unknown> | undefined
+  const swarmInfo = details.swarm_info as Record<string, unknown> | undefined
+  const mpSubscription = details.mp_subscription as Record<string, unknown> | undefined
+  const releaseInfo = details.release_info as Record<string, unknown> | undefined
+  if (typeof details.tmdb_id === 'number' && typeof details.season_number === 'number') {
+    parts.push(`TMDB ${details.tmdb_id} · S${String(details.season_number).padStart(2, '0')}`)
+  }
+  if (Array.isArray(details.episode_numbers)) {
+    const episodes = details.episode_numbers
+      .filter((value): value is number => typeof value === 'number')
+      .map(value => `E${String(value).padStart(2, '0')}`)
+    if (episodes.length) parts.push(`集数：${episodes.join('/')}`)
+  }
+  if (typeof freeInfo?.status === 'string') parts.push(`免费状态：${freeStatusLabel(freeInfo.status)}`)
+  if (typeof swarmInfo?.seeders === 'number') parts.push(`做种：${swarmInfo.seeders}`)
+  if (typeof mpSubscription?.status === 'string') {
+    const status = mpSubscription.status === 'subscribed' ? '已订阅'
+      : mpSubscription.status === 'not_subscribed' ? '未订阅' : '未知'
+    parts.push(`MoviePilot：${status}`)
+  }
+  if (typeof mpSubscription?.reason === 'string') {
+    parts.push(`MP原因：${mpSubscription.reason.slice(0, 120)}`)
+  }
+  if (releaseInfo) {
+    const release = [releaseInfo.resolution, releaseInfo.video_codec, releaseInfo.hdr, releaseInfo.quality]
+      .filter((value): value is string => typeof value === 'string' && Boolean(value))
+    if (release.length) parts.push(`版本：${release.join(' ')}`)
+  }
+  if (typeof details.recheck_reason === 'string') {
+    parts.push(`复查：${recheckReasonLabel(details.recheck_reason)}`)
+  }
+  if (typeof details.next_recheck_at === 'string') {
+    parts.push(`下次复查：${formatDate(details.next_recheck_at)}`)
+  }
+  if (typeof details.http_status === 'number') parts.push(`HTTP ${details.http_status}`)
+  if (typeof details.decision === 'string') {
+    const previousDecision = details.previous_decision
+    const transition = typeof previousDecision === 'string' && previousDecision !== details.decision
+      ? `${decisionLabel(previousDecision)} → ${decisionLabel(details.decision)}`
+      : decisionLabel(details.decision)
+    parts.push(`判定：${transition}`)
+  }
+  if (typeof details.title === 'string') parts.push(details.title)
+  return parts.join(' · ')
+}
+
 const canSubmit = (item: RssItem): boolean => item.decision === 'approve'
-  && feedForItem(item)?.auto_submit === true
   && !item.qb_hash
-  && !['SUBMITTED', 'SUBMITTING'].includes(item.status)
+  && !['SUBMITTED', 'SUBMITTING', 'SUBMISSION_UNCERTAIN'].includes(item.status)
 
 const canRecognize = (item: RssItem): boolean => !item.qb_hash
-  && !['SUBMITTED', 'SUBMITTING'].includes(item.status)
+  && !['SUBMITTED', 'SUBMITTING', 'SUBMISSION_UNCERTAIN'].includes(item.status)
 
 const canReview = (item: RssItem): boolean => !item.qb_hash
-  && !['RECOGNIZING', 'SUBMITTED', 'SUBMITTING'].includes(item.status)
+  && !['RECOGNIZING', 'SUBMITTED', 'SUBMITTING', 'SUBMISSION_UNCERTAIN'].includes(item.status)
 
 const isRowSelectable = (item: RssItem): boolean => {
   if (['SUBMITTED', 'SUBMITTING', 'RECOGNIZING'].includes(item.status)) return false
@@ -554,6 +833,15 @@ const fetchQbConfigs = async () => {
   }
 }
 
+const fetchCategoryConfig = async () => {
+  try {
+    const response = await axios.get<CategoryConfig>('/api/categories')
+    if (response.data?.all?.length) categoryConfig.value = response.data
+  } catch (error) {
+    console.warn('加载 RSS 分类失败，使用内置分类', error)
+  }
+}
+
 const fetchItems = async () => {
   clearItemSelection()
   itemsLoading.value = true
@@ -562,6 +850,7 @@ const fetchItems = async () => {
     if (filters.feed_id) params.feed_id = filters.feed_id
     if (filters.status) params.status = filters.status
     if (filters.media_type) params.media_type = filters.media_type
+    if (filters.category) params.category = filters.category
     if (filters.keyword.trim()) params.keyword = filters.keyword.trim()
     if (filters.free_status) params.free_status = filters.free_status
     const response = await axios.get<PaginatedResponse<RssItem>>('/api/rss/items', { params })
@@ -578,8 +867,36 @@ const fetchItems = async () => {
   }
 }
 
+const fetchGlobalRules = async () => {
+  try {
+    const response = await axios.get<GlobalRssRules>('/api/rss/automation/config')
+    Object.assign(globalRules, normalizeGlobalRules(response.data))
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '加载 RSS 全局规则失败'))
+  }
+}
+
+const saveGlobalRules = async () => {
+  globalRulesSaving.value = true
+  try {
+    const response = await axios.put<GlobalRssRules>('/api/rss/automation/config', {
+      ...globalRules,
+      media_types: globalRules.media_types,
+      media_categories: globalRules.media_categories,
+    })
+    Object.assign(globalRules, normalizeGlobalRules(response.data))
+    globalRulesVisible.value = false
+    ElMessage.success('RSS 全局规则已保存')
+    await fetchItems()
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '保存 RSS 全局规则失败'))
+  } finally {
+    globalRulesSaving.value = false
+  }
+}
+
 const refreshAll = async () => {
-  await Promise.all([fetchFeeds(), fetchItems(), fetchQbConfigs(), fetchCleanupConfig()])
+  await Promise.all([fetchFeeds(), fetchItems(), fetchQbConfigs(), fetchCleanupConfig(), fetchGlobalRules(), fetchCategoryConfig()])
 }
 
 const fetchCleanupConfig = async () => {
@@ -617,6 +934,7 @@ const resetForm = () => {
     category: '',
     tags: '',
     media_types: [],
+    media_categories: [],
     include_keywords: '',
     exclude_keywords: '',
     years: '',
@@ -625,6 +943,16 @@ const resetForm = () => {
     exclude_tags: '',
     filter_mode: 'manual',
     free_only: false,
+    min_seeders: null,
+    exclude_short_drama: false,
+    exclude_mp_subscribed: false,
+    version_policy: 'any',
+    unknown_seeders: 'hold',
+    unknown_version: 'hold',
+    remove_torrent_after_completion: false,
+    free_guard_base_minutes: 30,
+    free_guard_minutes_per_gib: 2,
+    free_pause_before_minutes: 10,
     enabled: true,
     auto_submit: false,
   })
@@ -648,6 +976,7 @@ const openEdit = (feed: RssFeed) => {
     category: feed.category || '',
     tags: Array.isArray(feed.tags) ? feed.tags.join(', ') : '',
     media_types: rules.media_types,
+    media_categories: rules.media_categories,
     include_keywords: rules.include_keywords.join(', '),
     exclude_keywords: rules.exclude_keywords.join(', '),
     years: rules.years.join(', '),
@@ -656,6 +985,16 @@ const openEdit = (feed: RssFeed) => {
     exclude_tags: rules.exclude_tags.join(', '),
     filter_mode: rules.mode,
     free_only: rules.free_only,
+    min_seeders: rules.min_seeders,
+    exclude_short_drama: rules.exclude_short_drama,
+    exclude_mp_subscribed: rules.exclude_mp_subscribed,
+    version_policy: rules.version_policy,
+    unknown_seeders: rules.unknown_seeders,
+    unknown_version: rules.unknown_version,
+    remove_torrent_after_completion: rules.remove_torrent_after_completion,
+    free_guard_base_minutes: rules.free_guard_base_minutes,
+    free_guard_minutes_per_gib: rules.free_guard_minutes_per_gib,
+    free_pause_before_minutes: rules.free_pause_before_minutes,
     enabled: feed.enabled,
     auto_submit: feed.auto_submit,
   })
@@ -665,15 +1004,17 @@ const openEdit = (feed: RssFeed) => {
 const saveFeed = async () => {
   if (!feedFormRef.value || !(await feedFormRef.value.validate().catch(() => false))) return
   savingFeed.value = true
+  const rssUrl = feedForm.url.trim()
   const payload = {
     name: feedForm.name.trim(),
-    url: feedForm.url.trim(),
+    ...(editingFeed.value && !rssUrl ? {} : { url: rssUrl }),
     qb_config_id: feedForm.qb_config_id || null,
     save_path: feedForm.save_path.trim(),
     category: feedForm.category.trim() || null,
     tags: parseTags(feedForm.tags),
     filter_rules: {
       media_types: feedForm.media_types,
+      media_categories: feedForm.media_categories,
       include_keywords: parseList(feedForm.include_keywords),
       exclude_keywords: parseList(feedForm.exclude_keywords),
       years: parseList(feedForm.years),
@@ -682,6 +1023,16 @@ const saveFeed = async () => {
       exclude_tags: parseList(feedForm.exclude_tags),
       free_only: feedForm.free_only,
       mode: feedForm.filter_mode,
+      min_seeders: feedForm.min_seeders,
+      exclude_short_drama: feedForm.exclude_short_drama,
+      exclude_mp_subscribed: feedForm.exclude_mp_subscribed,
+      version_policy: feedForm.version_policy,
+      unknown_seeders: feedForm.unknown_seeders,
+      unknown_version: feedForm.unknown_version,
+      remove_torrent_after_completion: feedForm.remove_torrent_after_completion,
+      free_guard_base_minutes: feedForm.free_guard_base_minutes,
+      free_guard_minutes_per_gib: feedForm.free_guard_minutes_per_gib,
+      free_pause_before_minutes: feedForm.free_pause_before_minutes,
     },
     enabled: feedForm.enabled,
     auto_submit: feedForm.auto_submit,
@@ -721,6 +1072,27 @@ const batchRecognize = async () => {
   }
 }
 
+const batchRecheck = async () => {
+  const itemIds = selectedItems.value.slice(0, 50).map(item => item.item_id)
+  if (!itemIds.length) return
+  batchRecheckLoading.value = true
+  try {
+    const response = await axios.post<BatchRecheckResult>('/api/rss/items/batch-recheck', { item_ids: itemIds })
+    const result = response.data
+    const summary = '规则复查 ' + result.rechecked + '，qB 对账 ' + result.reconciled
+      + '，失败 ' + result.failed + '，跳过 ' + result.skipped
+    result.failed || result.skipped
+      ? ElMessage.warning('批量复查完成：' + summary)
+      : ElMessage.success('批量复查完成：' + summary)
+    clearItemSelection()
+    await fetchItems()
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '批量复查失败'))
+  } finally {
+    batchRecheckLoading.value = false
+  }
+}
+
 const deleteFeed = async (feed: RssFeed) => {
   try {
     await ElMessageBox.confirm(`确定删除订阅“${feed.name}”吗？已有条目会保留。`, '删除 RSS 订阅', {
@@ -740,18 +1112,41 @@ const deleteFeed = async (feed: RssFeed) => {
 const cleanupNonFreeItems = async () => {
   try {
     await ElMessageBox.confirm(
-      '只会删除已确认非免费、未提交且没有 qB Hash 的 RSS 条目，未知和已下载记录会保留。继续吗？',
-      '清理非免费 RSS 条目',
-      { type: 'warning', confirmButtonText: '清理', cancelButtonText: '取消' },
+      '此检查不会删除任何 RSS 记录，只统计已确认非免费且尚未投递的条目，并保留完整历史。继续吗？',
+      '检查非免费 RSS 记录',
+      { type: 'info', confirmButtonText: '检查并保留', cancelButtonText: '取消' },
     )
     cleanupLoading.value = true
-    const response = await axios.post<{ deleted: number; skipped: number }>('/api/rss/items/cleanup-non-free')
-    ElMessage.success(`已清理 ${response.data.deleted} 条，保留 ${response.data.skipped} 条`)
+    const response = await axios.post<{ deleted: number; retained: number; skipped: number }>('/api/rss/items/cleanup-non-free')
+    ElMessage.success(`确认非免费 ${response.data.retained} 条并保留记录，另有 ${response.data.skipped} 条跳过`)
     await fetchItems()
   } catch (error) {
-    if (error !== 'cancel' && error !== 'close') ElMessage.error(getErrorMessage(error, '清理非免费条目失败'))
+    if (error !== 'cancel' && error !== 'close') ElMessage.error(getErrorMessage(error, '检查非免费记录失败'))
   } finally {
     cleanupLoading.value = false
+  }
+}
+
+const cleanupCompletedItems = async () => {
+  try {
+    await ElMessageBox.confirm(
+      '只会删除 qB 中已完成的 RSS 任务记录，下载文件会保留。继续吗？',
+      '清理已完成 qB 任务',
+      { type: 'warning', confirmButtonText: '清理', cancelButtonText: '取消' },
+    )
+    completedCleanupLoading.value = true
+    const response = await axios.post<{ checked: number; cleaned: number; skipped: number; failed: number }>('/api/rss/items/cleanup-completed')
+    const result = response.data
+    if (result.failed) {
+      ElMessage.warning(`已清理 ${result.cleaned} 条，跳过 ${result.skipped} 条，失败 ${result.failed} 条`)
+    } else {
+      ElMessage.success(`已清理 ${result.cleaned} 条，跳过 ${result.skipped} 条`)
+    }
+    await fetchItems()
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') ElMessage.error(getErrorMessage(error, '清理已完成 qB 任务失败'))
+  } finally {
+    completedCleanupLoading.value = false
   }
 }
 
@@ -781,8 +1176,15 @@ const quickFilterTv = () => {
   fetchItems()
 }
 
+const handleMediaTypeChange = () => {
+  if (filters.category && !secondaryCategoryOptions.value.includes(filters.category)) {
+    filters.category = ''
+  }
+  applyFilters()
+}
+
 const resetFilters = () => {
-  Object.assign(filters, { feed_id: '', status: '', media_type: '', keyword: '', free_status: '' })
+  Object.assign(filters, { feed_id: '', status: '', media_type: '', category: '', keyword: '', free_status: '' })
   page.value = 1
   fetchItems()
 }
@@ -794,10 +1196,25 @@ const openDetail = async (item: RssItem) => {
   try {
     const response = await axios.get<RssItem>(`/api/rss/items/${item.item_id}`)
     selectedItem.value = response.data
+    await fetchAuditEvents(item.item_id)
   } catch (error) {
     ElMessage.error(getErrorMessage(error, '加载条目详情失败'))
   } finally {
     detailLoading.value = false
+  }
+}
+
+const fetchAuditEvents = async (itemId = selectedItem.value?.item_id) => {
+  if (!itemId) return
+  auditEventsLoading.value = true
+  try {
+    const response = await axios.get<{ events: RssAuditEvent[] }>(`/api/rss/items/${itemId}/events`)
+    auditEvents.value = response.data.events
+  } catch (error) {
+    auditEvents.value = []
+    ElMessage.error(getErrorMessage(error, '加载处理记录失败'))
+  } finally {
+    auditEventsLoading.value = false
   }
 }
 
@@ -807,6 +1224,7 @@ const refreshItemDetail = async () => {
   try {
     const response = await axios.post<RssItem>(`/api/rss/items/${selectedItem.value.item_id}/refresh-detail`)
     selectedItem.value = response.data
+    await fetchAuditEvents(response.data.item_id)
     const index = items.value.findIndex(row => row.item_id === response.data.item_id)
     if (index >= 0) items.value[index] = response.data
     ElMessage.success('站点详情已刷新')
@@ -822,6 +1240,7 @@ const retryRecognition = async (item: RssItem) => {
   try {
     const response = await axios.post<RssItem>(`/api/rss/items/${item.item_id}/recognize`)
     selectedItem.value = response.data
+    await fetchAuditEvents(response.data.item_id)
     response.data.status === 'RECOGNIZED'
       ? ElMessage.success('识别成功')
       : ElMessage.warning('识别仍未成功，请查看错误摘要')
@@ -833,11 +1252,34 @@ const retryRecognition = async (item: RssItem) => {
   }
 }
 
+const recheckItem = async (item: RssItem) => {
+  recheckLoadingId.value = item.item_id
+  try {
+    const response = await axios.post<RssItem>('/api/rss/items/' + item.item_id + '/recheck')
+    selectedItem.value = response.data
+    await fetchAuditEvents(response.data.item_id)
+    const index = items.value.findIndex(row => row.item_id === response.data.item_id)
+    if (index >= 0) items.value[index] = response.data
+    if (response.data.status === 'SUBMITTED') {
+      ElMessage.success('qB 任务已核实并关联到此条目')
+    } else if (response.data.recheck_reason) {
+      ElMessage.warning('复查完成：' + (response.data.decision_reason || '仍待确认'))
+    } else {
+      ElMessage.success('规则复查完成')
+    }
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '复查失败'))
+  } finally {
+    recheckLoadingId.value = null
+  }
+}
+
 const submitItem = async (item: RssItem) => {
   submitLoadingId.value = item.item_id
   try {
     const response = await axios.post<RssItem>(`/api/rss/items/${item.item_id}/submit`)
     selectedItem.value = response.data
+    await fetchAuditEvents(response.data.item_id)
     if (isUncertainResult(response.data)) {
       ElMessage.warning('qB 返回成功但未确认到任务；可稍后重试回查')
     } else if (response.data.status === 'SUBMIT_FAILED') {
@@ -919,10 +1361,16 @@ onUnmounted(() => {
           <RefreshCw :size="15" />刷新
         </el-button>
         <el-button :loading="cleanupLoading" @click="cleanupNonFreeItems">
-          <Trash2 :size="15" />清理非免费
+          <FileSearch :size="15" />检查非免费
+        </el-button>
+        <el-button :loading="completedCleanupLoading" @click="cleanupCompletedItems">
+          <Trash2 :size="15" />清理已完成 qB
+        </el-button>
+        <el-button @click="globalRulesVisible = true">
+          全局规则<span v-if="globalRules.enabled" class="config-dot">（已启用）</span>
         </el-button>
         <el-button @click="cleanupConfigVisible = true">
-          清理任务设置<span v-if="cleanupConfig.is_active" class="config-dot">（已启用）</span>
+          保留检查设置<span v-if="cleanupConfig.is_active" class="config-dot">（已启用）</span>
         </el-button>
         <el-button type="primary" @click="openCreate"><Plus :size="15" />新建订阅</el-button>
       </div>
@@ -947,7 +1395,10 @@ onUnmounted(() => {
 
     <section class="panel feed-panel" v-loading="feedsLoading">
       <div class="panel-heading">
-        <div><h3>订阅源</h3><span>{{ feeds.length }} 个订阅</span></div>
+        <div>
+          <h3>订阅源</h3>
+          <span>{{ feeds.length }} 个订阅 · 全局规则：{{ globalRules.enabled ? ruleSummary(globalRules) : '未启用' }}</span>
+        </div>
       </div>
       <el-empty v-if="!feedsLoading && !feeds.length" description="暂无 RSS 订阅">
         <el-button type="primary" @click="openCreate">创建第一个订阅</el-button>
@@ -997,6 +1448,12 @@ onUnmounted(() => {
             :disabled="!selectedItems.length"
             @click="batchRecognize"
           >批量识别（{{ selectedItems.length }}）</el-button>
+          <el-button
+            type="warning"
+            :loading="batchRecheckLoading"
+            :disabled="!selectedItems.length"
+            @click="batchRecheck"
+          >批量复查（{{ selectedItems.length }}）</el-button>
           <div class="filters">
           <el-select v-model="filters.feed_id" clearable placeholder="全部订阅" @change="applyFilters">
             <el-option v-for="feed in feeds" :key="feed.feed_id" :label="feed.name" :value="String(feed.feed_id)" />
@@ -1008,7 +1465,9 @@ onUnmounted(() => {
             <el-option :label="STATUS_LABELS.RECOGNITION_FAILED" value="RECOGNITION_FAILED" />
             <el-option :label="STATUS_LABELS.SUBMITTING" value="SUBMITTING" />
             <el-option :label="STATUS_LABELS.SUBMITTED" value="SUBMITTED" />
-            <el-option :label="STATUS_LABELS.SUBMIT_FAILED + ' / 结果不确定'" value="SUBMIT_FAILED" />
+            <el-option :label="STATUS_LABELS.CLEANED" value="CLEANED" />
+            <el-option :label="STATUS_LABELS.SUBMIT_FAILED" value="SUBMIT_FAILED" />
+            <el-option :label="STATUS_LABELS.SUBMISSION_UNCERTAIN" value="SUBMISSION_UNCERTAIN" />
           </el-select>
           <el-select v-model="filters.free_status" clearable placeholder="全部免费状态" @change="applyFilters">
             <el-option label="全部" value="all" />
@@ -1016,8 +1475,11 @@ onUnmounted(() => {
             <el-option label="非免费" value="not_free" />
             <el-option label="未知" value="unknown" />
           </el-select>
-          <el-select v-model="filters.media_type" clearable filterable allow-create placeholder="全部媒体类型" @change="applyFilters">
+          <el-select v-model="filters.media_type" clearable filterable placeholder="全部媒体类型" @change="handleMediaTypeChange">
             <el-option v-for="option in MEDIA_TYPE_OPTIONS" :key="option.value" :label="option.label" :value="option.value" />
+          </el-select>
+          <el-select v-model="filters.category" clearable filterable placeholder="全部二级分类" @change="applyFilters">
+            <el-option v-for="category in secondaryCategoryOptions" :key="category" :label="category" :value="category" />
           </el-select>
           <el-button :type="filters.media_type === '电视剧' ? 'primary' : 'default'" @click="quickFilterTv">仅电视剧</el-button>
           <el-input v-model="filters.keyword" clearable placeholder="搜索电视剧名称或原标题" @keyup.enter="applyFilters">
@@ -1048,6 +1510,15 @@ onUnmounted(() => {
         </el-table-column>
         <el-table-column label="处理状态" width="115">
           <template #default="{ row }"><el-tag size="small" :type="statusType(row)">{{ statusLabel(row) }}</el-tag></template>
+        </el-table-column>
+        <el-table-column label="复查状态" min-width="160">
+          <template #default="{ row }">
+            <div class="swarm-cell">
+              <strong>{{ recheckStateLabel(row) }}</strong>
+              <span v-if="row.last_rechecked_at">上次：{{ formatDate(row.last_rechecked_at) }}</span>
+              <span v-if="row.next_recheck_at">下次：{{ formatDate(row.next_recheck_at) }}</span>
+            </div>
+          </template>
         </el-table-column>
         <el-table-column label="免费状态" width="142">
           <template #default="{ row }">
@@ -1130,8 +1601,8 @@ onUnmounted(() => {
           <el-form-item label="启用状态"><el-switch v-model="feedForm.enabled" /></el-form-item>
         </div>
         <el-form-item label="RSS 地址" prop="url">
-          <el-input v-model="feedForm.url" type="password" show-password placeholder="粘贴完整 RSS 地址；凭证不会在页面回显" />
-          <div v-if="editingFeed" class="field-hint">为避免覆盖已保存的密钥，编辑时需要重新粘贴完整 RSS 地址。</div>
+          <el-input v-model="feedForm.url" type="password" show-password :placeholder="editingFeed ? '留空保持原 RSS 地址；更换地址时再粘贴完整链接' : '粘贴完整 RSS 地址；凭证不会在页面回显'" />
+          <div v-if="editingFeed" class="field-hint">编辑时留空会保留已保存的 RSS 地址；如需更换订阅，再粘贴新的完整链接。</div>
         </el-form-item>
         <div class="form-grid">
           <el-form-item label="qB 实例">
@@ -1141,7 +1612,7 @@ onUnmounted(() => {
           </el-form-item>
           <el-form-item label="保存路径" prop="save_path"><el-input v-model="feedForm.save_path" /></el-form-item>
           <el-form-item label="分类"><el-input v-model="feedForm.category" /></el-form-item>
-          <el-form-item label="标签"><el-input v-model="feedForm.tags" placeholder="多个标签用英文逗号分隔" /></el-form-item>
+          <el-form-item label="记录标签（不投递 qB）"><el-input v-model="feedForm.tags" placeholder="多个标签用英文逗号分隔" /></el-form-item>
         </div>
         <div class="rule-editor">
           <div class="rule-editor-heading">
@@ -1154,6 +1625,11 @@ onUnmounted(() => {
           <el-form-item label="媒体类型">
             <el-select v-model="feedForm.media_types" multiple clearable filterable placeholder="不限制媒体类型">
               <el-option v-for="option in MEDIA_TYPE_OPTIONS" :key="option.value" :label="option.label" :value="option.value" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="媒体分类">
+            <el-select v-model="feedForm.media_categories" multiple clearable filterable placeholder="不限制二级分类">
+              <el-option v-for="category in categoryConfig.all" :key="category" :label="category" :value="category" />
             </el-select>
           </el-form-item>
           <div class="form-grid">
@@ -1176,6 +1652,39 @@ onUnmounted(() => {
           <el-form-item label="排除版本标签">
             <el-input v-model="feedForm.exclude_tags" placeholder="例如 HQ, CAM；命中任一标签即排除" />
           </el-form-item>
+          <div class="form-grid automation-rule-grid">
+            <el-form-item label="最低做种数（严格大于）">
+              <el-input-number v-model="feedForm.min_seeders" :min="0" :precision="0" controls-position="right" placeholder="不限制" />
+            </el-form-item>
+            <el-form-item label="版本策略">
+              <el-select v-model="feedForm.version_policy" clearable>
+                <el-option label="版本不限" value="any" />
+                <el-option label="普通或 DV（排除 HQ、REMUX、60FPS、纯 HDR）" value="normal_or_dv" />
+                <el-option label="仅 DV" value="dv_only" />
+                <el-option label="仅普通版" value="normal_only" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="未知做种/版本">
+              <el-select v-model="feedForm.unknown_seeders">
+                <el-option label="待确认，不自动投递" value="hold" />
+                <el-option label="直接拒绝" value="reject" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="未知版本处理">
+              <el-select v-model="feedForm.unknown_version">
+                <el-option label="待确认，不自动投递" value="hold" />
+                <el-option label="直接拒绝" value="reject" />
+              </el-select>
+            </el-form-item>
+          </div>
+          <el-form-item label="排除短剧">
+            <el-switch v-model="feedForm.exclude_short_drama" />
+            <div class="field-hint">只根据明确的“短剧/微短剧/短剧集”标记判断，不按集数猜测。</div>
+          </el-form-item>
+          <el-form-item label="排除 MoviePilot 已订阅资源">
+            <el-switch v-model="feedForm.exclude_mp_subscribed" />
+            <div class="field-hint">按 TMDB + 季数核对 MP；已存在订阅会拦截，查询失败或信息不全时暂不自动投递。</div>
+          </el-form-item>
           <div class="match-preview"><span>匹配预览</span>{{ formRulePreview }}</div>
         </div>
         <el-form-item label="自动提交">
@@ -1192,6 +1701,24 @@ onUnmounted(() => {
           </div>
           <div class="field-hint warning-hint">开启后，免费状态未知或已过期的资源会被拦截。</div>
         </el-form-item>
+        <div v-if="feedForm.free_only" class="form-grid automation-rule-grid">
+          <el-form-item label="基础预留时间（分钟）">
+            <el-input-number v-model="feedForm.free_guard_base_minutes" :min="0" :precision="0" controls-position="right" />
+          </el-form-item>
+          <el-form-item label="每 GiB 增加时间（分钟）">
+            <el-input-number v-model="feedForm.free_guard_minutes_per_gib" :min="0" :precision="0" controls-position="right" />
+          </el-form-item>
+          <el-form-item label="到期前暂停（分钟）">
+            <el-input-number v-model="feedForm.free_pause_before_minutes" :min="0" :precision="0" controls-position="right" />
+          </el-form-item>
+          <div class="field-hint">投递所需免费时间 = 基础预留 + 种子大小（GiB）× 每 GiB 时间；未完成的 RSS 下载会在截止前暂停。设为 0 可关闭对应限制。</div>
+        </div>
+        <el-form-item label="下载完成后清理 qB 任务">
+          <div class="warning-switch">
+            <el-switch v-model="feedForm.remove_torrent_after_completion" />
+            <span>只删除 qB 任务记录，保留已下载文件</span>
+          </div>
+        </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="dialogVisible = false">取消</el-button>
@@ -1199,11 +1726,74 @@ onUnmounted(() => {
       </template>
     </el-dialog>
 
-    <el-dialog v-model="cleanupConfigVisible" title="RSS 非免费清理任务" width="min(480px, 92vw)">
+    <el-dialog v-model="globalRulesVisible" title="RSS 全局规则" width="min(620px, 94vw)">
+      <el-form label-position="top">
+        <el-form-item label="启用全局硬规则">
+          <el-switch v-model="globalRules.enabled" />
+          <div class="field-hint">启用后，所有订阅都必须满足这些条件；单个订阅只能进一步收紧，不能放宽。</div>
+        </el-form-item>
+        <div class="form-grid">
+          <el-form-item label="媒体类型">
+            <el-select v-model="globalRules.media_types" multiple clearable filterable>
+              <el-option v-for="option in MEDIA_TYPE_OPTIONS" :key="option.value" :label="option.label" :value="option.value" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="媒体分类">
+            <el-select v-model="globalRules.media_categories" multiple clearable filterable>
+              <el-option v-for="category in categoryConfig.all" :key="category" :label="category" :value="category" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="最低做种数（严格大于）">
+            <el-input-number v-model="globalRules.min_seeders" :min="0" :precision="0" controls-position="right" />
+          </el-form-item>
+          <el-form-item label="版本策略">
+            <el-select v-model="globalRules.version_policy">
+              <el-option label="版本不限" value="any" />
+              <el-option label="普通或 DV（排除 HQ、REMUX、60FPS、纯 HDR）" value="normal_or_dv" />
+              <el-option label="仅 DV" value="dv_only" />
+              <el-option label="仅普通版" value="normal_only" />
+            </el-select>
+          </el-form-item>
+        </div>
+        <el-form-item label="排除短剧">
+          <el-switch v-model="globalRules.exclude_short_drama" />
+          <div class="field-hint">单订阅不能关闭此全局限制。</div>
+        </el-form-item>
+        <el-form-item label="后续是否启用同一制作组">
+          <el-switch v-model="globalRules.same_release_group_after_first" />
+          <div class="field-hint">启用后，同剧同季同版本首次被 qB 接收的制作组将固定；DV 与普通版分别锁定。需同时启用全局硬规则。</div>
+        </el-form-item>
+        <div class="form-grid">
+          <el-form-item label="未知做种处理">
+            <el-select v-model="globalRules.unknown_seeders">
+              <el-option label="待确认，不自动投递" value="hold" />
+              <el-option label="直接拒绝" value="reject" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="未知版本处理">
+            <el-select v-model="globalRules.unknown_version">
+              <el-option label="待确认，不自动投递" value="hold" />
+              <el-option label="直接拒绝" value="reject" />
+            </el-select>
+          </el-form-item>
+        </div>
+        <el-form-item label="下载完成后清理 qB 任务">
+          <el-switch v-model="globalRules.remove_torrent_after_completion" />
+          <div class="field-hint">只删除 qB 任务记录，保留下载文件；单订阅不能关闭。</div>
+        </el-form-item>
+        <div class="match-preview"><span>当前规则</span>{{ ruleSummary(globalRules) }}</div>
+      </el-form>
+      <template #footer>
+        <el-button @click="globalRulesVisible = false">取消</el-button>
+        <el-button type="primary" :loading="globalRulesSaving" @click="saveGlobalRules">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="cleanupConfigVisible" title="RSS 非免费记录检查任务" width="min(480px, 92vw)">
       <el-form label-position="top">
         <el-form-item label="Cron 表达式">
           <el-input v-model="cleanupConfig.cron_expression" placeholder="例如 0 3 * * *（每天 03:00）" />
-          <div class="field-hint">只清理已确认非免费、未提交且没有 qB Hash 的记录；未知记录会保留。</div>
+          <div class="field-hint">只检查已确认非免费、未提交且没有 qB Hash 的记录；所有 RSS 历史都会保留。</div>
         </el-form-item>
         <el-form-item label="启用定时清理">
           <el-switch v-model="cleanupConfig.is_active" />
@@ -1221,6 +1811,13 @@ onUnmounted(() => {
         <div class="detail-actions">
           <el-tag :type="statusType(selectedItem)">{{ statusLabel(selectedItem) }}</el-tag>
           <div class="detail-action-buttons">
+            <el-button
+              v-if="selectedItem.recognition_data || isUncertainResult(selectedItem)"
+              type="warning"
+              :loading="recheckLoadingId === selectedItem.item_id"
+              :disabled="['SUBMITTED', 'SUBMITTING', 'CLEANED', 'RECOGNIZING'].includes(selectedItem.status)"
+              @click="recheckItem(selectedItem)"
+            ><RefreshCw :size="14" />{{ isUncertainResult(selectedItem) ? '核实 qB 结果' : '重新复查规则' }}</el-button>
             <el-button :loading="detailRefreshLoading" @click="refreshItemDetail">
               <RefreshCw :size="14" />刷新站点详情
             </el-button>
@@ -1292,6 +1889,30 @@ onUnmounted(() => {
           <el-descriptions-item label="qB Hash">{{ selectedItem.qb_hash || '—' }}</el-descriptions-item>
           <el-descriptions-item label="错误摘要"><span class="error-text">{{ stringify(selectedItem.last_error) }}</span></el-descriptions-item>
         </el-descriptions>
+        <div class="detail-section audit-section">
+          <div class="audit-heading">
+            <h4>处理历史</h4>
+            <el-button link :loading="auditEventsLoading" @click="fetchAuditEvents()">刷新记录</el-button>
+          </div>
+          <el-empty v-if="!auditEventsLoading && !auditEvents.length" description="暂没有处理记录" :image-size="64" />
+          <el-timeline v-else>
+            <el-timeline-item
+              v-for="event in auditEvents"
+              :key="event.event_id"
+              :timestamp="formatDate(event.created_at)"
+              placement="top"
+            >
+              <div class="audit-event-title">{{ auditEventLabel(event.event_type) }}</div>
+              <div v-if="event.from_status || event.to_status" class="audit-event-status">
+                {{ auditStatusLabel(event.from_status) }} → {{ auditStatusLabel(event.to_status) }}
+              </div>
+              <div v-if="event.reason" class="audit-event-reason">{{ event.reason }}</div>
+              <div v-if="auditDetailsSummary(event.details)" class="audit-event-details">
+                {{ auditDetailsSummary(event.details) }}
+              </div>
+            </el-timeline-item>
+          </el-timeline>
+        </div>
         <div class="detail-section">
           <h4>原始 RSS 字段（已遮罩）</h4>
           <pre>{{ safeStringify(selectedItem.raw_data) }}</pre>
@@ -1363,6 +1984,10 @@ h2 { font-size: 17px; color: #fff; }
 .detail-action-buttons :deep(.el-button) svg { margin-right: 5px; }
 .detail-section { margin-top: 18px; }
 .detail-section h4 { margin-bottom: 8px; color: #cbd5e1; }
+.audit-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.audit-event-title { color: #e2e8f0; font-weight: 600; }
+.audit-event-status, .audit-event-details { margin-top: 4px; color: #94a3b8; font-size: 12px; }
+.audit-event-reason { margin-top: 4px; color: #cbd5e1; white-space: pre-wrap; }
 pre { overflow: auto; max-height: 320px; margin: 0; padding: 13px; border: 1px solid rgba(148,163,184,.12); border-radius: 9px; background: #020617; color: #94a3b8; font: 12px/1.65 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 :deep(.el-dialog), :deep(.el-drawer) { --el-dialog-bg-color: #0f172a; --el-drawer-bg-color: #0f172a; color: #cbd5e1; }
 :deep(.el-dialog__title), :deep(.el-drawer__title), :deep(.el-form-item__label), :deep(.el-descriptions__label) { color: #e2e8f0 !important; }

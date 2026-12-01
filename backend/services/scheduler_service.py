@@ -433,7 +433,7 @@ def update_job(task: ScheduledTask) -> None:
 
 
 def sync_rss_cleanup_job() -> None:
-    """Register or remove the optional RSS non-free cleanup job."""
+    """Register or remove the optional RSS non-free retention audit job."""
     from config.settings import load_config
     from croniter import croniter
 
@@ -445,7 +445,7 @@ def sync_rss_cleanup_job() -> None:
     cfg = load_config().get("rss_cleanup_job", {}) or {}
     cron_expression = str(cfg.get("cron_expression") or "")
     if not cfg.get("is_active") or not croniter.is_valid(cron_expression):
-        logger.info("[Scheduler] RSS 非免费清理未启用")
+        logger.info("[Scheduler] RSS 非免费记录保留检查未启用")
         return
     scheduler.add_job(
         _rss_cleanup_job,
@@ -456,11 +456,11 @@ def sync_rss_cleanup_job() -> None:
         coalesce=True,
         misfire_grace_time=60,
     )
-    logger.info("[Scheduler] 已注册 RSS 非免费清理 cron='%s'", cron_expression)
+    logger.info("[Scheduler] 已注册 RSS 非免费记录保留检查 cron='%s'", cron_expression)
 
 
 async def _rss_cleanup_job():
-    """Cron entrypoint for safe RSS non-free record cleanup."""
+    """Cron entrypoint for reviewing and retaining non-free RSS records."""
     import asyncio
     from services.rss_service import cleanup_non_free_items
 
@@ -468,10 +468,46 @@ async def _rss_cleanup_job():
         db = _get_db()
         try:
             result = cleanup_non_free_items(db)
-            logger.info("[Scheduler] RSS 非免费清理完成: %s", result)
+            logger.info("[Scheduler] RSS 非免费记录保留检查完成: %s", result)
         except Exception:
             db.rollback()
-            logger.exception("[Scheduler] RSS 非免费清理失败")
+            logger.exception("[Scheduler] RSS 非免费记录保留检查失败")
+        finally:
+            db.close()
+
+    await asyncio.to_thread(_run)
+
+
+async def _rss_completed_cleanup_job():
+    """Remove completed qB task records while retaining downloaded files."""
+    import asyncio
+    from services.rss_download_cleanup_service import cleanup_completed_rss_downloads
+
+    def _run():
+        db = _get_db()
+        try:
+            result = cleanup_completed_rss_downloads(db)
+            logger.info("[Scheduler] RSS qB 完成任务清理完成: %s", result)
+        except Exception:
+            db.rollback()
+            logger.exception("[Scheduler] RSS qB 完成任务清理失败")
+        finally:
+            db.close()
+
+    await asyncio.to_thread(_run)
+
+
+async def _rss_free_deadline_pause_job():
+    """Stop incomplete RSS downloads shortly before freeleech expires."""
+    import asyncio
+    from services.rss_free_deadline_service import pause_expiring_rss_downloads
+
+    def _run():
+        db = _get_db()
+        try:
+            result = pause_expiring_rss_downloads(db)
+            if result["paused"] or result["failed"] or result["unmatched"]:
+                logger.info("[Scheduler] RSS 免费截止保护: %s", result)
         finally:
             db.close()
 
@@ -531,9 +567,39 @@ def load_all_tasks() -> None:
         logger.error("[Scheduler] 注册 RSS 全量轮询失败: %s", e)
 
     try:
+        scheduler.add_job(
+            _rss_completed_cleanup_job,
+            trigger="interval",
+            seconds=60,
+            id="rss_completed_cleanup",
+            replace_existing=True,
+            max_instances=1,
+            coalesce=True,
+            misfire_grace_time=60,
+        )
+        logger.info("[Scheduler] 已注册 RSS qB 完成任务清理 (interval=60s)")
+    except Exception as e:
+        logger.error("[Scheduler] 注册 RSS qB 完成任务清理失败: %s", e)
+
+    try:
+        scheduler.add_job(
+            _rss_free_deadline_pause_job,
+            trigger="interval",
+            seconds=60,
+            id="rss_free_deadline_pause",
+            replace_existing=True,
+            max_instances=1,
+            coalesce=True,
+            misfire_grace_time=60,
+        )
+        logger.info("[Scheduler] 已注册 RSS 免费截止保护 (interval=60s)")
+    except Exception as e:
+        logger.error("[Scheduler] 注册 RSS 免费截止保护失败: %s", e)
+
+    try:
         sync_rss_cleanup_job()
     except Exception as e:
-        logger.error("[Scheduler] 注册 RSS 非免费清理失败: %s", e)
+        logger.error("[Scheduler] 注册 RSS 非免费记录保留检查失败: %s", e)
 
 
 async def _season_delete_timeout_job():

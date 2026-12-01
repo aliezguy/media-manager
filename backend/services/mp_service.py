@@ -5,6 +5,10 @@ import json
 import asyncio
 import re
 import time
+import base64
+import hashlib
+import os
+from datetime import datetime
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
@@ -19,6 +23,143 @@ logger = logging.getLogger(__name__)
 
 _MP_SITE_CACHE_TTL = 25 * 60
 _mp_site_credentials_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+_MP_SUBSCRIPTION_CACHE_TTL = 5 * 60
+_mp_subscription_cache: dict[tuple[int, int | None], tuple[float, dict[str, Any]]] = {}
+
+
+def _cookie_cache_fernet():
+    """Return the Fernet cipher used for persisted site Cookies."""
+    try:
+        from cryptography.fernet import Fernet
+    except ImportError:
+        logger.error("[MP Cookie] cryptography 未安装，无法使用持久 Cookie 缓存")
+        return None
+    cfg = load_config()
+    secret = (
+        os.environ.get("RSS_COOKIE_ENCRYPTION_KEY")
+        or cfg.get("rss_cookie_encryption_key")
+        or ":".join(
+            str(cfg.get(key) or "")
+            for key in ("mp_host", "mp_username", "db_password")
+        )
+    ).strip()
+    if not secret:
+        return None
+    key = base64.urlsafe_b64encode(hashlib.sha256(secret.encode("utf-8")).digest())
+    return Fernet(key)
+
+
+def _encrypt_site_cookie(cookie: str) -> str | None:
+    cipher = _cookie_cache_fernet()
+    if cipher is None:
+        return None
+    return cipher.encrypt(cookie.encode("utf-8")).decode("ascii")
+
+
+def _decrypt_site_cookie(value: str) -> str | None:
+    cipher = _cookie_cache_fernet()
+    if cipher is None:
+        return None
+    try:
+        return cipher.decrypt(value.encode("ascii")).decode("utf-8")
+    except Exception:
+        logger.warning("[MP Cookie] 持久缓存解密失败，忽略该缓存")
+        return None
+
+
+def _load_persisted_site_credentials(domain: str) -> dict[str, Any] | None:
+    """Load a valid encrypted Cookie from the database, without logging secrets."""
+    try:
+        from models import MpSiteCookieCache
+
+        db = SessionLocal()
+        try:
+            record = (
+                db.query(MpSiteCookieCache)
+                .filter(
+                    MpSiteCookieCache.domain == domain,
+                    MpSiteCookieCache.is_valid.is_(True),
+                )
+                .first()
+            )
+            if record is None:
+                return None
+            cookie = _decrypt_site_cookie(record.encrypted_cookie)
+            if not cookie:
+                return None
+            return {
+                "site_id": record.site_id,
+                "domain": record.domain,
+                "cookie": cookie,
+                "ua": record.user_agent or "",
+            }
+        finally:
+            db.close()
+    except Exception as exc:
+        logger.debug("[MP Cookie] 读取持久缓存失败 | domain=%s error=%s", domain, exc)
+        return None
+
+
+def _save_persisted_site_credentials(credentials: dict[str, Any]) -> None:
+    """Upsert encrypted site credentials into the persistent cache."""
+    encrypted = _encrypt_site_cookie(str(credentials.get("cookie") or ""))
+    domain = str(credentials.get("domain") or "").strip().casefold()
+    if not encrypted or not domain:
+        return
+    try:
+        from models import MpSiteCookieCache
+
+        db = SessionLocal()
+        try:
+            record = (
+                db.query(MpSiteCookieCache)
+                .filter(MpSiteCookieCache.domain == domain)
+                .first()
+            )
+            now = datetime.now()
+            if record is None:
+                record = MpSiteCookieCache(domain=domain)
+                db.add(record)
+            record.site_id = str(credentials.get("site_id") or "") or None
+            record.encrypted_cookie = encrypted
+            record.user_agent = str(credentials.get("ua") or "")
+            record.fetched_at = now
+            record.last_verified_at = now
+            record.is_valid = True
+            record.failure_reason = None
+            record.updated_at = now
+            db.commit()
+        finally:
+            db.close()
+    except Exception as exc:
+        logger.warning("[MP Cookie] 保存持久缓存失败 | domain=%s error=%s", domain, exc)
+
+
+def invalidate_mp_site_cookie(detail_url: str, reason: str) -> None:
+    """Mark the persistent Cookie for a detail URL invalid."""
+    domain = _site_hostname(detail_url)
+    if not domain:
+        return
+    _mp_site_credentials_cache.pop(domain, None)
+    try:
+        from models import MpSiteCookieCache
+
+        db = SessionLocal()
+        try:
+            record = (
+                db.query(MpSiteCookieCache)
+                .filter(MpSiteCookieCache.domain == domain)
+                .first()
+            )
+            if record is not None:
+                record.is_valid = False
+                record.failure_reason = str(reason or "invalid")[:255]
+                record.updated_at = datetime.now()
+                db.commit()
+        finally:
+            db.close()
+    except Exception as exc:
+        logger.debug("[MP Cookie] 标记缓存失效失败 | domain=%s error=%s", domain, exc)
 
 # ===========================
 # 1. 基础 MP API 交互
@@ -206,7 +347,7 @@ def get_mp_site_credentials(
     detail_url: str,
     force_refresh: bool = False,
 ) -> dict[str, Any] | None:
-    """Return in-memory Cookie/UA for the MoviePilot site matching a detail URL."""
+    """Return cached or MoviePilot-provided Cookie/UA for a detail URL."""
     detail_host = _site_hostname(detail_url)
     if not detail_host:
         return None
@@ -216,6 +357,12 @@ def get_mp_site_credentials(
         if time.monotonic() - cached_at < _MP_SITE_CACHE_TTL:
             return dict(credentials)
         _mp_site_credentials_cache.pop(detail_host, None)
+    if not force_refresh:
+        persisted = _load_persisted_site_credentials(detail_host)
+        if persisted:
+            _mp_site_credentials_cache[detail_host] = (time.monotonic(), persisted)
+            logger.info("[MP Cookie] 使用持久缓存 | domain=%s", detail_host)
+            return dict(persisted)
     cfg = load_config()
     host = cfg.get("mp_host", "").rstrip("/")
     token = _coerce_mp_token_result(get_mp_token()).token
@@ -247,6 +394,8 @@ def get_mp_site_credentials(
                     "ua": str(site.get("ua") or "").strip(),
                 }
                 _mp_site_credentials_cache[detail_host] = (time.monotonic(), credentials)
+                _save_persisted_site_credentials(credentials)
+                logger.info("[MP Cookie] 已更新持久缓存 | domain=%s", detail_host)
                 return dict(credentials)
         except (requests.RequestException, TypeError, ValueError):
             continue
@@ -422,6 +571,162 @@ def _is_matching_wash_subscription(item: dict, tmdb_id: Any, season: Any) -> boo
         and _as_int(item.get("best_version")) == 1
         and _as_int(item.get("best_version_full")) == 1
     )
+
+
+def _subscription_value(item: dict[str, Any], *keys: str) -> Any:
+    for key in keys:
+        if key in item and item.get(key) is not None:
+            return item.get(key)
+    for nested_key in ("media_info", "media", "meta_info"):
+        nested = item.get(nested_key)
+        if isinstance(nested, dict):
+            for key in keys:
+                if key in nested and nested.get(key) is not None:
+                    return nested.get(key)
+    return None
+
+
+def _is_matching_mp_subscription(
+    item: dict[str, Any], tmdb_id: Any, season: Any
+) -> bool:
+    normalized_tmdb = _as_int(tmdb_id)
+    candidate_tmdb = _as_int(
+        _subscription_value(item, "tmdbid", "tmdb_id", "tmdbId")
+    )
+    if candidate_tmdb is None:
+        media_source = str(
+            _subscription_value(item, "media_source", "source") or ""
+        ).strip().casefold()
+        candidate_media_id = _as_int(
+            _subscription_value(item, "media_id", "mediaid")
+        )
+        if (
+            media_source not in {"themoviedb", "tmdb"}
+            or candidate_media_id != normalized_tmdb
+        ):
+            return False
+    elif candidate_tmdb != normalized_tmdb:
+        return False
+    normalized_season = _as_int(season)
+    if normalized_season is None:
+        return True
+    return (
+        _as_int(_subscription_value(item, "season", "season_number"))
+        == normalized_season
+    )
+
+
+def clear_mp_subscription_cache() -> None:
+    """Clear the short-lived RSS subscription lookup cache."""
+    _mp_subscription_cache.clear()
+
+
+def check_mp_subscription(tmdb_id: Any, season: Any = None) -> dict[str, Any]:
+    """Check whether MoviePilot already has a matching media subscription."""
+    normalized_tmdb = _as_int(tmdb_id)
+    normalized_season = _as_int(season)
+    if normalized_tmdb is None:
+        return {
+            "status": "unknown",
+            "subscription_id": None,
+            "reason": "缺少有效 TMDB ID",
+        }
+
+    cache_key = (normalized_tmdb, normalized_season)
+    cached = _mp_subscription_cache.get(cache_key)
+    if cached and time.monotonic() - cached[0] < _MP_SUBSCRIPTION_CACHE_TTL:
+        return dict(cached[1])
+    _mp_subscription_cache.pop(cache_key, None)
+
+    cfg = load_config()
+    host = str(cfg.get("mp_host") or "").rstrip("/")
+    if not host:
+        result = {
+            "status": "unknown",
+            "subscription_id": None,
+            "reason": "MoviePilot Host 未配置",
+        }
+        _mp_subscription_cache[cache_key] = (time.monotonic(), result)
+        return dict(result)
+
+    auth_result = _coerce_mp_token_result(get_mp_token())
+    token = auth_result.token
+    if not token:
+        result = {
+            "status": "unknown",
+            "subscription_id": None,
+            "reason": f"MoviePilot 认证失败：{auth_result.error_code or 'token_missing'}",
+        }
+        _mp_subscription_cache[cache_key] = (time.monotonic(), result)
+        return dict(result)
+
+    headers = {"Authorization": f"Bearer {token}"}
+    scoped_params = {"media_source": "themoviedb"}
+    if normalized_season is not None:
+        scoped_params["season"] = normalized_season
+    attempts = (
+        (f"{host}/api/v1/subscribe/media/{normalized_tmdb}", scoped_params),
+        (f"{host}/api/v1/subscribe/", {"page": 1, "size": 1000}),
+    )
+    errors: list[str] = []
+    successful_payload = False
+    for url, params in attempts:
+        try:
+            response = requests.get(url, headers=headers, params=params, timeout=10)
+        except requests.RequestException as exc:
+            errors.append(f"{type(exc).__name__}: {exc}")
+            continue
+        if not 200 <= response.status_code < 300:
+            errors.append(
+                f"GET HTTP {response.status_code}: {_sanitize_response_body(response.text)}"
+            )
+            continue
+        try:
+            payload = response.json()
+        except (TypeError, ValueError) as exc:
+            errors.append(f"GET JSON {type(exc).__name__}: {exc}")
+            continue
+        successful_payload = True
+        for item in _subscription_candidates(payload):
+            if not _is_matching_mp_subscription(
+                item, normalized_tmdb, normalized_season
+            ):
+                continue
+            result = {
+                "status": "subscribed",
+                "subscription_id": _as_int(item.get("id")),
+                "reason": "MoviePilot 已存在相同媒体订阅",
+            }
+            _mp_subscription_cache[cache_key] = (time.monotonic(), result)
+            logger.info(
+                "[MP订阅检查] 已存在订阅 | tmdb=%s season=%s subscription_id=%s",
+                normalized_tmdb,
+                normalized_season if normalized_season is not None else "-",
+                result["subscription_id"] or "-",
+            )
+            return dict(result)
+
+    if successful_payload:
+        result = {
+            "status": "not_subscribed",
+            "subscription_id": None,
+            "reason": "MoviePilot 未找到匹配订阅",
+        }
+    else:
+        result = {
+            "status": "unknown",
+            "subscription_id": None,
+            "reason": "; ".join(errors) or "MoviePilot 订阅查询失败",
+        }
+    _mp_subscription_cache[cache_key] = (time.monotonic(), result)
+    logger.info(
+        "[MP订阅检查] tmdb=%s season=%s status=%s reason=%s",
+        normalized_tmdb,
+        normalized_season if normalized_season is not None else "-",
+        result["status"],
+        _sanitize_response_body(result["reason"]),
+    )
+    return dict(result)
 
 
 def _lookup_wash_subscription(
@@ -1016,7 +1321,11 @@ def normalize_mp_recognition(payload: object, torrent_name: str) -> dict | None:
         )
         return None
 
-    year = _recognition_int(media.get("year"))
+    year = None
+    for source in reversed(sources):
+        year = _recognition_int(source.get("year"))
+        if year is not None:
+            break
     season = None
     for season_key in ("begin_season", "season", "season_number"):
         candidate = _recognition_int(media.get(season_key))

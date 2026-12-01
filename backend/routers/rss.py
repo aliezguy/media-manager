@@ -16,6 +16,7 @@ from database import get_db
 from models import RssFeed, RssItem
 from services.mp_service import recognize_torrent_with_mp
 from services.rss_filter_service import (
+    normalize_global_rules,
     normalize_filter_rules,
 )
 from services.rss_service import (
@@ -33,9 +34,20 @@ from services.rss_service import (
     recognize_item as recognize_rss_item,
     redact_url,
     require_free_item,
+    _is_due_dynamic_recheck,
+    _reject_expired_free_approval,
+    _requeue_stale_recognitions,
+    _should_process_existing_item,
+    reconcile_uncertain_submission,
+    recheck_rss_item,
     submit_item,
     video_size_for_item,
     upsert_entries,
+)
+from services.rss_audit_service import (
+    list_rss_item_events,
+    record_rss_item_event,
+    sanitize_rss_audit_value,
 )
 
 
@@ -48,6 +60,9 @@ _SECRET_KEYS = {
     "token",
     "accesstoken",
     "password",
+    "cookie",
+    "setcookie",
+    "rsscookieencryptionkey",
     "apikey",
     "authorization",
 }
@@ -69,7 +84,7 @@ def _safe_text(value: str) -> str:
 
 class FeedPayload(BaseModel):
     name: str
-    url: str
+    url: str | None = None
     save_path: str
     qb_config_id: str | None = None
     category: str | None = None
@@ -77,6 +92,28 @@ class FeedPayload(BaseModel):
     filter_rules: Any = None
     enabled: bool = True
     auto_submit: StrictBool = False
+
+
+class GlobalRssRulesPayload(BaseModel):
+    enabled: StrictBool = False
+    media_types: list[str] = Field(default_factory=list)
+    media_categories: list[str] = Field(default_factory=list)
+    include_keywords: list[str] = Field(default_factory=list)
+    exclude_keywords: list[str] = Field(default_factory=list)
+    years: list[str] = Field(default_factory=list)
+    resolutions: list[str] = Field(default_factory=list)
+    required_tags: list[str] = Field(default_factory=list)
+    exclude_tags: list[str] = Field(default_factory=list)
+    free_only: StrictBool = False
+    mode: Literal["manual", "auto"] = "manual"
+    min_seeders: int | None = Field(default=None, ge=0)
+    exclude_short_drama: StrictBool = False
+    exclude_mp_subscribed: StrictBool = False
+    version_policy: Literal["any", "normal_or_dv", "dv_only", "normal_only"] = "any"
+    unknown_seeders: Literal["hold", "reject"] = "hold"
+    unknown_version: Literal["hold", "reject"] = "hold"
+    remove_torrent_after_completion: StrictBool = False
+    same_release_group_after_first: StrictBool = False
 
 
 class DecisionPayload(BaseModel):
@@ -93,6 +130,10 @@ class BatchRecognizePayload(BaseModel):
         if len(set(value)) != len(value):
             raise ValueError("item_ids must be unique")
         return value
+
+
+class BatchRecheckPayload(BatchRecognizePayload):
+    pass
 
 
 def _safe_value(value: Any) -> Any:
@@ -187,21 +228,40 @@ def _item_dict(item: RssItem) -> dict[str, Any]:
         "qb_hash": item.qb_hash,
         "submitted_at": item.submitted_at,
         "last_error": _stored_error(item.last_error),
+        "tmdb_id": item.tmdb_id,
+        "season_number": item.season_number,
+        "episode_numbers": item.episode_numbers,
+        "recheck_reason": item.recheck_reason,
+        "next_recheck_at": item.next_recheck_at,
+        "last_rechecked_at": item.last_rechecked_at,
         "created_at": item.created_at,
         "updated_at": item.updated_at,
     }
 
 
-_TV_MEDIA_TYPES = {"电视剧", "电视", "剧集", "tv", "series", "show"}
+_MEDIA_TYPE_GROUPS = {
+    "电视剧": {"电视剧", "电视", "剧集", "tv", "series", "show"},
+    "电影": {"电影", "movie"},
+    "综艺": {"综艺", "variety", "show_variety"},
+    "纪录片": {"纪录片", "documentary", "doc"},
+    "动漫": {"动漫", "动画", "anime"},
+}
 
 
 def _matches_media_type(item: RssItem, requested: str) -> bool:
     recognition = item.recognition_data if isinstance(item.recognition_data, dict) else {}
     actual = str(recognition.get("media_type") or "").strip().casefold()
     wanted = str(requested or "").strip().casefold()
-    if wanted == "电视剧":
-        return actual in {value.casefold() for value in _TV_MEDIA_TYPES}
+    group = _MEDIA_TYPE_GROUPS.get(wanted)
+    if group:
+        return actual in {value.casefold() for value in group}
     return actual == wanted
+
+
+def _matches_category(item: RssItem, requested: str) -> bool:
+    recognition = item.recognition_data if isinstance(item.recognition_data, dict) else {}
+    actual = str(recognition.get("category") or "").strip().casefold()
+    return actual == str(requested or "").strip().casefold()
 
 
 def _matches_keyword(item: RssItem, keyword: str) -> bool:
@@ -219,9 +279,13 @@ def _matches_keyword(item: RssItem, keyword: str) -> bool:
     return any(needle in str(value).casefold() for value in values if value)
 
 
-def _validated_feed_values(payload: FeedPayload) -> dict[str, Any]:
+def _validated_feed_values(
+    payload: FeedPayload,
+    *,
+    existing_url: str | None = None,
+) -> dict[str, Any]:
     name = payload.name.strip()
-    url = payload.url.strip()
+    url = (payload.url or "").strip() or (existing_url or "").strip()
     save_path = payload.save_path.strip()
     if not name or not url or not save_path:
         raise HTTPException(
@@ -253,14 +317,35 @@ def _validated_feed_values(payload: FeedPayload) -> dict[str, Any]:
 
 
 def _recognize_item(
-    db: Session, item: RssItem, rules: Any = None
+    db: Session,
+    item: RssItem,
+    rules: Any = None,
+    global_rules: Any = None,
 ) -> tuple[bool, dict[str, Any] | None]:
+    if global_rules is None:
+        global_rules = normalize_global_rules(
+            load_config().get("rss_global_rules", {})
+        )
     return recognize_rss_item(
         db,
         item,
         rules,
+        global_rules=global_rules,
         recognizer=recognize_torrent_with_mp,
     )
+
+
+@router.get("/rss/automation/config")
+def get_rss_automation_config():
+    return normalize_global_rules(load_config().get("rss_global_rules", {}))
+
+
+@router.put("/rss/automation/config")
+def update_rss_automation_config(payload: GlobalRssRulesPayload):
+    config = load_config()
+    normalized = normalize_global_rules(payload.model_dump())
+    save_config({"rss_global_rules": normalized})
+    return normalized
 
 
 @router.get("/rss/feeds")
@@ -283,7 +368,7 @@ def update_feed(feed_id: int, payload: FeedPayload, db: Session = Depends(get_db
     feed = db.get(RssFeed, feed_id)
     if feed is None:
         raise HTTPException(status_code=404, detail="RSS feed not found")
-    for key, value in _validated_feed_values(payload).items():
+    for key, value in _validated_feed_values(payload, existing_url=feed.url).items():
         setattr(feed, key, value)
     db.commit()
     db.refresh(feed)
@@ -315,20 +400,22 @@ def _poll_feed_route(feed_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="RSS feed not found")
 
     fetched = fetch_feed(feed, db)
+    global_rules = normalize_global_rules(
+        load_config().get("rss_global_rules", {})
+    )
     existing_ids = {
         row_id
         for (row_id,) in db.query(RssItem.id).filter(RssItem.feed_id == feed.id).all()
     }
     items = upsert_entries(db, feed, fetched.entries)
     db.commit()
+    requeued_recognition_ids = _requeue_stale_recognitions(db, feed.id)
     all_items = (
         db.query(RssItem)
         .filter(RssItem.feed_id == feed.id)
         .order_by(RssItem.id.desc())
         .all()
     )
-    for persisted_item in all_items:
-        enrich_item_with_detail(db, persisted_item)
     new_items = {
         item.id: item
         for item in items
@@ -344,21 +431,68 @@ def _poll_feed_route(feed_id: int, db: Session = Depends(get_db)):
     ]
     if feed.last_error:
         errors.append(_error_summary(feed.id, None, feed.last_error))
+    errors.extend(_error_summary(feed.id, None, warning) for warning in fetched.warnings)
     for error in errors:
         _log_error(error, "RSS poll issue")
 
-    for item in new_items.values():
-        success, error = _recognize_item(db, item, feed.filter_rules)
+    auto_submit_enabled = (
+        feed.auto_submit and normalize_filter_rules(feed.filter_rules)["mode"] == "auto"
+    )
+    process_items = list(new_items.values()) + [
+        item for item in all_items if item.id not in new_items
+    ]
+    for item in process_items:
+        is_new = item.id in new_items
+        is_requeued = item.id in requeued_recognition_ids
+        due_recheck = not is_new and _is_due_dynamic_recheck(item)
+        needs_recognition = is_new or is_requeued
+        error = None
+        if is_new or is_requeued:
+            if item.status in {"RECOGNIZING", "SUBMITTING", "SUBMITTED", "CLEANED"}:
+                continue
+            enrich_item_with_detail(db, item)
+            success, error = _recognize_item(
+                db,
+                item,
+                feed.filter_rules,
+                global_rules=global_rules,
+            )
+            if success:
+                db.refresh(item)
+        elif not _should_process_existing_item(item):
+            continue
+        elif due_recheck:
+            recheck_rss_item(db, item)
+            db.refresh(item)
+            success = True
+        elif (
+            auto_submit_enabled
+            and item.decision == "pending"
+            and not item.recognition_data
+        ):
+            needs_recognition = True
+            enrich_item_with_detail(db, item)
+            success, error = _recognize_item(
+                db,
+                item,
+                feed.filter_rules,
+                global_rules=global_rules,
+            )
+            if success:
+                db.refresh(item)
+        elif auto_submit_enabled and item.decision == "approve":
+            success = True
+        else:
+            continue
         if success:
-            recognized += 1
-            if (
-                feed.auto_submit
-                and normalize_filter_rules(feed.filter_rules)["mode"] == "auto"
-                and item.decision == "approve"
-            ):
+            if needs_recognition:
+                recognized += 1
+            if auto_submit_enabled and item.decision == "approve":
                 try:
                     if normalize_filter_rules(feed.filter_rules)["free_only"]:
-                        require_free_item(item)
+                        if _reject_expired_free_approval(db, item):
+                            continue
+                        require_free_item(item, rules=feed.filter_rules)
                     submitted = submit_item(db, item, feed)
                     if submitted.status == "SUBMIT_FAILED":
                         submit_error = _error_summary(
@@ -370,10 +504,15 @@ def _poll_feed_route(feed_id: int, db: Session = Depends(get_db)):
                     submit_error = _error_summary(feed.id, item.id, exc)
                     errors.append(submit_error)
                     _log_error(submit_error, "RSS auto-submit skipped")
-        else:
+            elif auto_submit_enabled:
+                blocked_error = _error_summary(
+                    feed.id, item.id, item.decision_reason or "规则未批准投递"
+                )
+                errors.append(blocked_error)
+                _log_error(blocked_error, "RSS auto-submit blocked by rule")
+        elif error:
             recognition_failed += 1
-            if error:
-                errors.append(error)
+            errors.append(error)
 
     return {
         "feed_id": feed.id,
@@ -382,6 +521,7 @@ def _poll_feed_route(feed_id: int, db: Session = Depends(get_db)):
         "recognized": recognized,
         "recognition_failed": recognition_failed,
         "skipped": len(fetched.skipped),
+        "warnings": fetched.warnings,
         "errors": errors,
     }
 
@@ -391,6 +531,7 @@ def list_items(
     feed_id: int | None = None,
     status: str | None = None,
     media_type: str | None = None,
+    category: str | None = None,
     free_status: Literal["all", "free", "not_free", "unknown"] | None = None,
     keyword: str | None = None,
     page: int = Query(default=1, ge=1),
@@ -407,6 +548,8 @@ def list_items(
         items = [item for item in items if _matches_keyword(item, keyword.strip())]
     if media_type:
         items = [item for item in items if _matches_media_type(item, media_type)]
+    if category:
+        items = [item for item in items if _matches_category(item, category)]
     if free_status and free_status != "all":
         items = [
             item
@@ -429,8 +572,18 @@ def cleanup_non_free_rss_items(
     feed_id: int | None = None,
     db: Session = Depends(get_db),
 ):
-    """手动删除未投递且已确认非免费的 RSS 条目。"""
+    """检查并保留非免费 RSS 历史记录；兼容旧版清理入口。"""
     return cleanup_non_free_items(db, feed_id=feed_id)
+
+
+@router.post("/rss/items/cleanup-completed")
+def cleanup_completed_rss_items(
+    feed_id: int | None = Query(default=None),
+    db: Session = Depends(get_db),
+):
+    from services.rss_download_cleanup_service import cleanup_completed_rss_downloads
+
+    return cleanup_completed_rss_downloads(db, feed_id=feed_id)
 
 
 @router.get("/rss/cleanup/config")
@@ -474,6 +627,27 @@ def get_item(item_id: int, db: Session = Depends(get_db)):
     return _item_dict(item)
 
 
+@router.get("/rss/items/{item_id}/events")
+def get_item_events(item_id: int, db: Session = Depends(get_db)):
+    if db.get(RssItem, item_id) is None:
+        raise HTTPException(status_code=404, detail="RSS 条目不存在")
+    events = list_rss_item_events(db, item_id)
+    return {
+        "events": [
+            {
+                "event_id": event.id,
+                "event_type": event.event_type,
+                "from_status": event.from_status,
+                "to_status": event.to_status,
+                "reason": sanitize_rss_audit_value(event.reason),
+                "details": sanitize_rss_audit_value(event.details),
+                "created_at": event.created_at,
+            }
+            for event in events
+        ]
+    }
+
+
 @router.post("/rss/items/{item_id}/refresh-detail")
 def refresh_item_detail(item_id: int, db: Session = Depends(get_db)):
     item = db.get(RssItem, item_id)
@@ -496,6 +670,106 @@ def recognize_item(item_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=409, detail=_safe_error(exc)) from exc
     refreshed = db.get(RssItem, item_id)
     return _item_dict(refreshed)
+
+
+@router.post("/rss/items/{item_id}/recheck")
+def recheck_item(item_id: int, db: Session = Depends(get_db)):
+    item = db.get(RssItem, item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="RSS 条目不存在")
+    try:
+        if item.status == "SUBMISSION_UNCERTAIN":
+            refreshed = reconcile_uncertain_submission(db, item)
+        else:
+            refreshed = recheck_rss_item(db, item)
+    except RecognitionConflict as exc:
+        raise HTTPException(status_code=409, detail=_safe_error(exc)) from exc
+    except SubmissionConflict as exc:
+        raise HTTPException(status_code=409, detail=_safe_error(exc)) from exc
+    except SubmissionValidationError as exc:
+        raise HTTPException(status_code=400, detail=_safe_error(exc)) from exc
+    return _item_dict(refreshed)
+
+
+@router.post("/rss/items/batch-recheck")
+def batch_recheck_items(
+    payload: BatchRecheckPayload,
+    db: Session = Depends(get_db),
+):
+    requested_ids = list(dict.fromkeys(payload.item_ids))
+    items = {
+        item.id: item
+        for item in db.query(RssItem)
+        .filter(RssItem.id.in_(requested_ids))
+        .all()
+    }
+    results: list[dict[str, Any]] = []
+    rechecked = 0
+    reconciled = 0
+    failed = 0
+    skipped = 0
+
+    for item_id in requested_ids:
+        item = items.get(item_id)
+        if item is None:
+            skipped += 1
+            results.append({"item_id": item_id, "status": "skipped", "reason": "not_found"})
+            continue
+        try:
+            if item.status == "SUBMISSION_UNCERTAIN":
+                refreshed = reconcile_uncertain_submission(db, item)
+                if refreshed.status == "SUBMITTED":
+                    reconciled += 1
+                    results.append({"item_id": item_id, "status": "reconciled"})
+                else:
+                    failed += 1
+                    results.append(
+                        {
+                            "item_id": item_id,
+                            "status": "failed",
+                            "error": _safe_error(refreshed.last_error),
+                        }
+                    )
+                continue
+            if item.status in {"RECOGNIZING", "SUBMITTING", "SUBMITTED", "CLEANED"} or item.qb_hash:
+                skipped += 1
+                results.append(
+                    {
+                        "item_id": item_id,
+                        "status": "skipped",
+                        "reason": str(item.status or "submitted").lower(),
+                    }
+                )
+                continue
+            if not isinstance(item.recognition_data, dict) or not item.recognition_data:
+                skipped += 1
+                results.append(
+                    {"item_id": item_id, "status": "skipped", "reason": "not_recognized"}
+                )
+                continue
+            recheck_rss_item(db, item)
+            rechecked += 1
+            results.append({"item_id": item_id, "status": "rechecked"})
+        except (RecognitionConflict, SubmissionConflict) as exc:
+            db.rollback()
+            skipped += 1
+            results.append(
+                {"item_id": item_id, "status": "skipped", "reason": _safe_error(exc)}
+            )
+        except Exception as exc:
+            db.rollback()
+            failed += 1
+            results.append(
+                {"item_id": item_id, "status": "failed", "error": _safe_error(exc)}
+            )
+
+    return {
+        "rechecked": rechecked,
+        "reconciled": reconciled,
+        "failed": failed,
+        "skipped": skipped,
+        "results": results,
+    }
 
 
 @router.post("/rss/items/batch-recognize")
@@ -603,8 +877,25 @@ def decide_item(
     if payload.decision == "reject" and reason is None:
         raise HTTPException(status_code=400, detail="Reject reason is required")
 
+    previous_decision = item.decision
+    previous_reason = item.decision_reason
     item.decision = payload.decision
     item.decision_reason = reason
+    if (previous_decision, previous_reason) != (item.decision, item.decision_reason):
+        record_rss_item_event(
+            db,
+            item,
+            "decision_changed",
+            from_status=item.status,
+            to_status=item.status,
+            reason=reason,
+            details={
+                "previous_decision": previous_decision,
+                "decision": item.decision,
+                "previous_reason": previous_reason,
+                "decision_reason": item.decision_reason,
+            },
+        )
     db.commit()
     db.refresh(item)
     return _item_dict(item)

@@ -18,7 +18,9 @@ const config = reactive({
   cd2_media_dir: '',
   cd2_organized_dir: '',
   emby_prefix: '',
-  cd2_media_prefix: ''
+  cd2_media_prefix: '',
+  netdisk_library_root: '',
+  netdisk_emby_root: ''
 })
 
 onMounted(async () => {
@@ -33,6 +35,8 @@ onMounted(async () => {
     config.cd2_organized_dir = d.cd2_organized_dir || ''
     config.emby_prefix = d.emby_prefix || ''
     config.cd2_media_prefix = d.cd2_media_prefix || ''
+    config.netdisk_library_root = d.netdisk_library_root || ''
+    config.netdisk_emby_root = d.netdisk_emby_root || ''
   } catch (e) {}
 })
 
@@ -141,6 +145,16 @@ const saveConfig = async () => {
               <label class="field-label"><Link2 :size="13" />CD2 路径前缀</label>
               <el-input v-model="config.cd2_media_prefix" placeholder="/CLOUD_DRIVE_ID/emby库/" />
               <p class="field-tip">CD2 中挂载的媒体库根路径（与 Emby 前缀对应）</p>
+            </div>
+            <div>
+              <label class="field-label"><Folder :size="13" />网盘库根路径</label>
+              <el-input v-model="config.netdisk_library_root" placeholder="/CLOUD_DRIVE_ID/网盘库/" />
+              <p class="field-tip">网盘库页面的浏览起点；资源会按此路径映射到 Emby 库</p>
+            </div>
+            <div>
+              <label class="field-label"><FolderTree :size="13" />正式 Emby 库根路径</label>
+              <el-input v-model="config.netdisk_emby_root" placeholder="/CLOUD_DRIVE_ID/emby库/" />
+              <p class="field-tip">网盘库资源执行“移动到 Emby 库”时的目标根路径</p>
             </div>
           </div>
         </div>

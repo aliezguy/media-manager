@@ -31,6 +31,8 @@ DEFAULT_CONFIG = {
     "mp_host": "http://127.0.0.1:3000",
     "mp_username": "",
     "mp_password": "",
+    # MoviePilot 站点 Cookie 持久缓存的加密密钥；为空时由现有配置派生
+    "rss_cookie_encryption_key": "",
 
     "tmdb_api_key": "",
     "tmdb_base_url": "https://api.tmdb.org/3",
@@ -53,6 +55,10 @@ DEFAULT_CONFIG = {
     "cd2_password": "",
     "cd2_media_dir": "/CLOUD_DRIVE_ID/emby库/电视剧/",
     "cd2_organized_dir": "/CLOUD_DRIVE_ID/网盘整理/完结整理/电视剧/",
+
+    # 网盘库资源页的源目录与正式 Emby 库目标目录
+    "netdisk_library_root": "/CLOUD_DRIVE_ID/网盘库/",
+    "netdisk_emby_root": "/CLOUD_DRIVE_ID/emby库/",
 
     # Emby ↔ CD2 路径映射（用于路径转换）
     "emby_prefix": "/volume3/emby影院/cloud-drive/",
@@ -101,6 +107,23 @@ DEFAULT_CONFIG = {
         "cron_expression": "0 3 * * *",
         "is_active": False,
         "last_run_at": None,
+    },
+    # RSS 自动化硬规则（默认关闭，启用后单订阅只能进一步收紧）
+    "rss_global_rules": {
+        "enabled": False,
+        "media_types": ["电视剧"],
+        "media_categories": ["国产剧"],
+        "min_seeders": 5,
+        "exclude_short_drama": True,
+        "version_policy": "normal_or_dv",
+        "same_release_group_after_first": False,
+        "unknown_seeders": "hold",
+        "unknown_version": "hold",
+        "remove_torrent_after_completion": False,
+    },
+    # RSS 站点按发布时间计算免费截止时间（单位：秒）
+    "rss_free_duration_rules": {
+        "audiences.me": 86400,
     },
 
     # ★ 全库简介（Overview）汉化 — 本地 qwen 优先，云端兜底

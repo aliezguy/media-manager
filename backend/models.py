@@ -1,7 +1,8 @@
 # backend/models.py
 import enum
 from database import Base
-from sqlalchemy import Column, Integer, String, Boolean, JSON, DateTime, Text, UniqueConstraint
+from sqlalchemy import Column, Integer, String, Boolean, JSON, DateTime, Text, UniqueConstraint, Index
+from sqlalchemy.dialects.mysql import LONGTEXT
 from datetime import datetime
 
 
@@ -283,11 +284,104 @@ class RssItem(Base):
     raw_data = Column(JSON)
     recognition_data = Column(JSON)
     recognition_version = Column(Integer, nullable=False, default=0)
+    recognition_started_at = Column(DateTime)
     status = Column(String(64), nullable=False, default="DISCOVERED")
     decision = Column(String(32), nullable=False, default="pending")
     decision_reason = Column(Text)
     qb_hash = Column(String(64))
     submitted_at = Column(DateTime)
     last_error = Column(Text)
+    tmdb_id = Column(Integer, index=True)
+    season_number = Column(Integer)
+    episode_numbers = Column(JSON)
+    recheck_reason = Column(String(128))
+    next_recheck_at = Column(DateTime, index=True)
+    last_rechecked_at = Column(DateTime)
     created_at = Column(DateTime, default=datetime.now)
     updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
+
+
+class RssItemAuditEvent(Base):
+    """追加式 RSS 条目处理历史；不与 feed/item 建删除级联。"""
+
+    __tablename__ = "rss_item_audit_events"
+    __table_args__ = (
+        Index("ix_rss_item_audit_feed_created", "feed_id", "created_at"),
+        Index("ix_rss_item_audit_item_created", "item_id", "created_at"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    feed_id = Column(Integer, nullable=False, index=True)
+    item_id = Column(Integer, nullable=True, index=True)
+    event_type = Column(String(64), nullable=False, index=True)
+    from_status = Column(String(64))
+    to_status = Column(String(64))
+    reason = Column(Text)
+    details = Column(JSON)
+    created_at = Column(DateTime, default=datetime.now, nullable=False, index=True)
+
+
+class RssReleaseGroupLock(Base):
+    """First accepted release group for one TV season and video version."""
+
+    __tablename__ = "rss_release_group_locks"
+    __table_args__ = (
+        UniqueConstraint("tmdb_id", "season_number", "version_key", name="uq_rss_release_group_season_version"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    tmdb_id = Column(Integer, nullable=False, index=True)
+    season_number = Column(Integer, nullable=False)
+    version_key = Column(String(32), nullable=False)
+    release_group = Column(String(64), nullable=False)
+    item_id = Column(Integer, nullable=False)
+    state = Column(String(32), nullable=False, default="CLAIMING")
+    created_at = Column(DateTime, default=datetime.now, nullable=False)
+    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now, nullable=False)
+
+
+class MpSiteCookieCache(Base):
+    """MoviePilot 站点 Cookie 持久缓存（Cookie 内容加密保存）。"""
+    __tablename__ = "mp_site_cookie_cache"
+    __table_args__ = (
+        UniqueConstraint("domain", name="uq_mp_site_cookie_cache_domain"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    site_id = Column(String(255), index=True)
+    domain = Column(String(255), nullable=False, index=True)
+    encrypted_cookie = Column(Text, nullable=False)
+    user_agent = Column(Text)
+    fetched_at = Column(DateTime, default=datetime.now, nullable=False)
+    last_verified_at = Column(DateTime)
+    expires_at = Column(DateTime)
+    is_valid = Column(Boolean, nullable=False, default=True)
+    failure_reason = Column(String(255))
+    created_at = Column(DateTime, default=datetime.now)
+    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
+
+
+class NetdiskLibrarySnapshot(Base):
+    """网盘库接口快照 — 持久化 CD2 扫描结果，供页面快速读取。"""
+
+    __tablename__ = "netdisk_library_snapshots"
+    __table_args__ = (
+        UniqueConstraint("cache_key", name="uq_netdisk_library_snapshot_key"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    cache_key = Column(String(512), nullable=False, index=True)
+    view_type = Column(String(32), nullable=False, index=True)
+    path = Column(String(1024), nullable=False)
+    include_stats = Column(Boolean, nullable=False, default=False)
+    # MySQL TEXT 只有 64 KiB；媒体卡片响应可能更大，因此使用 LONGTEXT。
+    payload = Column(Text().with_variant(LONGTEXT(), "mysql"), nullable=False)
+    status = Column(String(32), nullable=False, default="success", index=True)
+    last_success_at = Column(DateTime, nullable=True, index=True)
+    last_attempt_at = Column(DateTime, nullable=True)
+    refreshing_until = Column(DateTime, nullable=True)
+    refresh_token = Column(String(64), nullable=True, index=True)
+    last_error = Column(Text, nullable=True)
+    content_hash = Column(String(64), nullable=True)
+    created_at = Column(DateTime, default=datetime.now, nullable=False)
+    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now, nullable=False)
