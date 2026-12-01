@@ -17,12 +17,12 @@ def _get_prefixes() -> tuple[str, str]:
         cfg = load_config()
     except Exception:
         cfg = {}
-    emby = cfg.get("emby_prefix", "/volume3/emby影院/cloud-drive/")
-    cd2 = cfg.get("cd2_media_prefix", "/CLOUD_DRIVE_ID/emby库/")
+    emby = cfg.get("emby_prefix") or ""
+    cd2 = cfg.get("cd2_media_prefix") or ""
     # 确保末尾有斜杠
-    if not emby.endswith("/"):
+    if emby and not emby.endswith("/"):
         emby += "/"
-    if not cd2.endswith("/"):
+    if cd2 and not cd2.endswith("/"):
         cd2 += "/"
     return emby, cd2
 
@@ -98,10 +98,10 @@ def emby_path_to_cd2_path(emby_path: str) -> str:
         → /CLOUD_DRIVE_ID/emby库/电视剧/国产剧/2026/翘楚(2026) {tmdb=289271}
 
     Prefixes are read from config (``emby_prefix`` / ``cd2_media_prefix``),
-    with the above values as fallback defaults.
+    Unconfigured prefixes leave the input path unchanged.
     """
     emby_prefix, cd2_prefix = _get_prefixes()
-    if emby_path.startswith(emby_prefix):
+    if emby_prefix and cd2_prefix and emby_path.startswith(emby_prefix):
         return emby_path.replace(emby_prefix, cd2_prefix, 1)
     return emby_path
 
@@ -113,10 +113,10 @@ def cd2_path_to_emby_path(cd2_path: str) -> str:
         → /volume3/emby影院/cloud-drive/电视剧/国产剧/2026/翘楚(2026) {tmdb=289271}
 
     Prefixes are read from config (``emby_prefix`` / ``cd2_media_prefix``),
-    with the above values as fallback defaults.
+    Unconfigured prefixes leave the input path unchanged.
     """
     emby_prefix, cd2_prefix = _get_prefixes()
-    if cd2_path.startswith(cd2_prefix):
+    if emby_prefix and cd2_prefix and cd2_path.startswith(cd2_prefix):
         return cd2_path.replace(cd2_prefix, emby_prefix, 1)
     return cd2_path
 

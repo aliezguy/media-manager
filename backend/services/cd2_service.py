@@ -6,7 +6,7 @@ Provides gRPC client to communicate with CloudDrive2 server for:
 - Directory/file listing
 - File information lookup
 
-CD2 Server: 192.0.2.173:19797
+Set the CD2 server in config.yaml or with CD2_HOST/CD2_PORT.
 """
 
 import os
@@ -43,17 +43,17 @@ def _cd2_config() -> dict:
         return cfg.get(key) or default
 
     return {
-        "host": _val("cd2_host", "CD2_HOST", "192.0.2.173"),
+        "host": _val("cd2_host", "CD2_HOST"),
         "port": _val("cd2_port", "CD2_PORT", "19797"),
         "username": _val("cd2_username", "CD2_USERNAME", ""),
         "password": _val("cd2_password", "CD2_PASSWORD", ""),
         "media_dir": _val(
             "cd2_media_dir", "CD2_MEDIA_DIR",
-            "/CLOUD_DRIVE_ID/emby库/电视剧/国产剧/",
+            "",
         ),
         "organized_dir": _val(
             "cd2_organized_dir", "CD2_ORGANIZED_DIR",
-            "/CLOUD_DRIVE_ID/网盘整理/完结整理/电视剧/国产剧",
+            "",
         ),
     }
 

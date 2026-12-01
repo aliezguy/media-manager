@@ -49,20 +49,20 @@ DEFAULT_CONFIG = {
     # qBittorrent 配置
     "qb_configs": [],
     # CloudDrive2 配置
-    "cd2_host": "192.0.2.173",
+    "cd2_host": "",
     "cd2_port": "19797",
     "cd2_username": "",
     "cd2_password": "",
-    "cd2_media_dir": "/CLOUD_DRIVE_ID/emby库/电视剧/",
-    "cd2_organized_dir": "/CLOUD_DRIVE_ID/网盘整理/完结整理/电视剧/",
+    "cd2_media_dir": "",
+    "cd2_organized_dir": "",
 
     # 网盘库资源页的源目录与正式 Emby 库目标目录
-    "netdisk_library_root": "/CLOUD_DRIVE_ID/网盘库/",
-    "netdisk_emby_root": "/CLOUD_DRIVE_ID/emby库/",
+    "netdisk_library_root": "",
+    "netdisk_emby_root": "",
 
     # Emby ↔ CD2 路径映射（用于路径转换）
-    "emby_prefix": "/volume3/emby影院/cloud-drive/",
-    "cd2_media_prefix": "/CLOUD_DRIVE_ID/emby库/",
+    "emby_prefix": "",
+    "cd2_media_prefix": "",
 
     # 演职员中文化 — 每个媒体最大入库演员数（抓取全量，回写截断）
     "max_actors_per_media": 50,
@@ -160,7 +160,7 @@ DEFAULT_CONFIG = {
 
     # ★ 弹幕服务（MisakaDanmaku 外部控制 API）— 媒体弹幕管理页面代理
     #   完整 API 文档见 docs/danmu-api.md
-    "danmu_base_url": "https://danmu.2503.example.com:13360",
+    "danmu_base_url": "",
     "danmu_api_key": "",
 }
 

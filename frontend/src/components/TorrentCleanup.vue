@@ -608,9 +608,9 @@ const getStateColor = (state: string) => {
 }
 
 // ==================== CD2 网盘目录浏览 (导航版) ====================
-// 基础路径（从配置中读取，带 fallback 默认值）
-const CD2_MEDIA_BASE = ref('/CLOUD_DRIVE_ID/emby库/电视剧/')
-const CD2_ORGANIZED_BASE = ref('/CLOUD_DRIVE_ID/网盘整理/完结整理/电视剧/')
+// 基础路径从配置中读取
+const CD2_MEDIA_BASE = ref('')
+const CD2_ORGANIZED_BASE = ref('')
 
 // ==================== 移动端响应式 ====================
 const windowWidth = ref(window.innerWidth)
@@ -958,6 +958,10 @@ const isYearFolder = (name: string) => /^\d{4}$/.test(name)
 // silent=true: 静默刷新，不触发 loading 遮罩、不清除错误、不弹 toast。
 // 用于 CD2 缓存延迟后的二次拉取，获取刚计算完成的 stats。
 const loadCD2Data = async (silent = false) => {
+  if (!CD2_MEDIA_BASE.value || !CD2_ORGANIZED_BASE.value) {
+    if (!silent) cd2Error.value = '请先在基础配置中设置 CD2 目录'
+    return
+  }
   if (!silent) {
     cd2Loading.value = true
     cd2Error.value = ''

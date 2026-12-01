@@ -62,8 +62,8 @@ def _root(value: str, *, label: str) -> str:
 def get_netdisk_roots() -> tuple[str, str]:
     """Return the configured source and Emby target roots."""
     cfg = load_config()
-    source = cfg.get("netdisk_library_root") or "/CLOUD_DRIVE_ID/网盘库/"
-    target = cfg.get("netdisk_emby_root") or "/CLOUD_DRIVE_ID/emby库/"
+    source = cfg.get("netdisk_library_root") or ""
+    target = cfg.get("netdisk_emby_root") or ""
     return _root(source, label="网盘库根目录"), _root(target, label="Emby 库根目录")
 
 
