@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from config.settings import load_config
 from models import RssFeed, RssItem
 from services.qb_service import delete_torrents, get_torrents
+from services.rss_cd2_upload_service import get_upload_settings, match_upload_rule, queue_completed_download
 from services.rss_filter_service import merge_filter_rules, normalize_global_rules
 
 logger = logging.getLogger(__name__)
@@ -75,9 +76,9 @@ def cleanup_completed_rss_downloads(
     feed_id: int | None = None,
 ) -> dict[str, int]:
     """Delete completed qB task records for opted-in RSS items only."""
-    global_rules = normalize_global_rules(
-        load_config().get("rss_global_rules", {})
-    )
+    cfg = load_config()
+    global_rules = normalize_global_rules(cfg.get("rss_global_rules", {}))
+    upload_settings = get_upload_settings(cfg)
     query = db.query(RssItem).filter(
         RssItem.status == "SUBMITTED",
         RssItem.qb_hash.isnot(None),
@@ -123,13 +124,24 @@ def cleanup_completed_rss_downloads(
         eligible = []
         for item, _feed in entries:
             torrent = by_hash.get(str(item.qb_hash).casefold())
+            queued_upload = (item.raw_data or {}).get("cd2_upload") or {}
+            if torrent is None and upload_settings and queued_upload.get("qb_hash") == item.qb_hash:
+                # The previous run may have removed the qB record after saving the manifest.
+                eligible.append((item, None))
+                continue
             if torrent is None or not _is_completed(torrent):
+                result["skipped"] += 1
+                continue
+            rule = match_upload_rule(upload_settings, torrent.get("save_path"))
+            if rule and not queue_completed_download(item, config_id, torrent, rule):
                 result["skipped"] += 1
                 continue
             eligible.append((item, torrent))
 
         if not eligible:
             continue
+        if upload_settings and any((item.raw_data or {}).get("cd2_upload") for item, _ in eligible):
+            db.commit()
         try:
             deleted = delete_torrents(
                 config_id,
@@ -152,7 +164,7 @@ def cleanup_completed_rss_downloads(
             "RSS qB 完成任务已移除 | qb_config_id=%s count=%s missing_after_completion=%s delete_files=False",
             config_id,
             len(eligible),
-            sum(str(torrent.get("state") or "").casefold() == "missingfiles" for _item, torrent in eligible),
+            sum(str((torrent or {}).get("state") or "").casefold() == "missingfiles" for _item, torrent in eligible),
         )
 
     db.commit()

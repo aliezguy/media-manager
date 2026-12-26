@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from 'vue'
 import axios from 'axios'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules, type TableInstance } from 'element-plus'
-import { Download, Edit3, FileSearch, Plus, RefreshCw, Rss, Search, Trash2 } from 'lucide-vue-next'
+import { ChevronDown, Download, Edit3, FileSearch, Plus, RefreshCw, Rss, Search, Trash2 } from 'lucide-vue-next'
 
 interface RssFeed {
   feed_id: number
@@ -159,6 +159,34 @@ interface RssCleanupConfig {
   last_run_at: string | null
 }
 
+interface RssCd2UploadConfig {
+  id: string | null
+  name: string
+  enabled: boolean
+  source_root: string
+  scan_root: string
+  target_dir: string
+  cron_expression: string
+  nas_ssh_host: string
+  nas_ssh_port: number | null
+}
+
+type Cd2UploadStatus = 'success' | 'miss' | 'retry' | 'failed'
+
+interface Cd2UploadLog {
+  id: number
+  created_at: string
+  origin: 'rss' | 'scan'
+  phase: 'job' | 'scan' | 'upload' | 'delete'
+  status: Cd2UploadStatus
+  source_path: string | null
+  target_path: string | null
+  detail: string
+}
+
+const cd2UploadStatuses = { success: '成功', miss: '未命中', retry: '等待重试', failed: '失败' }
+const cd2UploadPhases = { job: '启动任务', scan: '扫描目录', upload: '秒传', delete: '清理源文件' }
+
 interface CategoryConfig {
   movie: string[]
   tv: string[]
@@ -242,6 +270,10 @@ const cleanupLoading = ref(false)
 const completedCleanupLoading = ref(false)
 const selectedItems = ref<RssItem[]>([])
 const itemsTableRef = ref<TableInstance>()
+const mobileQuery = window.matchMedia('(max-width: 767px)')
+const isMobile = ref(mobileQuery.matches)
+const mobileFeedsExpanded = ref(false)
+const mobileFiltersExpanded = ref(false)
 const countdownNow = ref(Date.now())
 let selectionAdjusting = false
 let countdownTimer: ReturnType<typeof setInterval> | undefined
@@ -294,6 +326,20 @@ const cleanupConfig = reactive<RssCleanupConfig>({
   last_run_at: null,
 })
 const cleanupConfigSaving = ref(false)
+const cd2UploadVisible = ref(false)
+const cd2UploadLoading = ref(false)
+const cd2UploadSaving = ref(false)
+const cd2UploadRules = ref<RssCd2UploadConfig[] | null>(null)
+const cd2UploadRuleIndex = ref(0)
+const cd2UploadForm = computed(() => cd2UploadRules.value?.[cd2UploadRuleIndex.value])
+const cd2UploadLogsVisible = ref(false)
+const cd2UploadLogsLoading = ref(false)
+const cd2UploadLogsError = ref('')
+const cd2UploadLogs = ref<Cd2UploadLog[]>([])
+const cd2UploadLogStatus = ref<Cd2UploadStatus | ''>('')
+const cd2UploadLogPage = ref(1)
+const cd2UploadLogTotal = ref(0)
+const cd2UploadLogPageSize = 25
 const globalRulesVisible = ref(false)
 const globalRulesSaving = ref(false)
 const globalRules = reactive<GlobalRssRules>({
@@ -808,6 +854,21 @@ const clearItemSelection = () => {
   itemsTableRef.value?.clearSelection()
 }
 
+const updateMobileLayout = (event: MediaQueryListEvent) => {
+  clearItemSelection()
+  isMobile.value = event.matches
+}
+
+const isItemSelected = (item: RssItem) => selectedItems.value.some(selected => selected.item_id === item.item_id)
+
+const setItemSelected = (item: RssItem, checked: boolean) => {
+  if (checked && isRowSelectable(item) && !isItemSelected(item)) {
+    selectedItems.value.push(item)
+  } else if (!checked) {
+    selectedItems.value = selectedItems.value.filter(selected => selected.item_id !== item.item_id)
+  }
+}
+
 const fetchFeeds = async () => {
   feedsLoading.value = true
   try {
@@ -923,6 +984,74 @@ const saveCleanupConfig = async () => {
   } finally {
     cleanupConfigSaving.value = false
   }
+}
+
+const openCd2UploadConfig = async () => {
+  cd2UploadRules.value = null
+  cd2UploadRuleIndex.value = 0
+  cd2UploadVisible.value = true
+  cd2UploadLoading.value = true
+  try {
+    const { data } = await axios.get<{ rules: RssCd2UploadConfig[] }>('/api/rss/cd2-upload/config')
+    cd2UploadRules.value = data.rules
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '加载秒传设置失败'))
+  } finally {
+    cd2UploadLoading.value = false
+  }
+}
+
+const addCd2UploadRule = () => {
+  if (!cd2UploadRules.value) return
+  cd2UploadRules.value.push({
+    id: null, name: '', enabled: false, source_root: '', scan_root: '', target_dir: '',
+    cron_expression: '', nas_ssh_host: '', nas_ssh_port: null,
+  })
+  cd2UploadRuleIndex.value = cd2UploadRules.value.length - 1
+}
+
+const removeCd2UploadRule = () => {
+  if (!cd2UploadRules.value) return
+  cd2UploadRules.value.splice(cd2UploadRuleIndex.value, 1)
+  cd2UploadRuleIndex.value = Math.max(0, Math.min(cd2UploadRuleIndex.value, cd2UploadRules.value.length - 1))
+}
+
+const saveCd2UploadConfig = async () => {
+  if (!cd2UploadRules.value) return
+  cd2UploadSaving.value = true
+  try {
+    await axios.put('/api/rss/cd2-upload/config', { rules: cd2UploadRules.value })
+    cd2UploadVisible.value = false
+    ElMessage.success('秒传设置已保存')
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '保存秒传设置失败'))
+  } finally {
+    cd2UploadSaving.value = false
+  }
+}
+
+const loadCd2UploadLogs = async (page: number) => {
+  cd2UploadLogsLoading.value = true
+  cd2UploadLogsError.value = ''
+  cd2UploadLogPage.value = page
+  try {
+    const { data } = await axios.get<{ items: Cd2UploadLog[]; total: number }>('/api/rss/cd2-upload/logs', {
+      params: { status: cd2UploadLogStatus.value || undefined, page, page_size: cd2UploadLogPageSize },
+    })
+    cd2UploadLogs.value = data.items
+    cd2UploadLogTotal.value = data.total
+  } catch (error) {
+    cd2UploadLogs.value = []
+    cd2UploadLogTotal.value = 0
+    cd2UploadLogsError.value = getErrorMessage(error, '加载秒传记录失败')
+  } finally {
+    cd2UploadLogsLoading.value = false
+  }
+}
+
+const openCd2UploadLogs = () => {
+  cd2UploadLogsVisible.value = true
+  loadCd2UploadLogs(1)
 }
 
 const resetForm = () => {
@@ -1335,6 +1464,7 @@ const decideItem = async (item: RssItem, decision: 'approve' | 'reject' | 'pendi
 }
 
 onMounted(() => {
+  mobileQuery.addEventListener('change', updateMobileLayout)
   countdownTimer = setInterval(() => {
     countdownNow.value = Date.now()
   }, 60_000)
@@ -1342,6 +1472,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  mobileQuery.removeEventListener('change', updateMobileLayout)
   if (countdownTimer) clearInterval(countdownTimer)
 })
 </script>
@@ -1351,27 +1482,25 @@ onUnmounted(() => {
     <header class="page-header">
       <div class="title-wrap">
         <div class="title-icon"><Rss :size="21" /></div>
-        <div>
-          <h2>RSS 下载</h2>
-          <p>订阅抓取、规则审核与可确认结果的 qB 投递</p>
-        </div>
+        <h2>RSS 下载</h2>
       </div>
       <div class="header-actions">
         <el-button :loading="feedsLoading || itemsLoading" @click="refreshAll">
           <RefreshCw :size="15" />刷新
         </el-button>
-        <el-button :loading="cleanupLoading" @click="cleanupNonFreeItems">
-          <FileSearch :size="15" />检查非免费
-        </el-button>
-        <el-button :loading="completedCleanupLoading" @click="cleanupCompletedItems">
-          <Trash2 :size="15" />清理已完成 qB
-        </el-button>
-        <el-button @click="globalRulesVisible = true">
-          全局规则<span v-if="globalRules.enabled" class="config-dot">（已启用）</span>
-        </el-button>
-        <el-button @click="cleanupConfigVisible = true">
-          保留检查设置<span v-if="cleanupConfig.is_active" class="config-dot">（已启用）</span>
-        </el-button>
+        <el-button :loading="cd2UploadLogsLoading" @click="openCd2UploadLogs">秒传记录</el-button>
+        <el-dropdown trigger="click">
+          <el-button>更多<ChevronDown :size="14" /></el-button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item :disabled="cd2UploadLoading" @click="openCd2UploadConfig">秒传设置</el-dropdown-item>
+              <el-dropdown-item @click="globalRulesVisible = true">全局规则</el-dropdown-item>
+              <el-dropdown-item @click="cleanupConfigVisible = true">保留检查设置</el-dropdown-item>
+              <el-dropdown-item divided :disabled="cleanupLoading" @click="cleanupNonFreeItems">检查非免费</el-dropdown-item>
+              <el-dropdown-item :disabled="completedCleanupLoading" @click="cleanupCompletedItems">清理已完成 qB</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
         <el-button type="primary" @click="openCreate"><Plus :size="15" />新建订阅</el-button>
       </div>
     </header>
@@ -1397,13 +1526,15 @@ onUnmounted(() => {
       <div class="panel-heading">
         <div>
           <h3>订阅源</h3>
-          <span>{{ feeds.length }} 个订阅 · 全局规则：{{ globalRules.enabled ? ruleSummary(globalRules) : '未启用' }}</span>
+          <span>{{ feeds.length }} 个订阅<span v-if="!isMobile"> · 全局规则：{{ globalRules.enabled ? ruleSummary(globalRules) : '未启用' }}</span></span>
         </div>
+        <el-button v-if="isMobile" text :aria-expanded="mobileFeedsExpanded" aria-controls="rss-feed-grid"
+          @click="mobileFeedsExpanded = !mobileFeedsExpanded">{{ mobileFeedsExpanded ? '收起' : '展开' }}</el-button>
       </div>
-      <el-empty v-if="!feedsLoading && !feeds.length" description="暂无 RSS 订阅">
+      <el-empty v-if="!feedsLoading && !feeds.length && (!isMobile || mobileFeedsExpanded)" description="暂无 RSS 订阅">
         <el-button type="primary" @click="openCreate">创建第一个订阅</el-button>
       </el-empty>
-      <div v-else class="feed-grid">
+      <div v-else v-show="!isMobile || mobileFeedsExpanded" id="rss-feed-grid" class="feed-grid">
         <article v-for="feed in feeds" :key="feed.feed_id" class="feed-card">
           <div class="feed-main">
             <div class="feed-name-row">
@@ -1440,8 +1571,9 @@ onUnmounted(() => {
 
     <section class="panel item-panel">
       <div class="panel-heading item-heading">
-        <div><h3>条目预览</h3><span>共 {{ total }} 条</span></div>
+        <div><h3>下载条目</h3><span>共 {{ total }} 条</span></div>
         <div class="item-heading-actions">
+          <div v-if="!isMobile || selectedItems.length" class="batch-actions">
           <el-button
             type="primary"
             :loading="batchRecognizeLoading"
@@ -1454,8 +1586,15 @@ onUnmounted(() => {
             :disabled="!selectedItems.length"
             @click="batchRecheck"
           >批量复查（{{ selectedItems.length }}）</el-button>
-          <div class="filters">
-          <el-select v-model="filters.feed_id" clearable placeholder="全部订阅" @change="applyFilters">
+          </div>
+          <div class="filters" :class="{ 'filters-expanded': mobileFiltersExpanded }" id="rss-item-filters">
+          <div class="item-search">
+            <el-input v-model="filters.keyword" clearable placeholder="搜索剧名或原标题" @keyup.enter="applyFilters">
+              <template #prefix><Search :size="14" /></template>
+            </el-input>
+            <el-button @click="applyFilters">搜索</el-button>
+          </div>
+          <el-select class="advanced-filter" v-model="filters.feed_id" clearable placeholder="全部订阅" @change="applyFilters">
             <el-option v-for="feed in feeds" :key="feed.feed_id" :label="feed.name" :value="String(feed.feed_id)" />
           </el-select>
           <el-select v-model="filters.status" clearable placeholder="全部状态" @change="applyFilters">
@@ -1469,29 +1608,56 @@ onUnmounted(() => {
             <el-option :label="STATUS_LABELS.SUBMIT_FAILED" value="SUBMIT_FAILED" />
             <el-option :label="STATUS_LABELS.SUBMISSION_UNCERTAIN" value="SUBMISSION_UNCERTAIN" />
           </el-select>
-          <el-select v-model="filters.free_status" clearable placeholder="全部免费状态" @change="applyFilters">
+          <el-button v-if="isMobile" :aria-expanded="mobileFiltersExpanded" aria-controls="rss-item-filters"
+            @click="mobileFiltersExpanded = !mobileFiltersExpanded">{{ mobileFiltersExpanded ? '收起筛选' : '更多筛选' }}</el-button>
+          <el-select class="advanced-filter" v-model="filters.free_status" clearable placeholder="全部免费状态" @change="applyFilters">
             <el-option label="全部" value="all" />
             <el-option label="免费" value="free" />
             <el-option label="非免费" value="not_free" />
             <el-option label="未知" value="unknown" />
           </el-select>
-          <el-select v-model="filters.media_type" clearable filterable placeholder="全部媒体类型" @change="handleMediaTypeChange">
+          <el-select class="advanced-filter" v-model="filters.media_type" clearable filterable placeholder="全部媒体类型" @change="handleMediaTypeChange">
             <el-option v-for="option in MEDIA_TYPE_OPTIONS" :key="option.value" :label="option.label" :value="option.value" />
           </el-select>
-          <el-select v-model="filters.category" clearable filterable placeholder="全部二级分类" @change="applyFilters">
+          <el-select class="advanced-filter" v-model="filters.category" clearable filterable placeholder="全部二级分类" @change="applyFilters">
             <el-option v-for="category in secondaryCategoryOptions" :key="category" :label="category" :value="category" />
           </el-select>
-          <el-button :type="filters.media_type === '电视剧' ? 'primary' : 'default'" @click="quickFilterTv">仅电视剧</el-button>
-          <el-input v-model="filters.keyword" clearable placeholder="搜索电视剧名称或原标题" @keyup.enter="applyFilters">
-            <template #prefix><Search :size="14" /></template>
-          </el-input>
-          <el-button @click="applyFilters">筛选</el-button>
-          <el-button text @click="resetFilters">重置</el-button>
+          <el-button class="advanced-filter" :type="filters.media_type === '电视剧' ? 'primary' : 'default'" @click="quickFilterTv">仅电视剧</el-button>
+          <el-button class="advanced-filter" text @click="resetFilters">重置</el-button>
           </div>
         </div>
       </div>
 
-      <el-table
+      <div v-if="isMobile" class="mobile-items" v-loading="itemsLoading">
+        <el-empty v-if="!itemsLoading && !items.length" description="没有符合条件的 RSS 条目" :image-size="64" />
+        <article v-for="item in items" :key="item.item_id" class="mobile-item">
+          <div class="mobile-item-top">
+            <span>{{ feedName(item.feed_id) }} · {{ formatDate(item.published_at) }}</span>
+            <el-tag size="small" :type="statusType(item)">{{ statusLabel(item) }}</el-tag>
+          </div>
+          <button class="mobile-item-title" type="button" @click="openDetail(item)">
+            {{ item.recognition_data?.tmdb_name || item.title }}
+          </button>
+          <p v-if="item.recognition_data?.tmdb_name && item.recognition_data.tmdb_name !== item.title" class="mobile-release">{{ item.title }}</p>
+          <div class="mobile-item-meta">
+            <el-tag size="small" :type="freeStatusType(effectiveFreeStatus(item.free_info))">{{ freeStatusLabel(effectiveFreeStatus(item.free_info)) }}</el-tag>
+            <span v-if="item.free_info?.free_until">{{ formatRemaining(item.free_info) }}</span>
+            <span v-if="item.video_size">{{ formatVideoSize(item.video_size) }}</span>
+            <span>{{ formatSwarmInfo(item.swarm_info) }}</span>
+          </div>
+          <p v-if="item.last_error" class="mobile-item-error">{{ lastErrorText(item.last_error) }}</p>
+          <div class="mobile-item-actions">
+            <el-checkbox :model-value="isItemSelected(item)" :disabled="!isRowSelectable(item)"
+              :aria-label="'选择 ' + item.title" @change="setItemSelected(item, $event === true)">选择</el-checkbox>
+            <div>
+              <el-button v-if="canSubmit(item)" link type="warning" :loading="submitLoadingId === item.item_id"
+                @click="submitItem(item)">{{ item.status === 'SUBMIT_FAILED' ? '重试投递' : '提交 qB' }}</el-button>
+              <el-button link type="primary" @click="openDetail(item)">详情</el-button>
+            </div>
+          </div>
+        </article>
+      </div>
+      <el-table v-else
         ref="itemsTableRef"
         v-loading="itemsLoading"
         :data="items"
@@ -1587,7 +1753,8 @@ onUnmounted(() => {
           v-model:page-size="pageSize"
           :total="total"
           :page-sizes="[20, 50, 100, 200]"
-          layout="total, sizes, prev, pager, next"
+          :layout="isMobile ? 'prev, pager, next' : 'total, sizes, prev, pager, next'"
+          :pager-count="isMobile ? 5 : 7"
           @current-change="fetchItems"
           @size-change="applyFilters"
         />
@@ -1806,7 +1973,107 @@ onUnmounted(() => {
       </template>
     </el-dialog>
 
-    <el-drawer v-model="detailVisible" title="RSS 条目详情" size="min(680px, 96vw)">
+    <el-dialog v-model="cd2UploadVisible" title="CD2 秒传设置" width="min(540px, 92vw)">
+      <div v-if="cd2UploadRules" class="cd2-rule-controls">
+        <el-select v-if="cd2UploadRules.length" v-model="cd2UploadRuleIndex" aria-label="选择秒传规则">
+          <el-option v-for="(rule, index) in cd2UploadRules" :key="rule.id || index"
+            :label="rule.name || `规则 ${index + 1}`" :value="index" />
+        </el-select>
+        <el-button @click="addCd2UploadRule">新增规则</el-button>
+        <el-button v-if="cd2UploadForm" type="danger" plain @click="removeCd2UploadRule">移除规则</el-button>
+      </div>
+      <el-form v-if="cd2UploadForm" :key="cd2UploadRuleIndex" label-position="top">
+        <el-form-item label="规则名称（可选）">
+          <el-input v-model="cd2UploadForm.name" placeholder="例如 电视剧" />
+        </el-form-item>
+        <el-form-item label="启用 CD2 秒传">
+          <el-switch v-model="cd2UploadForm.enabled" />
+        </el-form-item>
+        <el-form-item label="RSS 下载目录（群晖）">
+          <el-input v-model="cd2UploadForm.source_root" placeholder="/volume2/共享文件夹/下载" />
+          <div class="field-hint">对启用了「完成后清理 qB」的 RSS 下载生效。仅用于定时扫描的规则可留空。</div>
+        </el-form-item>
+        <el-form-item label="定时扫描目录（群晖，可选）">
+          <el-input v-model="cd2UploadForm.scan_root" placeholder="/volume2/共享文件夹/待秒传" />
+          <div class="field-hint">放入已下载完成的视频。与 RSS 下载目录重叠的部分按 qB 完成记录处理，留空时只重试 RSS。</div>
+        </el-form-item>
+        <el-form-item label="115 目标目录（CD2 路径）">
+          <el-input v-model="cd2UploadForm.target_dir" placeholder="/115/网盘整理/网盘库待整理" />
+        </el-form-item>
+        <el-form-item label="定时检查（北京时间）">
+          <el-input v-model="cd2UploadForm.cron_expression" placeholder="*/5 * * * *（每 5 分钟）" />
+          <div class="field-hint">填写五段 Cron 表达式。留空时关闭定时检查。</div>
+        </el-form-item>
+        <el-form-item label="群晖 SSH 主机（可选）">
+          <el-input v-model="cd2UploadForm.nas_ssh_host" placeholder="SSH 别名或 用户名@主机" />
+          <div class="field-hint">容器能直接访问群晖挂载路径时可留空。</div>
+        </el-form-item>
+        <el-form-item label="SSH 端口（可选）">
+          <el-input-number v-model="cd2UploadForm.nas_ssh_port" :min="1" :max="65535" :controls="false" :value-on-clear="null" />
+        </el-form-item>
+        <div class="field-hint">CD2 确认秒传完成后，群晖源文件会直接删除。</div>
+      </el-form>
+      <template #footer>
+        <el-button @click="cd2UploadVisible = false">取消</el-button>
+        <el-button type="primary" :disabled="!cd2UploadRules" :loading="cd2UploadSaving" @click="saveCd2UploadConfig">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="cd2UploadLogsVisible" title="CD2 秒传记录" width="min(1040px, 96vw)">
+      <div class="cd2-log-controls">
+        <el-select v-model="cd2UploadLogStatus" aria-label="结果筛选" :disabled="cd2UploadLogsLoading" @change="loadCd2UploadLogs(1)">
+          <el-option label="全部结果" value="" />
+          <el-option v-for="(label, status) in cd2UploadStatuses" :key="status" :label="label" :value="status" />
+        </el-select>
+        <el-button :loading="cd2UploadLogsLoading" @click="loadCd2UploadLogs(1)"><RefreshCw :size="15" />刷新</el-button>
+      </div>
+      <el-alert v-if="cd2UploadLogsError" :title="cd2UploadLogsError" type="error" :closable="false" />
+      <div v-else-if="isMobile" class="mobile-log-list" v-loading="cd2UploadLogsLoading">
+        <el-empty v-if="!cd2UploadLogsLoading && !cd2UploadLogs.length" description="暂无符合条件的秒传记录" :image-size="60" />
+        <article v-for="log in cd2UploadLogs" :key="log.id" class="mobile-item">
+          <div class="mobile-item-top">
+            <span>{{ formatDate(log.created_at) }}</span>
+            <el-tag size="small" :type="log.status === 'success' ? 'success' : log.status === 'failed' ? 'danger' : log.status === 'retry' ? 'warning' : 'info'">
+              {{ cd2UploadStatuses[log.status] }}
+            </el-tag>
+          </div>
+          <p class="mobile-release">{{ log.origin === 'rss' ? 'RSS' : '定时扫描' }} · {{ cd2UploadPhases[log.phase] }}</p>
+          <p class="mobile-log-detail">{{ log.detail }}</p>
+          <p v-if="log.source_path" class="mobile-release">群晖 {{ log.source_path }}</p>
+          <p v-if="log.target_path" class="mobile-release">CD2 {{ log.target_path }}</p>
+        </article>
+      </div>
+      <el-table v-else v-loading="cd2UploadLogsLoading" :data="cd2UploadLogs" max-height="55vh" empty-text="暂无符合条件的秒传记录">
+        <el-table-column label="时间" width="176">
+          <template #default="{ row }">{{ formatDate(row.created_at) }}</template>
+        </el-table-column>
+        <el-table-column label="来源" width="100">
+          <template #default="{ row }">{{ row.origin === 'rss' ? 'RSS' : '定时扫描' }}</template>
+        </el-table-column>
+        <el-table-column label="阶段" width="110">
+          <template #default="{ row }">{{ cd2UploadPhases[row.phase as Cd2UploadLog['phase']] }}</template>
+        </el-table-column>
+        <el-table-column label="结果" width="106">
+          <template #default="{ row }">
+            <el-tag :type="row.status === 'success' ? 'success' : row.status === 'failed' ? 'danger' : row.status === 'retry' ? 'warning' : 'info'">
+              {{ cd2UploadStatuses[row.status as Cd2UploadStatus] }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="source_path" label="群晖路径" min-width="170" show-overflow-tooltip />
+        <el-table-column prop="target_path" label="CD2 目标" min-width="160" show-overflow-tooltip />
+        <el-table-column prop="detail" label="原因或结果" min-width="210" />
+      </el-table>
+      <template #footer>
+        <el-pagination
+          :current-page="cd2UploadLogPage" :page-size="cd2UploadLogPageSize" :total="cd2UploadLogTotal"
+          :disabled="cd2UploadLogsLoading" :layout="isMobile ? 'prev, pager, next' : 'total, prev, pager, next'"
+          :pager-count="isMobile ? 5 : 7" @current-change="loadCd2UploadLogs"
+        />
+      </template>
+    </el-dialog>
+
+    <el-drawer v-model="detailVisible" title="RSS 条目详情" :size="isMobile ? '100%' : 'min(680px, 96vw)'">
       <div v-loading="detailLoading" class="detail-content" v-if="selectedItem">
         <div class="detail-actions">
           <el-tag :type="statusType(selectedItem)">{{ statusLabel(selectedItem) }}</el-tag>
@@ -1935,27 +2202,35 @@ onUnmounted(() => {
 h2, h3, h4, p { margin: 0; }
 h2 { font-size: 17px; color: #fff; }
 .title-wrap p, .panel-heading span { margin-top: 3px; font-size: 12px; color: #64748b; }
-.header-actions { display: flex; gap: 8px; }
+.header-actions, .batch-actions, .item-search { display: flex; flex-wrap: wrap; gap: 8px; }
+.header-actions :deep(.el-button + .el-button), .batch-actions :deep(.el-button + .el-button), .filters :deep(.el-button + .el-button) { margin-left: 0; }
 .header-actions :deep(.el-button) svg, .card-actions :deep(.el-button) svg { margin-right: 5px; }
 .state-alert { margin-bottom: 14px; }
 .panel { overflow: hidden; margin-bottom: 16px; border: 1px solid rgba(148,163,184,.12); border-radius: 14px; background: rgba(15,23,42,.72); box-shadow: 0 10px 35px rgba(2,6,23,.2); }
 .panel-heading { justify-content: space-between; gap: 14px; padding: 14px 16px; border-bottom: 1px solid rgba(148,163,184,.1); }
 .panel-heading h3 { font-size: 14px; color: #f8fafc; }
 .item-heading-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 9px; }
-.feed-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 10px; padding: 12px; }
+.feed-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 10px; padding: 12px; }
 .feed-card { display: flex; flex-direction: column; justify-content: space-between; gap: 14px; min-width: 0; padding: 14px; border: 1px solid rgba(148,163,184,.12); border-radius: 11px; background: rgba(255,255,255,.025); }
-.feed-name-row { gap: 8px; }
+.feed-name-row { flex-wrap: wrap; gap: 8px; }
 .feed-name { font-weight: 700; color: #f8fafc; }
 .feed-url { overflow: hidden; margin-top: 7px; color: #94a3b8; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; text-overflow: ellipsis; white-space: nowrap; }
-.feed-meta { display: flex; flex-wrap: wrap; gap: 5px 14px; margin-top: 10px; font-size: 12px; color: #94a3b8; }
+.feed-meta { display: flex; flex-wrap: wrap; gap: 5px 14px; margin-top: 10px; font-size: 12px; color: #94a3b8; overflow-wrap: anywhere; }
 .rule-summary { flex-basis: 100%; color: #7dd3fc; }
 .feed-state { margin-top: 9px; font-size: 12px; color: #64748b; }
 .feed-state.error, .error-text { color: #f87171; }
-.card-actions { justify-content: flex-end; flex-wrap: wrap; }
+.card-actions { justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
+.card-actions :deep(.el-button + .el-button) { margin-left: 0; }
 .item-heading { align-items: flex-start; }
 .filters { display: flex; flex: 1; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .filters :deep(.el-select) { width: 145px; }
 .filters :deep(.el-input) { width: 180px; }
+.item-search { flex-wrap: nowrap; min-width: 0; }
+.cd2-log-controls { display: flex; gap: 8px; margin-bottom: 12px; }
+.cd2-rule-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+.cd2-rule-controls .el-select { flex: 1; min-width: 120px; }
+.cd2-rule-controls .el-button + .el-button { margin-left: 0; }
+.cd2-log-controls .el-select { width: 150px; }
 .rss-table { --el-table-bg-color: transparent; --el-table-tr-bg-color: transparent; --el-table-header-bg-color: rgba(255,255,255,.035); --el-table-border-color: rgba(148,163,184,.1); --el-table-text-color: #cbd5e1; --el-table-header-text-color: #94a3b8; --el-table-row-hover-bg-color: rgba(59,130,246,.08); cursor: pointer; }
 .media-cell { display: flex; flex-direction: column; gap: 3px; }
 .media-cell strong { color: #e2e8f0; }
@@ -1966,6 +2241,19 @@ h2 { font-size: 17px; color: #fff; }
 .swarm-cell strong { color: #cbd5e1; font-size: 12px; }
 .swarm-cell span { color: #64748b; font-size: 11px; }
 .pagination-wrap { display: flex; justify-content: flex-end; padding: 14px 16px; }
+.mobile-items, .mobile-log-list { display: grid; gap: 8px; }
+.mobile-items { padding: 8px; }
+.mobile-log-list { max-height: 55vh; overflow: auto; }
+.mobile-item { display: grid; gap: 7px; min-width: 0; padding: 12px; border: 1px solid #29364a; border-radius: 10px; background: #141f31; overflow-wrap: anywhere; }
+.mobile-item-top, .mobile-item-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.mobile-item-top, .mobile-release, .mobile-item-meta { font-size: 12px; color: #a2b1c7; }
+.mobile-item-title { justify-self: start; border: 0; padding: 0; background: none; color: #f1f5f9; font: inherit; font-weight: 700; text-align: start; cursor: pointer; overflow-wrap: anywhere; }
+.mobile-item-title:focus-visible { outline: 2px solid #60a5fa; outline-offset: 3px; }
+.mobile-item-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.mobile-item-error { color: #fca5a5; font-size: 12px; }
+.mobile-item-actions { border-top: 1px solid #29364a; }
+.mobile-item-actions :deep(.el-checkbox), .mobile-item-actions :deep(.el-button) { min-height: 40px; }
+.mobile-log-detail { color: #e2e8f0; font-size: 13px; }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
 .rule-editor { margin: 4px 0 18px; padding: 13px; border: 1px solid rgba(59,130,246,.2); border-radius: 10px; background: rgba(59,130,246,.045); }
 .rule-editor-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
@@ -1999,8 +2287,24 @@ pre { overflow: auto; max-height: 320px; margin: 0; padding: 13px; border: 1px s
   .item-heading-actions { align-items: stretch; }
   .feed-grid { grid-template-columns: 1fr; }
 }
-@media (max-width: 600px) {
+@media (max-width: 767px) {
+  .rss-page { min-height: auto; padding: 8px 8px 20px; }
+  .page-header { margin-bottom: 10px; }
+  .title-wrap { display: none; }
+  .header-actions { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+  .header-actions :deep(.el-button) { width: 100%; min-height: 40px; padding-inline: 4px; }
+  .header-actions :deep(.el-button) svg { display: none; }
+  .panel { margin-bottom: 10px; }
+  .panel-heading { gap: 8px; padding: 9px 10px; }
+  .item-heading-actions { gap: 8px; }
+  .filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .filters:not(.filters-expanded) .advanced-filter { display: none; }
+  .item-search { grid-column: 1 / -1; }
   .form-grid { grid-template-columns: 1fr; }
   .filters :deep(.el-select), .filters :deep(.el-input) { width: 100%; }
+  .pagination-wrap { justify-content: center; padding: 10px 4px; }
+  .detail-action-buttons { justify-content: flex-start; }
+  .detail-action-buttons :deep(.el-button + .el-button) { margin-left: 0; }
+  .detail-content :deep(.el-descriptions__cell) { word-break: break-word; }
 }
 </style>

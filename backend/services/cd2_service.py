@@ -9,12 +9,15 @@ Provides gRPC client to communicate with CloudDrive2 server for:
 Set the CD2 server in config.yaml or with CD2_HOST/CD2_PORT.
 """
 
+import hashlib
 import os
 import time
 import logging
 from datetime import datetime, timezone
 from functools import lru_cache
-from typing import Optional
+from pathlib import Path, PurePosixPath
+from typing import Callable, Optional
+from uuid import uuid4
 
 import grpc
 
@@ -116,6 +119,9 @@ def _file_to_dict(f: clouddrive_pb2.CloudDriveFile) -> dict:
         "cloudName": f.CloudAPI.name if f.HasField("CloudAPI") else None,
         "cloudUserName": f.CloudAPI.userName if f.HasField("CloudAPI") else None,
     }
+    sha1 = f.fileHashes.get(clouddrive_pb2.CloudDriveFile.Sha1)
+    if sha1:
+        result["sha1"] = sha1.lower()
 
     # Populate detail properties if the proto has them
     try:
@@ -214,6 +220,186 @@ class CD2Client:
         if not self._token:
             raise RuntimeError("Not authenticated — call login() first.")
         return (("authorization", f"Bearer {self._token}"),)
+
+    def probe_rapid_upload(
+        self, source: Path, target_dir: str, *, allow_verification_reads: bool = False, keep_name: bool = False,
+        verify_sha1: bool = False,
+    ) -> Optional[str]:
+        """Try a CD2 rapid upload with optional bounded reads for 115 verification."""
+        if not source.is_file():
+            raise ValueError(f"Source must be a local file: {source}")
+
+        with source.open("rb") as handle:
+            before = os.fstat(handle.fileno())
+            if not before.st_size:
+                raise ValueError("Use a non-empty file to test rapid upload.")
+            sha1 = hashlib.file_digest(handle, "sha1").hexdigest()
+            after = os.fstat(handle.fileno())
+            if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+                raise RuntimeError("Source changed while calculating SHA-1.")
+
+        def read_source(offset: int, length: int) -> bytes:
+            with source.open("rb") as handle:
+                current = os.fstat(handle.fileno())
+                if (current.st_dev, current.st_ino, current.st_size, current.st_mtime_ns) != (
+                    before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns
+                ):
+                    raise RuntimeError("Source changed after calculating SHA-1.")
+                handle.seek(offset)
+                return handle.read(length)
+
+        return self.probe_rapid_upload_from_hash(
+            source.name, before.st_size, sha1, target_dir,
+            read_range=read_source if allow_verification_reads else None, keep_name=keep_name, verify_sha1=verify_sha1,
+        )
+
+    def probe_rapid_upload_from_hash(
+        self, filename: str, size: int, sha1: str, target_dir: str, *,
+        read_range: Optional[Callable[[int, int], bytes]] = None, keep_name: bool = False,
+        verify_sha1: bool = False, check_destination: bool = True,
+    ) -> Optional[str]:
+        """Probe with an existing SHA-1 and an optional reader for 115 verification ranges.
+
+        Disable check_destination to accept the matching upload's Finish event alone.
+        """
+        directory = PurePosixPath(target_dir)
+        if directory.anchor != "/" or directory == PurePosixPath("/") or ".." in directory.parts:
+            raise ValueError("Specify an absolute CD2 directory below the root.")
+        if filename in ("", ".", "..") or PurePosixPath(filename).name != filename:
+            raise ValueError("Specify a single filename for the rapid upload.")
+        sha1 = sha1.lower()
+        if size <= 0 or len(sha1) != 40 or any(c not in "0123456789abcdef" for c in sha1):
+            raise ValueError("Specify a non-empty file and its SHA-1.")
+
+        prefix_size = 128 * 1024
+        verification_limit = 512 * 1024
+        pb = clouddrive_pb2
+        metadata = self._metadata()
+        device_id = uuid4().hex
+        destination = directory / (filename if keep_name else f"cd2-probe-{device_id}{PurePosixPath(filename).suffix}")
+        if keep_name and any(
+            f["name"].casefold() == destination.name.casefold()
+            for f in self.get_sub_files(str(directory), force_refresh=True)
+        ):
+            raise FileExistsError(f"CD2 destination already exists: {destination}")
+        stream = self._stub.RemoteUploadChannel(
+            pb.RemoteUploadChannelRequest(device_id=device_id), metadata=metadata, timeout=120
+        )
+        upload_id = ""
+        read_requested = False
+        bytes_sent = 0
+        status = pb.UploadFileInfo.WaitforPreprocessing
+        try:
+            stream.initial_metadata()
+            upload_id = self._stub.StartRemoteUpload(
+                pb.StartRemoteUploadRequest(
+                    file_path=str(destination),
+                    file_size=size,
+                    known_hashes={pb.CloudDriveFile.Sha1: sha1},
+                    client_can_calculate_hashes=True,
+                ),
+                metadata=metadata,
+                timeout=30,
+            ).upload_id
+            if not upload_id:
+                raise RuntimeError("CD2 did not return an upload ID.")
+
+            for event in stream:
+                if event.upload_id != upload_id:
+                    continue
+                request = event.WhichOneof("request")
+                if request == "read_data":
+                    read = event.read_data
+                    logger.info(
+                        "CD2 requested %d bytes at offset %d (lazy_read=%s)", read.length, read.offset, read.lazy_read
+                    )
+                    # 115 can ask for the prefix and one challenge range before transfer.
+                    prefix_request = (
+                        bytes_sent == 0
+                        and status in (pb.UploadFileInfo.WaitforPreprocessing, pb.UploadFileInfo.Preprocessing)
+                        and read.lazy_read
+                        and read.offset == 0
+                        and read.length == prefix_size
+                        and prefix_size < size
+                    )
+                    challenge_request = (
+                        bytes_sent == prefix_size
+                        and status == pb.UploadFileInfo.Preprocessing
+                        and read.lazy_read
+                        and read.offset >= prefix_size
+                        and 0 < read.length <= verification_limit - bytes_sent
+                        and read.offset + read.length <= size
+                        and bytes_sent + read.length < size
+                    )
+                    if read_range is None or not (prefix_request or challenge_request):
+                        read_requested = True
+                        break
+
+                    data = read_range(read.offset, read.length)
+                    if len(data) != read.length:
+                        raise RuntimeError("The verification range could not be read in full.")
+                    reply = self._stub.RemoteReadData(
+                        pb.RemoteReadDataUpload(
+                            upload_id=upload_id, offset=read.offset, length=read.length, lazy_read=read.lazy_read,
+                            data=data, is_last_chunk=True,
+                        ),
+                        metadata=metadata,
+                        timeout=15,
+                    )
+                    if not reply.success:
+                        raise RuntimeError(f"CD2 rejected the verification bytes: {reply.error_message}")
+                    bytes_sent += len(data)
+                    logger.info("CD2 accepted %d verification bytes (%d total)", len(data), bytes_sent)
+                if request == "hash_data":
+                    if event.hash_data.hash_type != pb.CloudDriveFile.Sha1:
+                        raise RuntimeError(f"CD2 requested an unsupported hash type: {event.hash_data.hash_type}")
+                    self._stub.RemoteHashProgress(
+                        pb.RemoteHashProgressUpload(
+                            upload_id=upload_id, hash_type=pb.CloudDriveFile.Sha1, hash_value=sha1,
+                            bytes_hashed=size, total_bytes=size,
+                        ),
+                        metadata=metadata,
+                        timeout=15,
+                    )
+                elif request == "status_changed":
+                    status = event.status_changed.status
+                    logger.info("CD2 probe status: %s", pb.UploadFileInfo.Status.Name(status))
+                    if status == pb.UploadFileInfo.Finish:
+                        upload_id = ""
+                        break
+                    if status in (pb.UploadFileInfo.Error, pb.UploadFileInfo.FatalError, pb.UploadFileInfo.Cancelled,
+                                  pb.UploadFileInfo.Skipped, pb.UploadFileInfo.Ignored):
+                        reason = event.status_changed.error_message or pb.UploadFileInfo.Status.Name(status)
+                        raise RuntimeError(f"CD2 upload failed: {reason}")
+            else:
+                raise RuntimeError("CD2 closed the upload channel before reporting a result.")
+        finally:
+            try:
+                if upload_id:
+                    self._stub.RemoteUploadControl(
+                        pb.RemoteUploadControlRequest(upload_id=upload_id, cancel=pb.CancelRemoteUpload()),
+                        metadata=metadata,
+                        timeout=15,
+                    )
+            except grpc.RpcError as exc:
+                if read_requested:
+                    raise RuntimeError(f"CD2 did not confirm cancellation: {exc.code().name}") from exc
+                logger.warning("CD2 could not cancel probe %s: %s", upload_id, exc.code().name)
+            finally:
+                stream.cancel()
+
+        if read_requested:
+            return None
+        if not check_destination:
+            return str(destination)
+        files = self.get_sub_files(str(directory), force_refresh=True)
+        if any(
+            f["name"] == destination.name and f["fileType"] == "file" and f["size"] == size
+            and (not verify_sha1 or f.get("sha1") == sha1)
+            for f in files
+        ):
+            return str(destination)
+        raise RuntimeError(f"CD2 reported completion, but the destination could not be verified: {destination}")
 
     # ------------------------------------------------------------------
     # File-system operations

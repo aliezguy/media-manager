@@ -410,19 +410,49 @@ def update_subscription(payload):
     """PUT 更新订阅"""
     cfg = load_config()
     host = cfg.get("mp_host", "").rstrip('/')
+    sub_id = payload.get("id")
     token = _coerce_mp_token_result(get_mp_token()).token
-    if not host or not token: return False
-    
-    if not payload.get("id"):
+    if not host:
+        logger.warning("[MP订阅更新] 跳过 | id=%s reason=host_missing", sub_id or "-")
+        return False
+
+    if not token:
+        logger.warning("[MP订阅更新] 跳过 | id=%s reason=token_missing", sub_id or "-")
+        return False
+
+    if not sub_id:
+        logger.warning("[MP订阅更新] 跳过 | reason=id_missing payload_keys=%s", sorted(payload.keys()))
         return False
 
     try:
         url = f"{host}/api/v1/subscribe/"
         headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+        logger.info(
+            "[MP订阅更新] 发送PUT | id=%s filter_groups=%s downloader=%s sites=%s",
+            sub_id,
+            payload.get("filter_groups"),
+            payload.get("downloader"),
+            payload.get("sites"),
+        )
         resp = requests.put(url, json=payload, headers=headers, timeout=30)
-        return resp.status_code == 200
+        try:
+            response_data = resp.json()
+        except (TypeError, ValueError):
+            response_data = None
+        api_success = response_data.get("success") if isinstance(response_data, dict) else None
+        message = response_data.get("message") if isinstance(response_data, dict) else None
+        safe_message = _sanitize_response_body(str(message)) if message else "-"
+        log_response = logger.info if resp.status_code == 200 and api_success is True else logger.warning
+        log_response(
+            "[MP订阅更新] PUT响应 | id=%s http=%s api_success=%s message=%s",
+            sub_id,
+            resp.status_code,
+            api_success if api_success is not None else "unknown",
+            safe_message,
+        )
+        return resp.status_code == 200 and api_success is True
     except Exception as e:
-        logger.error(f"❌ 更新异常: {e}")
+        logger.error("[MP订阅更新] PUT异常 | id=%s error=%s", sub_id, _sanitize_response_body(str(e)))
     return False
 
 def get_subscription(sub_id):
@@ -437,7 +467,22 @@ def get_subscription(sub_id):
         headers = {"Authorization": f"Bearer {token}"}
         resp = requests.get(url, headers=headers, timeout=30)
         if resp.status_code == 200:
-            return resp.json()
+            response_data = resp.json()
+            if (
+                isinstance(response_data, dict)
+                and "success" in response_data
+                and "data" in response_data
+            ):
+                if response_data.get("success") is not True:
+                    message = response_data.get("message")
+                    logger.warning(
+                        "[MP订阅详情] 查询失败 | id=%s message=%s",
+                        sub_id,
+                        _sanitize_response_body(str(message)) if message else "-",
+                    )
+                    return None
+                response_data = response_data.get("data")
+            return response_data if isinstance(response_data, dict) else None
     except Exception as e:
         logger.error(f"⚠️ 查询订阅详情失败: {e}")
     return None
@@ -1030,11 +1075,18 @@ async def handle_new_subscription(sub_info):
                 final_payload["sites"] = sites
                 has_changes = True
             
-            logger.info(f"      ✅ 策略应用成功")
+            logger.info(f"      ✅ 追更策略字段已组装，准备写入 MP")
 
         # 4. 提交更改 & 写历史
         if has_changes and sub_id:
+            logger.info(
+                "[新增订阅] 准备写回追更策略 | id=%s scheme=%s filter_groups=%s",
+                sub_id,
+                matched_scheme.get("name") if matched_scheme else "-",
+                final_payload.get("filter_groups"),
+            )
             success = update_subscription(final_payload)
+            logger.info("[新增订阅] MP规则写回调用结束 | id=%s success=%s", sub_id, success)
             if success and matched_scheme:
                 save_history(
                     name, season, tmdb_id, "success", 
@@ -1050,7 +1102,7 @@ async def handle_new_subscription(sub_info):
                     wash_type="new_sub"
                 )
         else:
-            logger.info(f"   💤 无需更新或缺少ID")
+            logger.info("[新增订阅] 未发起写回 | id=%s has_changes=%s", sub_id or "-", has_changes)
 
     except Exception as e:
         logger.error(f"❌ 新增订阅处理异常: {e}")

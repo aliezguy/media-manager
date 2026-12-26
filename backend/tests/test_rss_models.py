@@ -9,7 +9,7 @@ from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
-from database import Base, _run_migrations
+from database import Base, _add_column_type, _run_migrations
 from models import RssFeed, RssItem
 
 
@@ -52,6 +52,54 @@ def test_existing_rss_items_table_gets_recognition_version_migration():
     columns = {column["name"] for column in inspect(engine).get_columns("rss_items")}
     assert "recognition_version" in columns
     engine.dispose()
+
+
+def test_existing_rss_items_table_gets_episode_audit_columns_without_data_loss():
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(bind=engine)
+    with engine.begin() as connection:
+        connection.execute(text("DROP TABLE rss_items"))
+        connection.execute(text("""
+            CREATE TABLE rss_items (
+                id INTEGER PRIMARY KEY,
+                feed_id INTEGER NOT NULL,
+                guid VARCHAR(255),
+                fingerprint VARCHAR(64) NOT NULL,
+                recognition_version INTEGER NOT NULL DEFAULT 0
+            )
+        """))
+        connection.execute(text(
+            "INSERT INTO rss_items (id, feed_id, guid, fingerprint) "
+            "VALUES (17, 3, 'old-guid', 'old-fingerprint')"
+        ))
+
+    _run_migrations(engine)
+
+    columns = {column["name"] for column in inspect(engine).get_columns("rss_items")}
+    expected_columns = {
+        "tmdb_id",
+        "season_number",
+        "episode_numbers",
+        "recheck_reason",
+        "next_recheck_at",
+        "last_rechecked_at",
+    }
+    assert expected_columns <= columns
+    with engine.connect() as connection:
+        assert connection.execute(
+            text("SELECT guid FROM rss_items WHERE id = 17")
+        ).scalar_one() == "old-guid"
+    engine.dispose()
+
+
+def test_rss_episode_migration_uses_dialect_compatible_types():
+    assert _add_column_type("mysql", "tmdb_id", table_name="rss_items") == "INTEGER"
+    assert _add_column_type("mysql", "season_number", table_name="rss_items") == "INTEGER"
+    assert _add_column_type("mysql", "episode_numbers", table_name="rss_items") == "JSON"
+    assert _add_column_type("mysql", "recheck_reason", table_name="rss_items") == "VARCHAR(128)"
+    assert _add_column_type("mysql", "next_recheck_at", table_name="rss_items") == "DATETIME"
+    assert _add_column_type("mysql", "last_rechecked_at", table_name="rss_items") == "DATETIME"
+    assert _add_column_type("sqlite", "episode_numbers", table_name="rss_items") == "TEXT"
 
 
 def test_rss_item_rejects_duplicate_fingerprint_for_same_feed(db_session):

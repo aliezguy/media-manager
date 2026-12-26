@@ -5,15 +5,16 @@ import json
 import logging
 import re
 from typing import Any, Literal
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from croniter import croniter
 from pydantic import BaseModel, Field, StrictBool, field_validator
 from sqlalchemy.orm import Session
 
-from config.settings import load_config, save_config
+from config.settings import DEFAULT_CONFIG, load_config, save_config
 from database import get_db
-from models import RssFeed, RssItem
+from models import RssCd2UploadLog, RssFeed, RssItem
 from services.mp_service import recognize_torrent_with_mp
 from services.rss_filter_service import (
     normalize_global_rules,
@@ -114,6 +115,22 @@ class GlobalRssRulesPayload(BaseModel):
     unknown_version: Literal["hold", "reject"] = "hold"
     remove_torrent_after_completion: StrictBool = False
     same_release_group_after_first: StrictBool = False
+
+
+class RssCd2UploadPayload(BaseModel):
+    id: str | None = None
+    name: str = ""
+    enabled: StrictBool = False
+    source_root: str = ""
+    scan_root: str = ""
+    target_dir: str = ""
+    cron_expression: str = ""
+    nas_ssh_host: str = ""
+    nas_ssh_port: int | None = Field(default=None, ge=1, le=65535)
+
+
+class RssCd2UploadRulesPayload(BaseModel):
+    rules: list[RssCd2UploadPayload]
 
 
 class DecisionPayload(BaseModel):
@@ -584,6 +601,55 @@ def cleanup_completed_rss_items(
     from services.rss_download_cleanup_service import cleanup_completed_rss_downloads
 
     return cleanup_completed_rss_downloads(db, feed_id=feed_id)
+
+
+@router.get("/rss/cd2-upload/logs")
+def list_rss_cd2_upload_logs(
+    status: Literal["success", "miss", "retry", "failed"] | None = None,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=25, ge=1, le=100),
+    db: Session = Depends(get_db),
+):
+    query = db.query(RssCd2UploadLog)
+    if status:
+        query = query.filter(RssCd2UploadLog.status == status)
+    total = query.count()
+    logs = query.order_by(RssCd2UploadLog.id.desc()).offset((page - 1) * page_size).limit(page_size).all()
+    return {"total": total, "items": [
+        {"id": log.id, "created_at": log.created_at.isoformat(timespec="seconds"), "origin": log.origin,
+         "phase": log.phase, "status": log.status, "rss_item_id": log.rss_item_id, "source_path": log.source_path,
+         "target_path": log.target_path, "detail": log.detail}
+        for log in logs
+    ]}
+
+
+@router.get("/rss/cd2-upload/config")
+def get_rss_cd2_upload_config():
+    from services.rss_cd2_upload_service import get_upload_rules
+
+    defaults = DEFAULT_CONFIG["rss_cd2_upload"]
+    return {"rules": [{**{key: rule.get(key, default) for key, default in defaults.items()},
+                        "id": rule["id"], "name": rule.get("name", "")} for rule in get_upload_rules(load_config())]}
+
+
+@router.put("/rss/cd2-upload/config")
+def update_rss_cd2_upload_config(payload: RssCd2UploadRulesPayload):
+    from services.rss_cd2_upload_service import get_upload_settings
+    from services.scheduler_service import sync_rss_cd2_upload_job
+
+    rules = []
+    for rule in payload.rules:
+        config = {key: value.strip() if isinstance(value, str) else value for key, value in rule.model_dump().items()}
+        config["id"] = config["id"] or uuid4().hex
+        rules.append(config)
+    config = {"rules": rules}
+    try:
+        get_upload_settings({"rss_cd2_upload": config})
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    save_config({"rss_cd2_upload": config})
+    sync_rss_cd2_upload_job()
+    return config
 
 
 @router.get("/rss/cleanup/config")

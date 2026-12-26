@@ -8,12 +8,21 @@ import pytest
 from services import mp_service
 from services import organize_service
 
+mp = mp_service
+
 
 class FakeResponse:
-    def __init__(self, payload=None, status_code=200, json_error: Exception | None = None):
+    def __init__(
+        self,
+        payload=None,
+        status_code=200,
+        json_error: Exception | None = None,
+        text: str = "",
+    ):
         self._payload = payload
         self.status_code = status_code
         self._json_error = json_error
+        self.text = text
 
     def json(self):
         if self._json_error:
@@ -108,6 +117,162 @@ def test_media_info_title_and_category_are_preserved_for_rss_recognition():
     assert result["title"] == "一瓯春"
     assert result["tmdb_name"] == "一瓯春"
     assert result["category"] == "国产剧"
+
+
+def test_meta_info_year_survives_empty_media_info_year():
+    payload = {
+        "success": True,
+        "data": {
+            "meta_info": {"name": "走马上任", "year": "2026", "type": "电视剧"},
+            "media_info": {"title": "走马上任", "year": None, "tmdb_id": 275297},
+        },
+    }
+
+    result = mp_service.normalize_mp_recognition(payload, "Let s Go S01E01 2026")
+
+    assert result is not None
+    assert result["year"] == "2026"
+
+
+def test_check_mp_subscription_matches_tmdb_and_season(monkeypatch):
+    mp.clear_mp_subscription_cache()
+    monkeypatch.setattr(
+        mp, "load_config", lambda: {"mp_host": "http://moviepilot.test"}
+    )
+    monkeypatch.setattr(mp, "get_mp_token", lambda: "test-token")
+    calls = []
+
+    def fake_get(url, **kwargs):
+        calls.append((url, kwargs))
+        return FakeResponse(
+            {"data": [{"id": 17, "tmdbid": 296202, "season": 2, "state": "R"}]},
+        )
+
+    monkeypatch.setattr(mp.requests, "get", fake_get)
+
+    result = mp.check_mp_subscription(296202, 2)
+
+    assert result["status"] == "subscribed"
+    assert result["subscription_id"] == 17
+    assert calls[0][0].endswith("/api/v1/subscribe/media/296202")
+    assert calls[0][1]["params"] == {
+        "media_source": "themoviedb",
+        "season": 2,
+    }
+
+
+def test_check_mp_subscription_matches_v3_media_identity(monkeypatch):
+    mp.clear_mp_subscription_cache()
+    monkeypatch.setattr(
+        mp, "load_config", lambda: {"mp_host": "http://moviepilot.test"}
+    )
+    monkeypatch.setattr(mp, "get_mp_token", lambda: "test-token")
+    calls = []
+
+    def fake_get(url, **kwargs):
+        calls.append((url, kwargs))
+        return FakeResponse(
+            {
+                "success": True,
+                "message": "",
+                "data": {
+                    "id": 356,
+                    "media_id": "154770",
+                    "media_source": "themoviedb",
+                    "season": 5,
+                    "type": "电视剧",
+                    "state": "R",
+                },
+            }
+        )
+
+    monkeypatch.setattr(mp.requests, "get", fake_get)
+
+    result = mp.check_mp_subscription(154770, 5)
+
+    assert result["status"] == "subscribed"
+    assert result["subscription_id"] == 356
+    assert calls == [
+        (
+            "http://moviepilot.test/api/v1/subscribe/media/154770",
+            {
+                "headers": {"Authorization": "Bearer test-token"},
+                "params": {"media_source": "themoviedb", "season": 5},
+                "timeout": 10,
+            },
+        )
+    ]
+
+
+def test_check_mp_subscription_requires_matching_v3_media_source(monkeypatch):
+    mp.clear_mp_subscription_cache()
+    monkeypatch.setattr(
+        mp, "load_config", lambda: {"mp_host": "http://moviepilot.test"}
+    )
+    monkeypatch.setattr(mp, "get_mp_token", lambda: "test-token")
+    monkeypatch.setattr(
+        mp.requests,
+        "get",
+        lambda *args, **kwargs: FakeResponse(
+            {
+                "success": True,
+                "message": "",
+                "data": {
+                    "id": 356,
+                    "media_id": "154770",
+                    "media_source": "douban",
+                    "season": 5,
+                    "type": "电视剧",
+                    "state": "R",
+                },
+            }
+        ),
+    )
+
+    result = mp.check_mp_subscription(154770, 5)
+
+    assert result["status"] == "not_subscribed"
+    assert result["subscription_id"] is None
+
+
+def test_check_mp_subscription_returns_unknown_on_api_failure(monkeypatch):
+    mp.clear_mp_subscription_cache()
+    monkeypatch.setattr(
+        mp, "load_config", lambda: {"mp_host": "http://moviepilot.test"}
+    )
+    monkeypatch.setattr(mp, "get_mp_token", lambda: "test-token")
+    monkeypatch.setattr(
+        mp.requests,
+        "get",
+        lambda *args, **kwargs: FakeResponse(
+            {}, status_code=503, text="temporary failure"
+        ),
+    )
+
+    result = mp.check_mp_subscription(296202, 2)
+
+    assert result["status"] == "unknown"
+    assert "HTTP 503" in result["reason"]
+
+
+def test_check_mp_subscription_returns_not_subscribed_when_no_match(monkeypatch):
+    mp.clear_mp_subscription_cache()
+    monkeypatch.setattr(
+        mp, "load_config", lambda: {"mp_host": "http://moviepilot.test"}
+    )
+    monkeypatch.setattr(mp, "get_mp_token", lambda: "test-token")
+    monkeypatch.setattr(
+        mp.requests,
+        "get",
+        lambda *args, **kwargs: FakeResponse(
+            {"data": [{"id": 18, "tmdbid": 296202, "season": 1}]},
+        ),
+    )
+
+    result = mp.check_mp_subscription(296202, 2)
+
+    assert result["status"] == "not_subscribed"
+    assert result["subscription_id"] is None
 
 
 def test_complete_media_preserves_total_seasons_and_episodes():

@@ -24,6 +24,107 @@ class FakeResponse:
         return self._json_data
 
 
+def _mock_subscription_detail(monkeypatch, payload):
+    monkeypatch.setattr(mp, "load_config", lambda: {"mp_host": "http://mp.test"})
+    monkeypatch.setattr(mp, "get_mp_token", lambda: "test-token")
+    monkeypatch.setattr(
+        mp.requests,
+        "get",
+        lambda *args, **kwargs: FakeResponse(200, json_data=payload),
+    )
+
+
+def test_get_subscription_unwraps_success_data_envelope(monkeypatch):
+    subscription = {"id": 513, "name": "喜人奇妙夜", "filter_groups": []}
+    _mock_subscription_detail(
+        monkeypatch,
+        {"success": True, "message": "ok", "data": subscription},
+    )
+
+    assert mp.get_subscription(513) == subscription
+
+
+def test_get_subscription_keeps_direct_subscription_response(monkeypatch):
+    subscription = {"id": 513, "name": "喜人奇妙夜", "filter_groups": []}
+    _mock_subscription_detail(monkeypatch, subscription)
+
+    assert mp.get_subscription(513) == subscription
+
+
+def test_new_subscription_writes_rule_when_detail_is_wrapped(monkeypatch):
+    subscription = {
+        "id": 513,
+        "name": "喜人奇妙夜",
+        "season": 1,
+        "best_version": 0,
+        "media_category": "综艺",
+        "filter_groups": [],
+    }
+    _mock_subscription_detail(
+        monkeypatch,
+        {"success": True, "message": "ok", "data": subscription},
+    )
+    monkeypatch.setattr(mp, "get_mp_token", lambda: "test-token")
+    monkeypatch.setattr(
+        mp,
+        "load_config",
+        lambda: {
+            "mp_host": "http://mp.test",
+            "subscribe_schemes": [
+                {
+                    "name": "综艺",
+                    "keywords": ["综艺"],
+                    "filter_groups": ["追更综艺"],
+                    "downloader": "qb网盘追更",
+                    "sites": [1, 16],
+                }
+            ],
+        },
+    )
+    put_requests = []
+
+    def fake_put(url, json, headers, timeout):
+        put_requests.append((url, json))
+        return FakeResponse(200, json_data={"success": True, "message": "ok"})
+
+    monkeypatch.setattr(mp.requests, "put", fake_put)
+    monkeypatch.setattr(mp, "save_history", lambda *args, **kwargs: None)
+
+    asyncio.run(
+        mp.handle_new_subscription(
+            {
+                "id": 513,
+                "name": "喜人奇妙夜",
+                "tmdbid": 257161,
+                "season": 1,
+                "type": "tv",
+                "category": "综艺",
+                "total_episode": 23,
+            }
+        )
+    )
+
+    assert len(put_requests) == 1
+    assert put_requests[0][0] == "http://mp.test/api/v1/subscribe/"
+    assert put_requests[0][1]["id"] == 513
+    assert put_requests[0][1]["filter_groups"] == ["追更综艺"]
+
+
+def test_update_subscription_rejects_api_failure_with_http_200(monkeypatch):
+    monkeypatch.setattr(mp, "load_config", lambda: {"mp_host": "http://mp.test"})
+    monkeypatch.setattr(mp, "get_mp_token", lambda: "test-token")
+    monkeypatch.setattr(
+        mp.requests,
+        "put",
+        lambda *args, **kwargs: FakeResponse(
+            200,
+            json_data={"success": False, "message": "订阅不存在"},
+        ),
+    )
+
+    assert mp.update_subscription({"id": 513, "filter_groups": ["追更综艺"]}) is False
+
+
 def test_moviepilot_logs_reach_root_file_handler_under_uvicorn(tmp_path):
     log_path = tmp_path / "app.log"
     backend_dir = os.path.dirname(os.path.dirname(mp.__file__))

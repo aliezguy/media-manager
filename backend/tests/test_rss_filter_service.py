@@ -5,7 +5,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from services.rss_filter_service import evaluate_item, normalize_filter_rules
+from services.rss_filter_service import (
+    evaluate_item,
+    evaluate_item_with_global_rules,
+    merge_filter_rules,
+    normalize_filter_rules,
+)
+from services import rss_filter_service
 
 
 def _item(
@@ -30,6 +36,7 @@ def test_normalize_rules_fills_omitted_arrays_and_ignores_unknown_keys():
         }
     ) == {
         "media_types": ["电视剧", "综艺"],
+        "media_categories": [],
         "include_keywords": [],
         "exclude_keywords": [],
         "years": [],
@@ -38,7 +45,172 @@ def test_normalize_rules_fills_omitted_arrays_and_ignores_unknown_keys():
         "exclude_tags": [],
         "free_only": False,
         "mode": "auto",
+        "min_seeders": None,
+        "exclude_short_drama": False,
+        "exclude_mp_subscribed": False,
+        "version_policy": "any",
+        "unknown_seeders": "hold",
+        "unknown_version": "hold",
+        "remove_torrent_after_completion": False,
+        "free_guard_base_minutes": 30,
+        "free_guard_minutes_per_gib": 2,
+        "free_pause_before_minutes": 10,
     }
+
+
+def test_global_rules_use_strict_greater_than_five_for_seeders():
+    rules = {"media_types": ["电视剧"], "min_seeders": 5}
+    at_threshold = evaluate_item_with_global_rules(
+        _item(
+            recognition_data={"media_type": "电视剧", "category": "国产剧"},
+            raw_data={"swarm_info": {"seeders": 5}},
+        ),
+        {"enabled": True, **rules},
+        {"mode": "auto"},
+    )
+    above_threshold = evaluate_item_with_global_rules(
+        _item(
+            recognition_data={"media_type": "电视剧", "category": "国产剧"},
+            raw_data={"swarm_info": {"seeders": 6}},
+        ),
+        {"enabled": True, **rules},
+        {"mode": "auto"},
+    )
+
+    assert at_threshold == {
+        "decision": "reject",
+        "reason": "做种数不足：5（要求 > 5）",
+    }
+    assert above_threshold == {
+        "decision": "approve",
+        "reason": "符合全部筛选规则",
+    }
+
+
+def test_unknown_seeders_are_pending_instead_of_auto_approved():
+    result = evaluate_item_with_global_rules(
+        _item(
+            recognition_data={"media_type": "电视剧", "category": "国产剧"},
+            raw_data={"swarm_info": {"seeders": None}},
+        ),
+        {"enabled": True, "media_types": ["电视剧"], "min_seeders": 5},
+        {"mode": "auto"},
+    )
+
+    assert result == {"decision": "pending", "reason": "做种数未知，等待详情补充"}
+
+
+def test_global_category_short_drama_and_version_rules_are_applied():
+    short_drama = evaluate_item_with_global_rules(
+        _item(
+            title="微短剧 Example",
+            recognition_data={"media_type": "电视剧", "category": "国产剧"},
+            raw_data={
+                "swarm_info": {"seeders": 6},
+                "release_info": {"quality_tags": ["WEB-DL"]},
+            },
+        ),
+        {
+            "enabled": True,
+            "media_types": ["电视剧"],
+            "media_categories": ["国产剧"],
+            "exclude_short_drama": True,
+            "version_policy": "normal_or_dv",
+        },
+        {"mode": "auto"},
+    )
+    hq = evaluate_item_with_global_rules(
+        _item(
+            recognition_data={"media_type": "电视剧", "category": "国产剧"},
+            raw_data={
+                "swarm_info": {"seeders": 6},
+                "release_info": {"quality_tags": ["HQ"]},
+            },
+        ),
+        {"enabled": True, "media_types": ["电视剧"], "version_policy": "normal_or_dv"},
+        {"mode": "auto"},
+    )
+
+    assert short_drama == {"decision": "reject", "reason": "识别为短剧"}
+    assert hq == {"decision": "reject", "reason": "版本 HQ 被排除"}
+
+
+@pytest.mark.parametrize(
+    ("title", "decision", "reason"),
+    [
+        ("Show.S01E01.2160p.WEB-DL.H265", "approve", "符合全部筛选规则"),
+        ("Show.S01E01.2160p.WEB-DL.DV", "approve", "符合全部筛选规则"),
+        ("Show.S01E01.2160p.WEB-DL.DV.HDR", "approve", "符合全部筛选规则"),
+        ("Show.S01E01.2160p.WEB-DL.DoVi.HDR", "approve", "符合全部筛选规则"),
+        ("Show.S01E01.2160p.WEB-DL.HDR", "reject", "版本 HDR 被排除"),
+        ("Show.S01E01.2160p.WEB-DL.HDR10+", "reject", "版本 HDR10+ 被排除"),
+        ("Show.S01E01.2160p.WEB-DL.HLG", "reject", "版本 HLG 被排除"),
+        ("Show.S01E01.2160p.WEB-DL.HQ", "reject", "版本 HQ 被排除"),
+        ("Show.S01E01.2160p.WEB-DL.60FPS", "reject", "版本 60FPS 被排除"),
+        ("Show.S01E01.2160p.WEB-DL.DV.60FPS", "reject", "版本 60FPS 被排除"),
+    ],
+)
+def test_normal_or_dv_rejects_hq_high_frame_rate_and_hdr_without_dv(
+    title, decision, reason
+):
+    result = evaluate_item_with_global_rules(
+        _item(title=title, recognition_data={"media_type": "电视剧"}),
+        {"enabled": True, "version_policy": "normal_or_dv"},
+        {"mode": "auto"},
+    )
+
+    assert result == {"decision": decision, "reason": reason}
+
+
+def test_mp_subscription_exclusion_rejects_confirmed_and_holds_unknown():
+    subscribed = evaluate_item(
+        _item(
+            recognition_data={"media_type": "电视剧"},
+            raw_data={"mp_subscription": {"status": "subscribed"}},
+        ),
+        {"media_types": ["电视剧"], "exclude_mp_subscribed": True, "mode": "auto"},
+    )
+    unknown = evaluate_item(
+        _item(
+            recognition_data={"media_type": "电视剧"},
+            raw_data={"mp_subscription": {"status": "unknown"}},
+        ),
+        {"media_types": ["电视剧"], "exclude_mp_subscribed": True, "mode": "auto"},
+    )
+
+    assert subscribed == {"decision": "reject", "reason": "MoviePilot 已有订阅"}
+    assert unknown == {
+        "decision": "pending",
+        "reason": "MoviePilot 订阅状态未知，暂不自动投递",
+    }
+
+
+def test_mp_subscription_exclusion_is_a_rule_without_other_filters():
+    result = evaluate_item(
+        _item(
+            recognition_data={"media_type": "电视剧"},
+            raw_data={"mp_subscription": {"status": "not_subscribed"}},
+        ),
+        {"exclude_mp_subscribed": True, "mode": "auto"},
+    )
+
+    assert result == {"decision": "approve", "reason": "符合全部筛选规则"}
+
+
+def test_feed_rules_cannot_weaken_global_threshold_or_exclusion():
+    effective = merge_filter_rules(
+        {
+            "enabled": True,
+            "min_seeders": 5,
+            "exclude_short_drama": True,
+            "version_policy": "normal_or_dv",
+        },
+        {"min_seeders": 2, "exclude_short_drama": False, "version_policy": "any"},
+    )
+
+    assert effective["min_seeders"] == 5
+    assert effective["exclude_short_drama"] is True
+    assert effective["version_policy"] == "normal_or_dv"
 
 
 def test_free_only_rule_defaults_false_and_accepts_only_real_booleans():
@@ -46,6 +218,100 @@ def test_free_only_rule_defaults_false_and_accepts_only_real_booleans():
     assert normalize_filter_rules({"free_only": True})["free_only"] is True
     assert normalize_filter_rules({"free_only": 1})["free_only"] is False
     assert normalize_filter_rules({"free_only": "true"})["free_only"] is False
+
+
+def test_cleanup_policy_does_not_block_auto_approval_without_filters():
+    result = evaluate_item(
+        _item(recognition_data={"media_type": "电视剧"}),
+        {"remove_torrent_after_completion": True, "mode": "auto"},
+    )
+
+    assert result == {"decision": "approve", "reason": "符合全部筛选规则"}
+
+
+def test_auto_mode_with_no_restrictive_filters_approves_recognized_release():
+    result = evaluate_item_with_global_rules(
+        _item(recognition_data={"media_type": "电视剧"}),
+        {},
+        {"mode": "auto"},
+    )
+
+    assert result == {"decision": "approve", "reason": "符合全部筛选规则"}
+
+
+def test_free_only_holds_unknown_and_rejects_confirmed_non_free():
+    unknown = evaluate_item_with_global_rules(
+        _item(
+            recognition_data={"media_type": "电视剧"},
+            raw_data={"free_info": {"status": "unknown"}},
+        ),
+        {},
+        {"mode": "auto", "free_only": True},
+    )
+    paid = evaluate_item_with_global_rules(
+        _item(
+            recognition_data={"media_type": "电视剧"},
+            raw_data={"free_info": {"status": "not_free"}},
+        ),
+        {},
+        {"mode": "auto", "free_only": True},
+    )
+
+    assert unknown == {"decision": "pending", "reason": "免费状态未知，等待详情复查"}
+    assert paid == {"decision": "reject", "reason": "资源非免费"}
+
+
+def test_dynamic_rule_results_have_machine_readable_recheck_reasons():
+    classify = getattr(rss_filter_service, "get_recheck_reason_code", None)
+    assert callable(classify)
+
+    cases = [
+        (
+            _item(
+                recognition_data={"media_type": "电视剧"},
+                raw_data={"swarm_info": {"seeders": 5}},
+            ),
+            {"enabled": True, "min_seeders": 5},
+            {"mode": "auto"},
+            "seeders_below_minimum",
+        ),
+        (
+            _item(
+                recognition_data={"media_type": "电视剧"},
+                raw_data={"swarm_info": {"seeders": None}},
+            ),
+            {"enabled": True, "min_seeders": 5, "unknown_seeders": "hold"},
+            {"mode": "auto"},
+            "seeders_unknown",
+        ),
+        (
+            _item(
+                recognition_data={"media_type": "电视剧"},
+                raw_data={"free_info": {"status": "unknown"}},
+            ),
+            {},
+            {"mode": "auto", "free_only": True},
+            "free_status_unknown",
+        ),
+        (
+            _item(recognition_data={"media_type": "电视剧"}, title="Series.S01E01"),
+            {},
+            {"mode": "auto", "version_policy": "normal_or_dv", "unknown_version": "hold"},
+            "version_unknown",
+        ),
+    ]
+
+    for item, global_rules, feed_rules, expected in cases:
+        result = evaluate_item_with_global_rules(item, global_rules, feed_rules)
+        assert classify(item, result, global_rules, feed_rules) == expected
+
+    explicit_reject = {"enabled": True, "min_seeders": 5, "unknown_seeders": "reject"}
+    unknown_item = _item(
+        recognition_data={"media_type": "电视剧"},
+        raw_data={"swarm_info": {"seeders": None}},
+    )
+    result = evaluate_item_with_global_rules(unknown_item, explicit_reject, {"mode": "auto"})
+    assert classify(unknown_item, result, explicit_reject, {"mode": "auto"}) is None
 
 
 def test_version_rules_require_resolution_and_exclude_quality_tag():

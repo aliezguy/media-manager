@@ -108,6 +108,15 @@ DEFAULT_CONFIG = {
         "is_active": False,
         "last_run_at": None,
     },
+    "rss_cd2_upload": {
+        "enabled": False,
+        "source_root": "",
+        "scan_root": "",
+        "target_dir": "",
+        "cron_expression": "",
+        "nas_ssh_host": "",
+        "nas_ssh_port": None,
+    },
     # RSS 自动化硬规则（默认关闭，启用后单订阅只能进一步收紧）
     "rss_global_rules": {
         "enabled": False,

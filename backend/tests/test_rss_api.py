@@ -12,7 +12,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from database import Base, get_db
-from models import RssFeed, RssItem
+from models import RssFeed, RssItem, RssItemAuditEvent
 from routers import rss as rss_router
 from services.rss_service import FetchResult
 
@@ -71,6 +71,183 @@ def test_main_application_registers_rss_routes(monkeypatch):
     paths = {route.path for route in main_app.routes}
     assert "/api/rss/feeds" in paths
     assert "/api/rss/items/{item_id}/recognize" in paths
+    assert "/api/rss/cd2-upload/config" in paths
+    assert "/api/rss/cd2-upload/logs" in paths
+
+
+def test_cd2_upload_paths_and_schedule_are_saved_together(api, monkeypatch):
+    from services import scheduler_service
+
+    client, _ = api
+    stored = {"rss_cd2_upload": {"enabled": False, "source_root": "/volume2/下载"}}
+    resynced = []
+    monkeypatch.setattr(rss_router, "load_config", lambda: stored)
+    monkeypatch.setattr(rss_router, "save_config", stored.update)
+    monkeypatch.setattr(scheduler_service, "sync_rss_cd2_upload_job", lambda: resynced.append(True))
+    url = "/api/rss/cd2-upload/config"
+    [legacy] = client.get(url).json()["rules"]
+    assert legacy["scan_root"] == "" and legacy["id"] == "default"
+
+    config = {"enabled": True, "source_root": "/volume2/下载", "scan_root": "/volume2/待秒传",
+              "target_dir": "/115/网盘整理/网盘库待整理", "nas_ssh_host": "synology",
+              "nas_ssh_port": None, "cron_expression": "*/5 * * * *", "id": "default", "name": "电视剧"}
+    invalid = client.put(url, json={"rules": [{**config, "cron_expression": "every five minutes"}]})
+    assert invalid.status_code == 400
+    assert not resynced
+    duplicate = client.put(url, json={"rules": [config, {**config, "id": "duplicate"}]})
+    assert duplicate.status_code == 400
+    saved = client.put(url, json={"rules": [config, {**config, "id": None, "name": "电影",
+        "source_root": "", "scan_root": "/volume2/电影", "target_dir": "/115/电影"}]}).json()
+    assert saved["rules"][0] == config and saved["rules"][1]["id"] not in (None, "default")
+    assert client.get(url).json() == saved
+    assert resynced == [True]
+
+
+def test_cd2_upload_logs_filter_and_paginate_sanitized_attempts(api):
+    from services.rss_cd2_upload_service import record_upload_log
+
+    client, sessions = api
+    with sessions() as db:
+        record_upload_log(db, origin="scan", phase="upload", status="failed", detail="CD2 failed token=example-secret",
+                          source_path="/volume2/待秒传/旧集.mkv", target_path="/115/网盘整理/旧集.mkv")
+        record_upload_log(db, origin="rss", phase="delete", status="success", detail="源文件已删除", rss_item_id=12)
+        db.commit()
+
+    url = "/api/rss/cd2-upload/logs"
+    recent = client.get(url, params={"page_size": 1}).json()
+    assert recent["total"] == 2 and len(recent["items"]) == 1
+    assert recent["items"][0]["rss_item_id"] == 12
+    previous = client.get(url, params={"page_size": 1, "page": 2}).json()
+    assert previous["items"][0]["status"] == "failed"
+    failed = client.get(url, params={"status": "failed"}).json()
+    assert failed["total"] == 1
+    assert failed["items"][0]["source_path"] == "/volume2/待秒传/旧集.mkv"
+    assert failed["items"][0]["detail"] == "CD2 failed token=***"
+
+
+def test_global_rss_rules_round_trip(api, monkeypatch):
+    client, _testing_session = api
+    stored = {
+        "qb_configs": [{"id": "qb-main", "name": "Main", "active": True}],
+        "rss_global_rules": {},
+    }
+    monkeypatch.setattr(rss_router, "load_config", lambda: stored)
+    monkeypatch.setattr(
+        rss_router,
+        "save_config",
+        lambda update: stored.update(update),
+    )
+    payload = {
+        "enabled": True,
+        "media_types": ["电视剧"],
+        "media_categories": ["国产剧"],
+        "min_seeders": 5,
+        "exclude_short_drama": True,
+        "version_policy": "normal_or_dv",
+        "unknown_seeders": "hold",
+        "unknown_version": "hold",
+        "remove_torrent_after_completion": True,
+        "same_release_group_after_first": True,
+    }
+
+    response = client.put("/api/rss/automation/config", json=payload)
+
+    assert response.status_code == 200
+    assert response.json()["enabled"] is True
+    assert response.json()["min_seeders"] == 5
+    assert response.json()["same_release_group_after_first"] is True
+    assert client.get("/api/rss/automation/config").json() == response.json()
+
+
+def test_cleanup_completed_route_returns_summary_without_file_delete(api, monkeypatch):
+    client, _testing_session = api
+    observed = []
+
+    def fake_cleanup(db, feed_id=None):
+        observed.append(feed_id)
+        return {"checked": 2, "cleaned": 1, "skipped": 1, "failed": 0}
+
+    monkeypatch.setattr(
+        "services.rss_download_cleanup_service.cleanup_completed_rss_downloads",
+        fake_cleanup,
+    )
+
+    response = client.post("/api/rss/items/cleanup-completed", params={"feed_id": 7})
+
+    assert response.status_code == 200
+    assert response.json() == {"checked": 2, "cleaned": 1, "skipped": 1, "failed": 0}
+    assert observed == [7]
+
+
+def test_rss_item_events_are_ordered_and_secrets_are_not_exposed(api):
+    client, testing_session = api
+    with testing_session() as db:
+        feed = RssFeed(name="Audit", url="https://tracker.test/rss")
+        db.add(feed)
+        db.flush()
+        item = RssItem(feed_id=feed.id, fingerprint="audit-fingerprint", title="Audit item")
+        db.add(item)
+        db.flush()
+        db.add(
+            RssItemAuditEvent(
+                feed_id=feed.id,
+                item_id=item.id,
+                event_type="discovered",
+                to_status="DISCOVERED",
+                created_at=datetime(2026, 1, 1),
+            )
+        )
+        event = RssItemAuditEvent(
+            feed_id=feed.id,
+            item_id=item.id,
+            event_type="recognized",
+            from_status="DISCOVERED",
+            to_status="RECOGNIZED",
+            created_at=datetime(2026, 1, 2),
+            details={
+                "title": "Audit item",
+                "cookie": "session-secret",
+                "url": "https://tracker.test/details?id=1&passkey=url-secret",
+                "html": "<html><body>private page</body></html>",
+            },
+        )
+        db.add(event)
+        db.commit()
+        item_id = item.id
+
+    response = client.get(f"/api/rss/items/{item_id}/events")
+
+    assert response.status_code == 200
+    events = response.json()["events"]
+    assert [event["event_type"] for event in events] == ["discovered", "recognized"]
+    assert events[1]["details"]["title"] == "Audit item"
+    assert "session-secret" not in response.text
+    assert "url-secret" not in response.text
+    assert "private page" not in response.text
+
+
+def test_non_free_cleanup_api_keeps_the_original_item_id(api):
+    client, testing_session = api
+    feed_id = client.post("/api/rss/feeds", json=_feed_payload()).json()["feed_id"]
+    with testing_session() as db:
+        item = RssItem(
+            feed_id=feed_id,
+            guid="retained-api-guid",
+            fingerprint="retained-api-fingerprint",
+            status="RECOGNIZED",
+            raw_data={"free_info": {"status": "not_free"}},
+        )
+        db.add(item)
+        db.commit()
+        item_id = item.id
+
+    response = client.post("/api/rss/items/cleanup-non-free")
+
+    assert response.status_code == 200
+    assert response.json() == {"deleted": 0, "retained": 1, "skipped": 0}
+    with testing_session() as db:
+        assert db.get(RssItem, item_id) is not None
+        assert db.query(RssItemAuditEvent).filter_by(item_id=item_id).one().event_type == "non_free_retained"
 
 
 def test_feed_crud_validates_input_masks_secrets_and_preserves_item_history(api):
@@ -109,6 +286,18 @@ def test_feed_crud_validates_input_masks_secrets_and_preserves_item_history(api)
     assert updated.json()["name"] == "Tracker Updated"
     assert updated.json()["auto_submit"] is True
 
+    retained_url = client.put(
+        f"/api/rss/feeds/{feed_id}",
+        json={
+            key: value
+            for key, value in _feed_payload(name="Keep RSS URL").items()
+            if key != "url"
+        },
+    )
+    assert retained_url.status_code == 200
+    with testing_session() as db:
+        assert db.get(RssFeed, feed_id).url == "https://tracker.test/rss?passkey=feed-secret"
+
     omitted_auto_submit = client.post(
         "/api/rss/feeds",
         json={key: value for key, value in _feed_payload().items() if key != "auto_submit"},
@@ -138,7 +327,7 @@ def test_feed_crud_validates_input_masks_secrets_and_preserves_item_history(api)
         assert db.get(RssItem, item_id) is not None
 
 
-def test_manual_non_free_cleanup_preserves_submitted_and_unknown_items(api):
+def test_manual_non_free_cleanup_retains_all_items_and_reports_review_counts(api):
     client, testing_session = api
     feed_id = client.post("/api/rss/feeds", json=_feed_payload()).json()["feed_id"]
     with testing_session() as db:
@@ -176,9 +365,11 @@ def test_manual_non_free_cleanup_preserves_submitted_and_unknown_items(api):
     response = client.post("/api/rss/items/cleanup-non-free", params={"feed_id": feed_id})
 
     assert response.status_code == 200
-    assert response.json() == {"deleted": 1, "skipped": 2}
+    assert response.json() == {"deleted": 0, "retained": 1, "skipped": 2}
     with testing_session() as db:
-        assert db.query(RssItem).filter(RssItem.feed_id == feed_id).count() == 2
+        assert {
+            item.guid for item in db.query(RssItem).filter(RssItem.feed_id == feed_id).all()
+        } == {"cleanup-paid", "cleanup-submitted", "cleanup-unknown"}
 
 
 def test_rss_cleanup_config_api_validates_and_syncs_scheduler(api, monkeypatch):
@@ -252,6 +443,54 @@ def test_item_list_search_matches_recognized_tv_name_and_tv_alias(api):
     assert response.status_code == 200
     assert response.json()["total"] == 1
     assert response.json()["items"][0]["title"] == "Original.S01E01.1080p.WEB-DL"
+
+
+def test_item_list_filters_by_canonical_media_type_and_secondary_category(api):
+    client, testing_session = api
+    feed_id = client.post("/api/rss/feeds", json=_feed_payload()).json()["feed_id"]
+    with testing_session() as db:
+        db.add_all(
+            [
+                RssItem(
+                    feed_id=feed_id,
+                    guid="cn-tv-guid",
+                    fingerprint="c" * 64,
+                    title="CN.S01E01",
+                    recognition_data={"media_type": "tv", "category": "国产剧"},
+                ),
+                RssItem(
+                    feed_id=feed_id,
+                    guid="us-tv-guid",
+                    fingerprint="u" * 64,
+                    title="US.S01E01",
+                    recognition_data={"media_type": "series", "category": "欧美剧"},
+                ),
+                RssItem(
+                    feed_id=feed_id,
+                    guid="anime-guid",
+                    fingerprint="a" * 64,
+                    title="Anime.S01E01",
+                    recognition_data={"media_type": "anime", "category": "日漫"},
+                ),
+            ]
+        )
+        db.commit()
+
+    response = client.get(
+        "/api/rss/items",
+        params={"media_type": "电视剧", "category": "国产剧"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["total"] == 1
+    assert response.json()["items"][0]["title"] == "CN.S01E01"
+
+    anime_response = client.get(
+        "/api/rss/items",
+        params={"media_type": "动漫"},
+    )
+    assert anime_response.status_code == 200
+    assert anime_response.json()["total"] == 1
 
 
 def test_manual_poll_is_idempotent_masks_output_and_isolates_item_failures(
@@ -397,6 +636,125 @@ def test_manual_poll_is_idempotent_masks_output_and_isolates_item_failures(
         assert field in detail.json()
     assert "bad-secret" not in detail.text
     assert "bad-raw" not in detail.text
+
+
+def test_manual_poll_auto_submits_existing_unsubmitted_items_without_duplicates(
+    api, monkeypatch
+):
+    client, testing_session = api
+    feed_id = client.post(
+        "/api/rss/feeds",
+        json=_feed_payload(
+            auto_submit=True,
+            filter_rules={"media_types": ["电视剧"], "mode": "auto"},
+        ),
+    ).json()["feed_id"]
+    with testing_session() as db:
+        db.add_all(
+            [
+                RssItem(
+                    feed_id=feed_id,
+                    guid="api-existing-approved",
+                    fingerprint="a" * 64,
+                    title="Approved.Show.S01E01",
+                    download_url="https://tracker.test/approved.torrent",
+                    status="RECOGNIZED",
+                    decision="approve",
+                    recognition_data={"media_type": "电视剧"},
+                    raw_data={"free_info": {"status": "free"}},
+                ),
+                RssItem(
+                    feed_id=feed_id,
+                    guid="api-existing-pending",
+                    fingerprint="b" * 64,
+                    title="Pending.Show.S01E02",
+                    download_url="https://tracker.test/pending.torrent",
+                    status="RECOGNIZED",
+                    decision="pending",
+                    raw_data={"free_info": {"status": "free"}},
+                ),
+                RssItem(
+                    feed_id=feed_id,
+                    guid="api-already-submitted",
+                    fingerprint="c" * 64,
+                    title="Already.Show.S01E03",
+                    download_url="https://tracker.test/already.torrent",
+                    status="SUBMITTED",
+                    decision="approve",
+                    qb_hash="api-existing-qb-hash",
+                    recognition_data={"media_type": "电视剧"},
+                    raw_data={"free_info": {"status": "free"}},
+                ),
+            ]
+        )
+        db.commit()
+
+    monkeypatch.setattr(rss_router, "fetch_feed", lambda feed, db: FetchResult())
+    monkeypatch.setattr(
+        rss_router,
+        "recognize_torrent_with_mp",
+        lambda title: {"media_type": "电视剧", "title": title},
+    )
+    submitted_urls = []
+
+    def fake_add_torrent(**kwargs):
+        submitted_urls.append(kwargs["download_url"])
+        return {"status": "submitted", "qb_hash": f"api-hash-{len(submitted_urls)}"}
+
+    monkeypatch.setattr("services.rss_service.add_torrent", fake_add_torrent)
+
+    response = client.post(f"/api/rss/feeds/{feed_id}/poll")
+
+    assert response.status_code == 200
+    assert response.json()["created"] == 0
+    with testing_session() as db:
+        items = {item.guid: item for item in db.query(RssItem).all()}
+        assert items["api-existing-approved"].status == "SUBMITTED"
+        assert items["api-existing-pending"].status == "SUBMITTED"
+        assert items["api-already-submitted"].qb_hash == "api-existing-qb-hash"
+    assert set(submitted_urls) == {
+        "https://tracker.test/approved.torrent",
+        "https://tracker.test/pending.torrent",
+    }
+
+
+def test_manual_poll_rejects_expired_approval_only_once(api, monkeypatch):
+    client, testing_session = api
+    feed_id = client.post(
+        "/api/rss/feeds",
+        json=_feed_payload(auto_submit=True, filter_rules={"mode": "auto", "free_only": True}),
+    ).json()["feed_id"]
+    with testing_session() as db:
+        item = RssItem(
+            feed_id=feed_id,
+            guid="api-expired-approved",
+            fingerprint="e" * 64,
+            title="Expired.Show.S01E01",
+            download_url="https://tracker.test/expired.torrent",
+            status="RECOGNIZED",
+            decision="approve",
+            recognition_data={"media_type": "电视剧"},
+            raw_data={"free_info": {"status": "free", "free_until": "2000-01-01T00:00:00+00:00"}},
+        )
+        db.add(item)
+        db.commit()
+        item_id = item.id
+    monkeypatch.setattr(rss_router, "fetch_feed", lambda *_args: FetchResult())
+    monkeypatch.setattr(rss_router, "submit_item", lambda *_args: pytest.fail("expired item submitted"))
+
+    for _ in range(2):
+        response = client.post(f"/api/rss/feeds/{feed_id}/poll")
+        assert response.status_code == 200
+        assert response.json()["errors"] == []
+
+    with testing_session() as db:
+        item = db.get(RssItem, item_id)
+        assert item.decision == "reject"
+        assert item.decision_reason == "免费已过期"
+        assert item.qb_hash is None
+        assert db.query(RssItemAuditEvent).filter_by(
+            item_id=item_id, event_type="submit_blocked"
+        ).count() == 1
 
 
 def test_manual_poll_returns_conflict_when_same_feed_is_already_running(api):
@@ -618,6 +976,7 @@ def test_feed_rules_are_normalized_and_unknown_keys_are_not_persisted(api):
     assert response.status_code == 200
     assert response.json()["filter_rules"] == {
         "media_types": ["电视剧", "纪录片"],
+        "media_categories": [],
         "include_keywords": ["WEB-DL"],
         "exclude_keywords": [],
         "years": [],
@@ -626,6 +985,16 @@ def test_feed_rules_are_normalized_and_unknown_keys_are_not_persisted(api):
         "exclude_tags": ["HQ"],
         "free_only": False,
         "mode": "auto",
+            "min_seeders": None,
+            "exclude_short_drama": False,
+            "exclude_mp_subscribed": False,
+            "version_policy": "any",
+        "unknown_seeders": "hold",
+        "unknown_version": "hold",
+        "remove_torrent_after_completion": False,
+            "free_guard_base_minutes": 30,
+            "free_guard_minutes_per_gib": 2,
+            "free_pause_before_minutes": 10,
     }
     with testing_session() as db:
         assert db.get(RssFeed, response.json()["feed_id"]).filter_rules == response.json()[
@@ -899,6 +1268,9 @@ def test_explicit_decision_validates_input_updates_only_db_and_masks_item(
         persisted = db.get(RssItem, item_id)
         assert persisted.decision == "approve"
         assert persisted.decision_reason is None
+        event = db.query(RssItemAuditEvent).filter_by(item_id=item_id).one()
+        assert event.event_type == "decision_changed"
+        assert event.details["decision"] == "approve"
 
     rejected = client.post(
         f"/api/rss/items/{item_id}/decision",
@@ -980,6 +1352,55 @@ def test_batch_recognize_rejects_more_than_50_ids(api):
 
     response = client.post(
         "/api/rss/items/batch-recognize",
+        json={"item_ids": list(range(1, 52))},
+    )
+
+    assert response.status_code == 422
+
+
+def test_recheck_endpoint_reevaluates_one_recognized_item_without_submitting(
+    api, monkeypatch
+):
+    client, testing_session = api
+    feed_id = client.post("/api/rss/feeds", json=_feed_payload()).json()["feed_id"]
+    with testing_session() as db:
+        item = RssItem(
+            feed_id=feed_id,
+            guid="recheck-api",
+            fingerprint="c" * 64,
+            title="Recheck API",
+            status="RECOGNIZED",
+            recognition_data={"media_type": "电视剧"},
+        )
+        db.add(item)
+        db.commit()
+        item_id = item.id
+
+    calls = []
+
+    def fake_recheck(db, item, *, force_detail=True):
+        calls.append(item.id)
+        item.decision = "approve"
+        item.decision_reason = "符合全部筛选规则"
+        item.last_rechecked_at = datetime(2026, 10, 10)
+        return item
+
+    monkeypatch.setattr(rss_router, "recheck_rss_item", fake_recheck)
+    monkeypatch.setattr(rss_router, "submit_item", lambda *_args: pytest.fail("must not submit"))
+
+    response = client.post(f"/api/rss/items/{item_id}/recheck")
+
+    assert response.status_code == 200
+    assert response.json()["decision"] == "approve"
+    assert response.json()["last_rechecked_at"] == "2026-10-10T00:00:00"
+    assert calls == [item_id]
+
+
+def test_batch_recheck_limits_ids_to_50(api):
+    client, _testing_session = api
+
+    response = client.post(
+        "/api/rss/items/batch-recheck",
         json={"item_ids": list(range(1, 52))},
     )
 

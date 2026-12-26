@@ -13,7 +13,10 @@ import time
 import traceback
 from collections import deque
 from datetime import datetime
+from threading import Lock
 
+import grpc
+from apscheduler.jobstores.base import JobLookupError
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from sqlalchemy.orm import Session
@@ -37,6 +40,8 @@ _YEAR_RE = re.compile(r'^\d{4}$')  # 匹配四位数字年份
 # 全局调度器实例（单例）
 # ---------------------------------------------------------------------------
 scheduler = AsyncIOScheduler()
+_rss_cd2_upload_lock = Lock()
+_rss_cd2_scan_retry_at = 0.0
 
 
 def _get_db() -> Session:
@@ -478,8 +483,74 @@ async def _rss_cleanup_job():
     await asyncio.to_thread(_run)
 
 
+def sync_rss_cd2_upload_job() -> None:
+    from config.settings import load_config
+    from services.rss_cd2_upload_service import get_upload_settings
+
+    prefix = "rss_cd2_timed_upload_"
+    jobs = {prefix + rule.rule_id: rule for rule in get_upload_settings(load_config()) if rule.cron is not None}
+    for job in scheduler.get_jobs():
+        if job.id.startswith(prefix) and job.id not in jobs:
+            try:
+                scheduler.remove_job(job.id)
+            except JobLookupError:
+                pass
+    for job_id, rule in jobs.items():
+        scheduler.add_job(
+            _rss_cd2_timed_upload_job, trigger=rule.cron, args=[rule.rule_id], id=job_id,
+            replace_existing=True, max_instances=1, coalesce=True, misfire_grace_time=60,
+        )
+
+
+def _run_rss_cd2_uploads(db: Session, *, rule_id: str | None = None) -> None:
+    from config.settings import load_config
+    from services.rss_cd2_upload_service import (
+        get_upload_settings, record_upload_log, run_pending_uploads, run_scheduled_scan, upload_error_detail,
+    )
+
+    global _rss_cd2_scan_retry_at
+    with _rss_cd2_upload_lock:
+        if time.time() < _rss_cd2_scan_retry_at:
+            return
+        rules = get_upload_settings(load_config())
+        for settings in rules:
+            if rule_id is not None and (settings.rule_id != rule_id or settings.cron is None):
+                continue
+            origin = "rss"
+            try:
+                if not run_pending_uploads(db, settings, retry_retained=rule_id is not None):
+                    _rss_cd2_scan_retry_at = time.time() + 120
+                    return
+                if rule_id is not None:
+                    origin = "scan"
+                    if not run_scheduled_scan(db, settings, rules):
+                        _rss_cd2_scan_retry_at = time.time() + 120
+            except (OSError, ValueError, RuntimeError, grpc.RpcError) as exc:
+                db.rollback()
+                source_root = settings.scan_root if origin == "scan" else settings.source_root
+                record_upload_log(db, origin=origin, phase="job", status="failed", detail=upload_error_detail(exc),
+                                  source_path=str(source_root) if source_root else None, target_path=settings.target_dir)
+                db.commit()
+
+
+async def _rss_cd2_timed_upload_job(rule_id: str):
+    import asyncio
+
+    def _run():
+        db = _get_db()
+        try:
+            _run_rss_cd2_uploads(db, rule_id=rule_id)
+        except Exception:
+            db.rollback()
+            logger.exception("[Scheduler] RSS CD2 定时秒传检查失败")
+        finally:
+            db.close()
+
+    await asyncio.to_thread(_run)
+
+
 async def _rss_completed_cleanup_job():
-    """Remove completed qB task records while retaining downloaded files."""
+    """Remove completed qB records and process any queued RSS CD2 uploads."""
     import asyncio
     from services.rss_download_cleanup_service import cleanup_completed_rss_downloads
 
@@ -488,6 +559,7 @@ async def _rss_completed_cleanup_job():
         try:
             result = cleanup_completed_rss_downloads(db)
             logger.info("[Scheduler] RSS qB 完成任务清理完成: %s", result)
+            _run_rss_cd2_uploads(db)
         except Exception:
             db.rollback()
             logger.exception("[Scheduler] RSS qB 完成任务清理失败")
@@ -600,6 +672,11 @@ def load_all_tasks() -> None:
         sync_rss_cleanup_job()
     except Exception as e:
         logger.error("[Scheduler] 注册 RSS 非免费记录保留检查失败: %s", e)
+
+    try:
+        sync_rss_cd2_upload_job()
+    except Exception as e:
+        logger.error("[Scheduler] 注册 RSS CD2 定时秒传检查失败: %s", e)
 
 
 async def _season_delete_timeout_job():

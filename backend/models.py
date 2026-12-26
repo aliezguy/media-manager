@@ -301,6 +301,32 @@ class RssItem(Base):
     updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
 
 
+class RssCd2ScanReceipt(Base):
+    """Confirmed CD2 upload awaiting deletion of the corresponding NAS file."""
+
+    __tablename__ = "rss_cd2_scan_receipts"
+
+    id = Column(Integer, primary_key=True)
+    source_root = Column(Text, nullable=False)
+    entry = Column(JSON, nullable=False)
+
+
+class RssCd2UploadLog(Base):
+    """One recorded CD2 attempt or background job failure."""
+
+    __tablename__ = "rss_cd2_upload_logs"
+
+    id = Column(Integer, primary_key=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.now)
+    origin = Column(String(16), nullable=False)
+    phase = Column(String(16), nullable=False)
+    status = Column(String(16), nullable=False, index=True)
+    rss_item_id = Column(Integer)
+    source_path = Column(Text)
+    target_path = Column(Text)
+    detail = Column(Text, nullable=False)
+
+
 class RssItemAuditEvent(Base):
     """追加式 RSS 条目处理历史；不与 feed/item 建删除级联。"""
 
