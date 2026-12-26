@@ -123,6 +123,8 @@ class RssCd2UploadPayload(BaseModel):
     enabled: StrictBool = False
     source_root: str = ""
     scan_root: str = ""
+    scan_source: StrictBool = False
+    source_completed_only: StrictBool = False
     target_dir: str = ""
     cron_expression: str = ""
     nas_ssh_host: str = ""
@@ -131,6 +133,10 @@ class RssCd2UploadPayload(BaseModel):
 
 class RssCd2UploadRulesPayload(BaseModel):
     rules: list[RssCd2UploadPayload]
+
+
+class RssCd2SourceScanPayload(BaseModel):
+    rule_id: str | None = None
 
 
 class DecisionPayload(BaseModel):
@@ -560,6 +566,12 @@ def list_items(
         query = query.filter(RssItem.feed_id == feed_id)
     if status:
         query = query.filter(RssItem.status == status)
+    start = (page - 1) * page_size
+    if not (keyword and keyword.strip() or media_type or category or free_status not in (None, "all")):
+        total = query.count()
+        page_items = query.order_by(RssItem.id.desc()).offset(start).limit(page_size).all()
+        return {"items": [_item_dict(item) for item in page_items], "total": total, "page": page, "page_size": page_size}
+
     items = query.order_by(RssItem.id.desc()).all()
     if keyword and keyword.strip():
         items = [item for item in items if _matches_keyword(item, keyword.strip())]
@@ -574,7 +586,6 @@ def list_items(
             if free_info_for_item(item)["status"] == free_status
         ]
     total = len(items)
-    start = (page - 1) * page_size
     page_items = items[start:start + page_size]
     return {
         "items": [_item_dict(item) for item in page_items],
@@ -650,6 +661,24 @@ def update_rss_cd2_upload_config(payload: RssCd2UploadRulesPayload):
     save_config({"rss_cd2_upload": config})
     sync_rss_cd2_upload_job()
     return config
+
+
+@router.get("/rss/cd2-upload/status")
+def get_rss_cd2_upload_status():
+    from services.scheduler_service import get_rss_cd2_source_status
+
+    return get_rss_cd2_source_status()
+
+
+@router.post("/rss/cd2-upload/scan-source", status_code=202)
+def scan_rss_cd2_source_directories(payload: RssCd2SourceScanPayload | None = None):
+    from services.scheduler_service import trigger_manual_source_scan
+
+    rule_id = (payload.rule_id or "").strip() or None if payload else None
+    try:
+        return trigger_manual_source_scan(rule_id=rule_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/rss/cleanup/config")

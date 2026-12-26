@@ -1,4 +1,5 @@
 import json
+import os
 import shlex
 import subprocess
 import sys
@@ -309,6 +310,43 @@ def test_scheduled_scan_retries_files_and_excludes_the_qb_root(prepared):
     assert db.query(RssCd2ScanReceipt).count() == 0
 
 
+def test_first_attempt_moves_moviepilot_link_to_retry_and_keeps_qb_original(prepared):
+    db, _, settings, movie, client = prepared
+    retry = movie.parent.parent / "待重试"
+    retry.mkdir()
+    original = movie.parent.parent / "qb-original.mkv"
+    os.link(movie, original)
+    folder = movie.parent / "剧名"
+    folder.mkdir()
+    source = movie.rename(folder / movie.name)
+    settings = replace(settings, scan_root=retry, scan_source=True)
+    client.probe_rapid_upload_from_hash.side_effect = [None, f"{settings.target_dir}/{source.name}"]
+
+    assert upload.run_scheduled_scan(db, settings, first_attempt=True)
+    retry_file = retry / folder.name / source.name
+    assert not source.exists() and retry_file.samefile(original)
+    assert db.query(RssCd2UploadLog).one().origin == "source"
+    assert upload.run_scheduled_scan(db, settings)
+    assert not retry_file.exists() and original.read_bytes() == b"abc"
+    assert client.probe_rapid_upload_from_hash.call_count == 2
+
+
+def test_first_attempt_does_not_replace_same_name_or_process_pending_rss(prepared):
+    db, _, settings, source, client = prepared
+    retry = source.parent.parent / "待重试"
+    retry.mkdir()
+    (retry / source.name).write_bytes(b"existing")
+    settings = replace(settings, scan_root=retry, scan_source=True)
+    client.probe_rapid_upload_from_hash.return_value = None
+
+    queue(prepared)
+    assert upload.run_scheduled_scan(db, settings, first_attempt=True)
+    client.probe_rapid_upload_from_hash.assert_not_called()
+    assert upload.run_pending_uploads(db, settings)
+    assert source.read_bytes() == b"abc" and (retry / source.name).read_bytes() == b"existing"
+    assert db.query(RssCd2UploadLog).one().status == "failed"
+
+
 def test_unavailable_scan_directory_does_not_pause_normal_uploads(prepared):
     db, _, settings, source, client = prepared
     settings = replace(settings, scan_root=source.parent.parent / "missing")
@@ -347,3 +385,24 @@ def test_scheduled_scan_resumes_confirmed_delete_after_nas_disconnect(prepared, 
     assert db.query(RssCd2ScanReceipt).count() == 0
     client.probe_rapid_upload_from_hash.assert_called_once()
     client.get_sub_files.assert_not_called()
+
+
+def test_manual_source_scan_works_even_when_watch_disabled_and_handles_optional_retry_dir(prepared):
+    db, _, settings, source, client = prepared
+    retry = source.parent.parent / "待重试"
+    retry.mkdir()
+    # Watch disabled (scan_source=False), but manual=True with separate scan_root moves miss to retry.
+    with_retry = replace(settings, scan_root=retry, scan_source=False)
+    client.probe_rapid_upload_from_hash.return_value = None
+
+    assert upload.run_scheduled_scan(db, with_retry, first_attempt=True, manual=True)
+    moved = retry / source.name
+    assert not source.exists() and moved.read_bytes() == b"abc"
+    assert db.query(RssCd2UploadLog).one().origin == "source"
+
+    # Without scan_root, manual source scan retains miss in place instead of failing.
+    second = source.parent / "Second.mkv"
+    second.write_bytes(b"xyz")
+    without_retry = replace(settings, scan_root=None, scan_source=False)
+    assert upload.run_scheduled_scan(db, without_retry, first_attempt=True, manual=True)
+    assert second.read_bytes() == b"xyz"

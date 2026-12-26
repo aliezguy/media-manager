@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import logging
 import re
@@ -40,6 +41,23 @@ class UploadSettings:
     scan_root: Path | None = None
     cron: CronTrigger | None = None
     rule_id: str = DEFAULT_RULE_ID
+    scan_source: bool = False
+    source_completed_only: bool = False
+
+
+def rule_config_snapshot(settings: UploadSettings) -> tuple[str, dict]:
+    snapshot = {
+        "rule_id": settings.rule_id,
+        "source_root": str(settings.source_root) if settings.source_root is not None else "",
+        "scan_root": str(settings.scan_root) if settings.scan_root is not None else "",
+        "target_dir": settings.target_dir,
+        "nas_ssh_host": settings.nas_ssh_host,
+        "nas_ssh_port": settings.nas_ssh_port,
+        "scan_source": settings.scan_source,
+        "source_completed_only": settings.source_completed_only,
+    }
+    digest = hashlib.sha256(json.dumps(snapshot, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+    return digest, snapshot
 
 
 class FileHostUnavailable(RuntimeError):
@@ -100,7 +118,17 @@ def _parse_rule(section: dict) -> UploadSettings:
             source = source.resolve()
         if scan_root is not None:
             scan_root = scan_root.resolve()
-    return UploadSettings(source, str(target), host, port, scan_root, cron, section["id"])
+    scan_source = section.get("scan_source") is True
+    source_completed_only = section.get("source_completed_only") is True
+    if scan_source and source is None:
+        raise ValueError("开启源目录实时监控需要填写源目录。")
+    if scan_source and scan_root is not None and (
+        cron is None or source.is_relative_to(scan_root) or scan_root.is_relative_to(source)
+    ):
+        raise ValueError("同时配置源目录监控与定时重试目录时，两个目录须互不重叠并填写有效的重试 Cron。")
+    return UploadSettings(
+        source, str(target), host, port, scan_root, cron, section["id"], scan_source, source_completed_only
+    )
 
 
 def match_upload_rule(rules: list[UploadSettings], save_path: str) -> UploadSettings | None:
@@ -244,6 +272,10 @@ def _process_file(entry: dict, settings: UploadSettings, client: CD2Client, save
         read_range=read_range, keep_name=True, check_destination=False,
     )
     if not cloud_path:
+        if settings.scan_source and settings.scan_root is not None:
+            moved = _file_operation(settings, "move_to_retry", source, identity=identity, retry_root=str(settings.scan_root))
+            entry.update(status="moved_to_retry", retry_path=moved["path"])
+            return
         entry["status"] = "retained"
         return
     entry.update(
@@ -293,7 +325,10 @@ def _attempt_upload(
         status = "retry" if _retry_later(exc, detail) else "failed"
         phase = "delete" if entry["status"] in {"verified", "uploaded"} else "upload"
     else:
-        if entry["status"] == "retained":
+        if entry["status"] == "moved_to_retry":
+            status, phase = "miss", "upload"
+            detail = f"秒传未命中，已移入定时重试目录：{entry['retry_path']}"
+        elif entry["status"] == "retained":
             status, phase = "miss", "upload"
             detail = "CD2 请求的数据超出秒传校验范围，已取消上传并保留源文件。"
         else:
@@ -356,31 +391,56 @@ def run_pending_uploads(db: Session, settings: UploadSettings | None, *, retry_r
     return True
 
 
-def run_scheduled_scan(db: Session, settings: UploadSettings, rules: list[UploadSettings] | None = None) -> bool:
-    if settings.scan_root is None:
+def run_scheduled_scan(
+    db: Session,
+    settings: UploadSettings,
+    rules: list[UploadSettings] | None = None,
+    *,
+    first_attempt: bool = False,
+    manual: bool = False,
+) -> bool:
+    folder = settings.source_root if first_attempt else settings.scan_root
+    if folder is None or (first_attempt and not settings.scan_source and not manual):
         return True
-    scan_settings = replace(settings, source_root=settings.scan_root)
+    move_on_miss = bool(
+        first_attempt
+        and settings.scan_root is not None
+        and not folder.is_relative_to(settings.scan_root)
+        and not settings.scan_root.is_relative_to(folder)
+    )
+    scan_settings = replace(settings, source_root=folder, scan_source=move_on_miss)
+    origin = "source" if first_attempt else "scan"
     file_host = [settings.nas_ssh_host, settings.nas_ssh_port]
-    receipts = db.query(RssCd2ScanReceipt).filter_by(source_root=str(settings.scan_root)).all()
+    receipts = db.query(RssCd2ScanReceipt).filter_by(source_root=str(folder)).all()
     pending = {receipt.entry["path"]: receipt for receipt in receipts
                if receipt.entry["file_host"] == file_host and receipt.entry.get("rule_id", DEFAULT_RULE_ID) == settings.rule_id}
     excluded = set()
     for rule in rules or [settings]:
         if [rule.nas_ssh_host, rule.nas_ssh_port] != file_host:
             continue
-        if rule.source_root is not None:
+        if rule.source_root is not None and (not first_attempt or (
+            rule.rule_id != settings.rule_id and rule.source_root.is_relative_to(folder)
+        )):
             excluded.add(str(rule.source_root))
-        if (rule.rule_id != settings.rule_id and rule.cron and rule.scan_root is not None
-                and rule.scan_root.is_relative_to(settings.scan_root)):
+        if (rule.scan_root is not None and rule.scan_root.is_relative_to(folder)
+                and (first_attempt or rule.rule_id != settings.rule_id and rule.cron)):
             excluded.add(str(rule.scan_root))
     try:
-        files = _file_operation(scan_settings, "list", settings.scan_root, exclude_roots=sorted(excluded),
+        files = _file_operation(scan_settings, "list", folder, exclude_roots=sorted(excluded),
                                 suffixes=sorted(VIDEO_SUFFIXES))["files"]
     except (OSError, ValueError, RuntimeError) as exc:
-        record_upload_log(db, origin="scan", phase="scan", status="failed", detail=upload_error_detail(exc),
-                          source_path=str(settings.scan_root), target_path=settings.target_dir)
+        record_upload_log(db, origin=origin, phase="scan", status="failed", detail=upload_error_detail(exc),
+                          source_path=str(folder), target_path=settings.target_dir)
         db.commit()
         return True
+    if first_attempt and files:
+        manifests = db.query(RssItem.raw_data).filter(RssItem.raw_data["cd2_upload"]["status"].as_string() == "pending")
+        reserved = set()
+        for (data,) in manifests:
+            job = data["cd2_upload"]
+            if job.get("rule_id", DEFAULT_RULE_ID) == settings.rule_id:
+                reserved.update(entry["path"] for entry in job["files"] if entry["status"] in PENDING)
+        files = [entry for entry in files if entry["path"] not in reserved]
     if not pending and not files:
         return True
 
@@ -390,7 +450,7 @@ def run_scheduled_scan(db: Session, settings: UploadSettings, rules: list[Upload
             db.add(receipt)
             db.commit()
 
-        ready = _attempt_upload(db, entry, scan_settings, client, save, origin="scan")
+        ready = _attempt_upload(db, entry, scan_settings, client, save, origin=origin)
         if ready and receipt.id is not None:
             db.delete(receipt)
         db.commit()
@@ -404,6 +464,6 @@ def run_scheduled_scan(db: Session, settings: UploadSettings, rules: list[Upload
             if entry["path"] in pending:
                 continue
             entry.update(status="queued", scan_identity=entry.pop("identity"), rule_id=settings.rule_id)
-            if not process(entry, RssCd2ScanReceipt(source_root=str(settings.scan_root)), client):
+            if not process(entry, RssCd2ScanReceipt(source_root=str(folder)), client):
                 return False
     return True

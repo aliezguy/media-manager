@@ -9,6 +9,7 @@ Scheduler Service — APScheduler 集成 + 定时目录扫描逻辑。
 
 import logging
 import re
+import threading
 import time
 import traceback
 from collections import deque
@@ -483,12 +484,115 @@ async def _rss_cleanup_job():
     await asyncio.to_thread(_run)
 
 
-def sync_rss_cd2_upload_job() -> None:
+def _load_cd2_upload_rules():
     from config.settings import load_config
     from services.rss_cd2_upload_service import get_upload_settings
 
+    return get_upload_settings(load_config())
+
+
+def _on_source_watch_event(event: dict) -> None:
+    from services.rss_cd2_source_jobs import enqueue_file_candidate, enqueue_rule_scan
+    from services.rss_cd2_upload_service import record_upload_log
+
+    kind = event.get("event")
+    rules = _load_cd2_upload_rules()
+    by_id = {r.rule_id: r for r in rules}
+    db = _get_db()
+    woke = False
+    try:
+        if kind == "ready":
+            for rule_id in event.get("rules") or []:
+                target = by_id.get(rule_id)
+                if target is not None and target.scan_source and target.source_root is not None:
+                    enqueue_rule_scan(db, target, reason="ready")
+                    woke = True
+            for failed in event.get("failed_rules") or []:
+                rid = failed.get("rule_id") or ""
+                target = by_id.get(rid)
+                record_upload_log(
+                    db, origin="source", phase="scan", status="failed",
+                    detail=f"[rule={rid}] 实时监听注册失败 ({failed.get('code') or 'watch_error'})：{failed.get('reason') or ''}",
+                    source_path=str(target.source_root) if target and target.source_root else None,
+                    target_path=target.target_dir if target else None,
+                )
+        elif kind == "rule_ready":
+            target = by_id.get(event.get("rule_id") or "")
+            if target is not None and target.scan_source and target.source_root is not None:
+                enqueue_rule_scan(db, target, reason="rule_ready")
+                woke = True
+        elif kind == "rule_failed":
+            rid = event.get("rule_id") or ""
+            target = by_id.get(rid)
+            record_upload_log(
+                db, origin="source", phase="scan", status="failed",
+                detail=f"[rule={rid}] 实时监听异常 ({event.get('code') or 'watch_error'})：{event.get('reason') or ''}",
+                source_path=str(target.source_root) if target and target.source_root else None,
+                target_path=target.target_dir if target else None,
+            )
+        elif kind == "resync_required":
+            reason = str(event.get("reason") or "resync_required")
+            for rule_id in event.get("rules") or []:
+                target = by_id.get(rule_id)
+                if target is not None and target.scan_source and target.source_root is not None:
+                    enqueue_rule_scan(db, target, reason=reason)
+                    woke = True
+        elif kind in ("created", "close_write", "moved_in"):
+            target = by_id.get(event.get("rule_id") or "")
+            path = event.get("path")
+            if target is not None and target.scan_source and target.source_root is not None and path:
+                job, _ = enqueue_file_candidate(
+                    db, target, rules, str(path), kind, identity=event.get("identity"),
+                )
+                if job is not None and job.status == "queued":
+                    woke = True
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.exception("[Scheduler] 处理源目录监听事件失败 event=%s", kind)
+    finally:
+        db.close()
+
+    if woke:
+        _source_job_processor.wake()
+
+
+from services.rss_cd2_source_jobs import SourceJobProcessor, enqueue_rule_scan, get_queue_summary
+from services.rss_cd2_source_watcher import SourceWatchManager
+
+_source_watch_manager = SourceWatchManager(on_event=_on_source_watch_event)
+_source_job_processor = SourceJobProcessor(
+    session_factory=_get_db,
+    load_rules=_load_cd2_upload_rules,
+    upload_lock=_rss_cd2_upload_lock,
+)
+
+
+def start_rss_cd2_source_processor() -> None:
+    _source_job_processor.start()
+
+
+def stop_rss_cd2_source_watchers() -> None:
+    _source_watch_manager.stop_all()
+    _source_job_processor.stop()
+
+
+def get_rss_cd2_source_status() -> dict:
+    db = _get_db()
+    try:
+        queue = get_queue_summary(db)
+    finally:
+        db.close()
+    return {
+        "watcher": _source_watch_manager.get_status(),
+        "queue": queue,
+    }
+
+
+def sync_rss_cd2_upload_job() -> None:
+    rules = _load_cd2_upload_rules()
     prefix = "rss_cd2_timed_upload_"
-    jobs = {prefix + rule.rule_id: rule for rule in get_upload_settings(load_config()) if rule.cron is not None}
+    jobs = {prefix + rule.rule_id: rule for rule in rules if rule.cron is not None}
     for job in scheduler.get_jobs():
         if job.id.startswith(prefix) and job.id not in jobs:
             try:
@@ -500,6 +604,49 @@ def sync_rss_cd2_upload_job() -> None:
             _rss_cd2_timed_upload_job, trigger=rule.cron, args=[rule.rule_id], id=job_id,
             replace_existing=True, max_instances=1, coalesce=True, misfire_grace_time=60,
         )
+    _source_watch_manager.sync_watchers(rules)
+
+
+def trigger_manual_source_scan(rule_id: str | None = None) -> dict:
+    rules = _load_cd2_upload_rules()
+    targets = [
+        rule for rule in rules
+        if rule.source_root is not None and (rule_id is None or rule.rule_id == rule_id)
+    ]
+    if not targets:
+        if rule_id is not None:
+            raise ValueError("未找到对应的已启用源目录规则，请确认规则已启用、已保存且填写了源目录。")
+        raise ValueError("当前没有已启用且配置了源目录的秒传规则。")
+
+    scan_ids: list[int] = []
+    rule_ids: list[str] = []
+    created_count = 0
+    db = _get_db()
+    try:
+        for target in targets:
+            job, created = enqueue_rule_scan(db, target, reason="manual", manual=True)
+            scan_ids.append(job.id)
+            rule_ids.append(target.rule_id)
+            if created:
+                created_count += 1
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+    _source_job_processor.wake()
+    if created_count:
+        message = f"已将 {len(rule_ids)} 条规则的源目录扫描加入队列，请稍后在秒传记录中查看结果"
+    else:
+        message = f"{len(rule_ids)} 条规则的源目录扫描已在队列或执行中，已复用现有任务"
+    return {
+        "status": "queued",
+        "rule_ids": rule_ids,
+        "scan_ids": scan_ids,
+        "message": message,
+    }
 
 
 def _run_rss_cd2_uploads(db: Session, *, rule_id: str | None = None) -> None:

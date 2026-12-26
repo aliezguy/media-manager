@@ -73,6 +73,85 @@ def test_main_application_registers_rss_routes(monkeypatch):
     assert "/api/rss/items/{item_id}/recognize" in paths
     assert "/api/rss/cd2-upload/config" in paths
     assert "/api/rss/cd2-upload/logs" in paths
+    assert "/api/rss/cd2-upload/scan-source" in paths
+    assert "/api/rss/cd2-upload/status" in paths
+
+
+def test_manual_cd2_source_scan_endpoint_queues_202_even_when_busy_and_deduplicates(api, monkeypatch):
+    from config import settings
+    from services import scheduler_service
+
+    client, sessions = api
+    stored = {
+        "rss_cd2_upload": {
+            "rules": [
+                {
+                    "id": "tv",
+                    "name": "电视剧",
+                    "enabled": True,
+                    "source_root": "/volume2/下载",
+                    "scan_root": "",
+                    "scan_source": False,
+                    "source_completed_only": False,
+                    "target_dir": "/115/网盘整理/待整理",
+                    "cron_expression": "",
+                    "nas_ssh_host": "synology",
+                    "nas_ssh_port": None,
+                },
+                {
+                    "id": "movie",
+                    "name": "电影",
+                    "enabled": True,
+                    "source_root": "/volume2/电影",
+                    "scan_root": "",
+                    "scan_source": False,
+                    "source_completed_only": True,
+                    "target_dir": "/115/电影",
+                    "cron_expression": "",
+                    "nas_ssh_host": "synology",
+                    "nas_ssh_port": None,
+                },
+            ]
+        }
+    }
+    monkeypatch.setattr(settings, "load_config", lambda: stored)
+    monkeypatch.setattr(scheduler_service, "_get_db", sessions)
+    wakes = []
+    monkeypatch.setattr(scheduler_service._source_job_processor, "wake", lambda: wakes.append(True))
+
+    # Even while _rss_cd2_upload_lock is held (busy), manual scan MUST return 202 queued!
+    with scheduler_service._rss_cd2_upload_lock:
+        res_one = client.post("/api/rss/cd2-upload/scan-source", json={"rule_id": "tv"})
+        assert res_one.status_code == 202
+        body_one = res_one.json()
+        assert body_one["status"] == "queued"
+        assert body_one["rule_ids"] == ["tv"]
+        assert len(body_one["scan_ids"]) == 1
+
+        # Repeated click returns the SAME existing queued scan_id without creating a duplicate.
+        res_dup = client.post("/api/rss/cd2-upload/scan-source", json={"rule_id": "tv"})
+        assert res_dup.status_code == 202
+        assert res_dup.json()["scan_ids"] == body_one["scan_ids"]
+
+        # Empty body queues all enabled rules with source_root (reusing tv's scan_id and adding movie).
+        res_all = client.post("/api/rss/cd2-upload/scan-source", json={})
+        assert res_all.status_code == 202
+        body_all = res_all.json()
+        assert body_all["rule_ids"] == ["tv", "movie"]
+        assert body_all["scan_ids"][0] == body_one["scan_ids"][0]
+        assert len(body_all["scan_ids"]) == 2
+
+    # Invalid / unknown rule returns 400.
+    res_missing = client.post("/api/rss/cd2-upload/scan-source", json={"rule_id": "nonexistent"})
+    assert res_missing.status_code == 400
+
+    # Status endpoint reports watcher & queue summary without leaking secrets.
+    status_res = client.get("/api/rss/cd2-upload/status")
+    assert status_res.status_code == 200
+    status_body = status_res.json()
+    assert status_body["queue"]["counts"]["queued"] == 2
+    assert "state" in status_body["watcher"]
+    assert wakes
 
 
 def test_cd2_upload_paths_and_schedule_are_saved_together(api, monkeypatch):
@@ -87,19 +166,29 @@ def test_cd2_upload_paths_and_schedule_are_saved_together(api, monkeypatch):
     url = "/api/rss/cd2-upload/config"
     [legacy] = client.get(url).json()["rules"]
     assert legacy["scan_root"] == "" and legacy["id"] == "default"
+    assert legacy["source_completed_only"] is False
 
-    config = {"enabled": True, "source_root": "/volume2/下载", "scan_root": "/volume2/待秒传",
-              "target_dir": "/115/网盘整理/网盘库待整理", "nas_ssh_host": "synology",
+    config = {"enabled": True, "source_root": "/volume2/下载", "scan_root": "/volume2/待秒传", "scan_source": True,
+              "source_completed_only": True, "target_dir": "/115/网盘整理/网盘库待整理", "nas_ssh_host": "synology",
               "nas_ssh_port": None, "cron_expression": "*/5 * * * *", "id": "default", "name": "电视剧"}
     invalid = client.put(url, json={"rules": [{**config, "cron_expression": "every five minutes"}]})
     assert invalid.status_code == 400
     assert not resynced
     duplicate = client.put(url, json={"rules": [config, {**config, "id": "duplicate"}]})
     assert duplicate.status_code == 400
-    saved = client.put(url, json={"rules": [config, {**config, "id": None, "name": "电影",
-        "source_root": "", "scan_root": "/volume2/电影", "target_dir": "/115/电影"}]}).json()
-    assert saved["rules"][0] == config and saved["rules"][1]["id"] not in (None, "default")
-    assert client.get(url).json() == saved
+    overlap = client.put(url, json={"rules": [{**config, "scan_root": "/volume2/下载/待秒传"}]})
+    assert overlap.status_code == 400
+    # Standalone source_root with scan_source=True and NO scan_root / NO cron is valid!
+    standalone = client.put(url, json={"rules": [
+        config,
+        {**config, "id": "standalone", "name": "独立源", "source_root": "/volume2/独立", "scan_root": "", "cron_expression": ""},
+        {**config, "id": None, "name": "电影", "source_root": "", "scan_source": False, "source_completed_only": False,
+         "scan_root": "/volume2/电影", "target_dir": "/115/电影"},
+    ]}).json()
+    assert standalone["rules"][0] == config
+    assert standalone["rules"][1]["id"] == "standalone"
+    assert standalone["rules"][2]["id"] not in (None, "default")
+    assert client.get(url).json() == standalone
     assert resynced == [True]
 
 

@@ -13,6 +13,7 @@ import hashlib
 import os
 import time
 import logging
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
@@ -80,6 +81,29 @@ def get_cd2_media_dir() -> str:
 
 def get_cd2_organized_dir() -> str:
     return _cd2_config()["organized_dir"]
+
+def get_cd2_account_key(client: Optional["CD2Client"] = None) -> str:
+    """Return a stable, secret-free identifier for the configured CD2 connection/account."""
+    if client is not None:
+        host = str(getattr(client, "_host", "") or "").strip().lower()
+        port = str(getattr(client, "_port", "") or "").strip()
+        username = str(getattr(client, "_username", "") or "").strip().lower()
+    else:
+        cfg = _cd2_config()
+        host = str(cfg.get("host") or "").strip().lower()
+        port = str(cfg.get("port") or "").strip()
+        username = str(cfg.get("username") or "").strip().lower()
+    raw = f"{host}|{port}|{username}".encode("utf-8")
+    return "cd2:" + hashlib.sha256(raw).hexdigest()
+
+
+@dataclass(frozen=True)
+class RapidProbeResult:
+    outcome: str  # finish_confirmed | confirmed_miss | precheck_exists | cancel_unconfirmed | server_failed | uncertain
+    destination: Optional[str] = None
+    upload_id: Optional[str] = None
+    error: Optional[str] = None
+
 
 # ---------------------------------------------------------------------------
 # Helper: convert CloudDriveFile protobuf → plain dict
@@ -253,15 +277,13 @@ class CD2Client:
             read_range=read_source if allow_verification_reads else None, keep_name=keep_name, verify_sha1=verify_sha1,
         )
 
-    def probe_rapid_upload_from_hash(
+    def probe_rapid_upload_detailed(
         self, filename: str, size: int, sha1: str, target_dir: str, *,
         read_range: Optional[Callable[[int, int], bytes]] = None, keep_name: bool = False,
         verify_sha1: bool = False, check_destination: bool = True,
-    ) -> Optional[str]:
-        """Probe with an existing SHA-1 and an optional reader for 115 verification ranges.
-
-        Disable check_destination to accept the matching upload's Finish event alone.
-        """
+        on_upload_started: Optional[Callable[[str, str], None]] = None,
+    ) -> RapidProbeResult:
+        """Execute a rapid-upload probe and return a structured outcome for crash recovery."""
         directory = PurePosixPath(target_dir)
         if directory.anchor != "/" or directory == PurePosixPath("/") or ".." in directory.parts:
             raise ValueError("Specify an absolute CD2 directory below the root.")
@@ -281,12 +303,21 @@ class CD2Client:
             f["name"].casefold() == destination.name.casefold()
             for f in self.get_sub_files(str(directory), force_refresh=True)
         ):
-            raise FileExistsError(f"CD2 destination already exists: {destination}")
+            return RapidProbeResult(
+                outcome="precheck_exists",
+                destination=str(destination),
+                error=f"CD2 destination already exists: {destination}",
+            )
+
         stream = self._stub.RemoteUploadChannel(
             pb.RemoteUploadChannelRequest(device_id=device_id), metadata=metadata, timeout=120
         )
         upload_id = ""
+        recorded_upload_id = ""
         read_requested = False
+        finished = False
+        server_failure: Optional[str] = None
+        uncertain_error: Optional[str] = None
         bytes_sent = 0
         status = pb.UploadFileInfo.WaitforPreprocessing
         try:
@@ -302,7 +333,14 @@ class CD2Client:
                 timeout=30,
             ).upload_id
             if not upload_id:
-                raise RuntimeError("CD2 did not return an upload ID.")
+                return RapidProbeResult(
+                    outcome="uncertain",
+                    destination=str(destination),
+                    error="CD2 did not return an upload ID.",
+                )
+            recorded_upload_id = upload_id
+            if on_upload_started is not None:
+                on_upload_started(recorded_upload_id, str(destination))
 
             for event in stream:
                 if event.upload_id != upload_id:
@@ -313,7 +351,6 @@ class CD2Client:
                     logger.info(
                         "CD2 requested %d bytes at offset %d (lazy_read=%s)", read.length, read.offset, read.lazy_read
                     )
-                    # 115 can ask for the prefix and one challenge range before transfer.
                     prefix_request = (
                         bytes_sent == 0
                         and status in (pb.UploadFileInfo.WaitforPreprocessing, pb.UploadFileInfo.Preprocessing)
@@ -337,7 +374,8 @@ class CD2Client:
 
                     data = read_range(read.offset, read.length)
                     if len(data) != read.length:
-                        raise RuntimeError("The verification range could not be read in full.")
+                        uncertain_error = "The verification range could not be read in full."
+                        break
                     reply = self._stub.RemoteReadData(
                         pb.RemoteReadDataUpload(
                             upload_id=upload_id, offset=read.offset, length=read.length, lazy_read=read.lazy_read,
@@ -347,12 +385,14 @@ class CD2Client:
                         timeout=15,
                     )
                     if not reply.success:
-                        raise RuntimeError(f"CD2 rejected the verification bytes: {reply.error_message}")
+                        uncertain_error = f"CD2 rejected the verification bytes: {reply.error_message}"
+                        break
                     bytes_sent += len(data)
                     logger.info("CD2 accepted %d verification bytes (%d total)", len(data), bytes_sent)
                 if request == "hash_data":
                     if event.hash_data.hash_type != pb.CloudDriveFile.Sha1:
-                        raise RuntimeError(f"CD2 requested an unsupported hash type: {event.hash_data.hash_type}")
+                        uncertain_error = f"CD2 requested an unsupported hash type: {event.hash_data.hash_type}"
+                        break
                     self._stub.RemoteHashProgress(
                         pb.RemoteHashProgressUpload(
                             upload_id=upload_id, hash_type=pb.CloudDriveFile.Sha1, hash_value=sha1,
@@ -366,14 +406,19 @@ class CD2Client:
                     logger.info("CD2 probe status: %s", pb.UploadFileInfo.Status.Name(status))
                     if status == pb.UploadFileInfo.Finish:
                         upload_id = ""
+                        finished = True
                         break
                     if status in (pb.UploadFileInfo.Error, pb.UploadFileInfo.FatalError, pb.UploadFileInfo.Cancelled,
                                   pb.UploadFileInfo.Skipped, pb.UploadFileInfo.Ignored):
                         reason = event.status_changed.error_message or pb.UploadFileInfo.Status.Name(status)
-                        raise RuntimeError(f"CD2 upload failed: {reason}")
+                        server_failure = f"CD2 upload failed: {reason}"
+                        break
             else:
-                raise RuntimeError("CD2 closed the upload channel before reporting a result.")
+                uncertain_error = "CD2 closed the upload channel before reporting a result."
+        except grpc.RpcError as exc:
+            uncertain_error = f"{exc.code()}: {exc.details() or 'CD2 gRPC interrupted'}"
         finally:
+            cancel_error: Optional[str] = None
             try:
                 if upload_id:
                     self._stub.RemoteUploadControl(
@@ -382,24 +427,85 @@ class CD2Client:
                         timeout=15,
                     )
             except grpc.RpcError as exc:
-                if read_requested:
-                    raise RuntimeError(f"CD2 did not confirm cancellation: {exc.code().name}") from exc
+                cancel_error = f"CD2 did not confirm cancellation: {exc.code().name}"
                 logger.warning("CD2 could not cancel probe %s: %s", upload_id, exc.code().name)
             finally:
                 stream.cancel()
 
+        if server_failure is not None:
+            return RapidProbeResult(
+                outcome="server_failed",
+                destination=str(destination),
+                upload_id=recorded_upload_id or None,
+                error=server_failure,
+            )
         if read_requested:
-            return None
+            if cancel_error is not None:
+                return RapidProbeResult(
+                    outcome="cancel_unconfirmed",
+                    destination=str(destination),
+                    upload_id=recorded_upload_id or None,
+                    error=cancel_error,
+                )
+            return RapidProbeResult(
+                outcome="confirmed_miss",
+                destination=str(destination),
+                upload_id=recorded_upload_id or None,
+            )
+        if uncertain_error is not None or not finished:
+            return RapidProbeResult(
+                outcome="uncertain",
+                destination=str(destination),
+                upload_id=recorded_upload_id or None,
+                error=uncertain_error or "CD2 did not confirm upload completion.",
+            )
         if not check_destination:
-            return str(destination)
+            return RapidProbeResult(
+                outcome="finish_confirmed",
+                destination=str(destination),
+                upload_id=recorded_upload_id or None,
+            )
         files = self.get_sub_files(str(directory), force_refresh=True)
         if any(
             f["name"] == destination.name and f["fileType"] == "file" and f["size"] == size
             and (not verify_sha1 or f.get("sha1") == sha1)
             for f in files
         ):
-            return str(destination)
-        raise RuntimeError(f"CD2 reported completion, but the destination could not be verified: {destination}")
+            return RapidProbeResult(
+                outcome="finish_confirmed",
+                destination=str(destination),
+                upload_id=recorded_upload_id or None,
+            )
+        return RapidProbeResult(
+            outcome="uncertain",
+            destination=str(destination),
+            upload_id=recorded_upload_id or None,
+            error=f"CD2 reported completion, but the destination could not be verified: {destination}",
+        )
+
+    def probe_rapid_upload_from_hash(
+        self, filename: str, size: int, sha1: str, target_dir: str, *,
+        read_range: Optional[Callable[[int, int], bytes]] = None, keep_name: bool = False,
+        verify_sha1: bool = False, check_destination: bool = True,
+        on_upload_started: Optional[Callable[[str, str], None]] = None,
+    ) -> Optional[str]:
+        """Probe with an existing SHA-1 and an optional reader for 115 verification ranges.
+
+        Disable check_destination to accept the matching upload's Finish event alone.
+        """
+        result = self.probe_rapid_upload_detailed(
+            filename, size, sha1, target_dir,
+            read_range=read_range, keep_name=keep_name,
+            verify_sha1=verify_sha1, check_destination=check_destination,
+            on_upload_started=on_upload_started,
+        )
+        if result.outcome == "precheck_exists":
+            raise FileExistsError(result.error or f"CD2 destination already exists: {result.destination}")
+        if result.outcome == "confirmed_miss":
+            return None
+        if result.outcome == "finish_confirmed":
+            return result.destination
+        raise RuntimeError(result.error or "CD2 rapid upload did not complete.")
 
     # ------------------------------------------------------------------
     # File-system operations

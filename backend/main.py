@@ -58,13 +58,19 @@ _run_migrations()
 # ---------------------------------------------------------------------------
 # APScheduler 生命周期管理
 # ---------------------------------------------------------------------------
-from services.scheduler_service import scheduler, load_all_tasks
+from services.scheduler_service import (
+    scheduler,
+    load_all_tasks,
+    start_rss_cd2_source_processor,
+    stop_rss_cd2_source_watchers,
+)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # startup
     load_all_tasks()
+    start_rss_cd2_source_processor()
     scheduler.start()
     logging.getLogger("main").info("[Scheduler] APScheduler 已启动")
 
@@ -81,6 +87,7 @@ async def lifespan(app: FastAPI):
         await _sync_worker
     except _asyncio.CancelledError:
         pass
+    stop_rss_cd2_source_watchers()
     scheduler.shutdown(wait=False)
     logging.getLogger("main").info("[Scheduler] APScheduler 已关闭")
 

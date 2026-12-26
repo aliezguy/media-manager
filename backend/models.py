@@ -327,6 +327,46 @@ class RssCd2UploadLog(Base):
     detail = Column(Text, nullable=False)
 
 
+class RssCd2SourceJob(Base):
+    """Persistent queue entry for source-directory file candidates and rule rescans."""
+
+    __tablename__ = "rss_cd2_source_jobs"
+    __table_args__ = (
+        Index("ix_rss_cd2_source_jobs_status_next_run", "status", "next_run_at"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    dedupe_key = Column(String(128), nullable=False, unique=True)
+    kind = Column(String(16), nullable=False)          # file | rule_scan
+    rule_id = Column(String(64), nullable=False, index=True)
+    config_version = Column(String(64), nullable=False)
+    rule_snapshot = Column(JSON, nullable=False)
+    source_path = Column(Text, nullable=True)
+    file_identity = Column(JSON, nullable=True)
+    evidence = Column(String(32), nullable=True)
+    status = Column(String(32), nullable=False, default="queued", index=True)
+    phase = Column(String(32), nullable=False, default="queued")
+    next_run_at = Column(DateTime, nullable=False, default=datetime.now, index=True)
+    first_seen_at = Column(DateTime, nullable=False, default=datetime.now)
+    attempts = Column(Integer, nullable=False, default=0)
+    last_error = Column(Text, nullable=True)
+    receipt = Column(JSON, nullable=True)
+    batch_id = Column(String(64), nullable=True, index=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.now)
+    updated_at = Column(DateTime, nullable=False, default=datetime.now, onupdate=datetime.now)
+
+
+class RssCd2Cooldown(Base):
+    """Shared persisted cooldown window per CD2 connection/account key."""
+
+    __tablename__ = "rss_cd2_cooldowns"
+
+    account_key = Column(String(128), primary_key=True)
+    cooldown_until = Column(DateTime, nullable=False)
+    reason = Column(Text, nullable=True)
+    updated_at = Column(DateTime, nullable=False, default=datetime.now, onupdate=datetime.now)
+
+
 class RssItemAuditEvent(Base):
     """追加式 RSS 条目处理历史；不与 feed/item 建删除级联。"""
 

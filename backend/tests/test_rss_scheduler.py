@@ -48,6 +48,91 @@ def test_cd2_cron_registers_in_beijing_time_and_unregisters_when_cleared(monkeyp
     assert list(jobs) == ["rss_cd2_timed_upload_other"]
 
 
+def test_completed_cleanup_does_not_poll_source_root_every_minute(monkeypatch):
+    from services import rss_cd2_upload_service as upload
+
+    config = {
+        "id": "tv",
+        "enabled": True,
+        "source_root": "/volume2/下载",
+        "scan_root": "/volume2/待秒传",
+        "scan_source": True,
+        "target_dir": "/115/网盘整理/待整理",
+        "nas_ssh_host": "synology",
+        "cron_expression": "*/5 * * * *",
+    }
+    monkeypatch.setattr(settings, "load_config", lambda: {"rss_cd2_upload": {"rules": [config]}})
+    monkeypatch.setattr(upload, "run_pending_uploads", lambda *a, **kw: True)
+    scanned = []
+    monkeypatch.setattr(upload, "run_scheduled_scan", lambda *a, **kw: scanned.append(kw) or True)
+
+    scheduler_service._run_rss_cd2_uploads(SimpleNamespace(rollback=lambda: None, commit=lambda: None))
+    assert scanned == []
+
+
+def test_sync_cd2_upload_job_syncs_source_watchers(monkeypatch):
+    synced_rules = []
+    config = {
+        "id": "tv",
+        "enabled": True,
+        "source_root": "/volume2/下载",
+        "scan_root": "/volume2/待秒传",
+        "scan_source": True,
+        "target_dir": "/115/网盘整理/待整理",
+        "nas_ssh_host": "synology",
+        "cron_expression": "*/5 * * * *",
+    }
+    monkeypatch.setattr(settings, "load_config", lambda: {"rss_cd2_upload": {"rules": [config]}})
+    monkeypatch.setattr(scheduler_service, "scheduler", SimpleNamespace(
+        add_job=lambda *a, **kw: None,
+        remove_job=lambda *a, **kw: None,
+        get_jobs=lambda: [],
+    ))
+    monkeypatch.setattr(
+        scheduler_service,
+        "_source_watch_manager",
+        SimpleNamespace(sync_watchers=lambda rules: synced_rules.append([r.rule_id for r in rules])),
+    )
+
+    scheduler_service.sync_rss_cd2_upload_job()
+    assert synced_rules == [["tv"]]
+
+
+def test_trigger_manual_source_scan_queues_persistent_jobs_even_when_upload_lock_busy(tmp_path, monkeypatch):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from database import Base
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'sched.db'}", connect_args={"check_same_thread": False})
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autocommit=False, autoflush=False)
+    config = {
+        "id": "tv",
+        "enabled": True,
+        "source_root": "/volume2/下载",
+        "scan_root": "/volume2/待秒传",
+        "scan_source": False,
+        "source_completed_only": True,
+        "target_dir": "/115/网盘整理/待整理",
+        "nas_ssh_host": "synology",
+        "cron_expression": "*/5 * * * *",
+    }
+    monkeypatch.setattr(settings, "load_config", lambda: {"rss_cd2_upload": {"rules": [config]}})
+    monkeypatch.setattr(scheduler_service, "_get_db", Session)
+    wakes = []
+    monkeypatch.setattr(scheduler_service._source_job_processor, "wake", lambda: wakes.append(True))
+
+    try:
+        with scheduler_service._rss_cd2_upload_lock:
+            res = scheduler_service.trigger_manual_source_scan("tv")
+            assert res["status"] == "queued" and res["rule_ids"] == ["tv"] and len(res["scan_ids"]) == 1
+            dup = scheduler_service.trigger_manual_source_scan("tv")
+            assert dup["scan_ids"] == res["scan_ids"]
+        assert len(wakes) == 2
+    finally:
+        engine.dispose()
+
+
 class _Db:
     def __init__(self, feeds):
         self.feeds = feeds

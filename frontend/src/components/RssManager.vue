@@ -165,10 +165,31 @@ interface RssCd2UploadConfig {
   enabled: boolean
   source_root: string
   scan_root: string
+  scan_source: boolean
+  source_completed_only: boolean
   target_dir: string
   cron_expression: string
   nas_ssh_host: string
   nas_ssh_port: number | null
+}
+
+interface Cd2SourceStatus {
+  watcher: {
+    state: 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'partial_failure' | 'unsupported'
+    hosts: Array<{
+      host: string
+      state: string
+      active_rules: string[]
+      failed_rules: Array<{ rule_id: string; reason: string; code: string }>
+      last_error: string | null
+      updated_at: string
+    }>
+  }
+  queue: {
+    active_total: number
+    cooldown_until: string | null
+    counts: Record<string, number>
+  }
 }
 
 type Cd2UploadStatus = 'success' | 'miss' | 'retry' | 'failed'
@@ -176,7 +197,7 @@ type Cd2UploadStatus = 'success' | 'miss' | 'retry' | 'failed'
 interface Cd2UploadLog {
   id: number
   created_at: string
-  origin: 'rss' | 'scan'
+  origin: 'rss' | 'scan' | 'source'
   phase: 'job' | 'scan' | 'upload' | 'delete'
   status: Cd2UploadStatus
   source_path: string | null
@@ -185,7 +206,16 @@ interface Cd2UploadLog {
 }
 
 const cd2UploadStatuses = { success: '成功', miss: '未命中', retry: '等待重试', failed: '失败' }
-const cd2UploadPhases = { job: '启动任务', scan: '扫描目录', upload: '秒传', delete: '清理源文件' }
+const cd2UploadOrigins = { rss: 'RSS', source: '源目录', scan: '定时扫描' }
+const cd2UploadPhases = { job: '启动任务', scan: '扫描目录', stat: '文件校验', hash: '计算哈希', probe: '秒传探测', verify: '云端核对', upload: '秒传', move: '移入重试', delete: '清理源文件' }
+const cd2WatcherStateLabels: Record<string, { label: string; type: 'success' | 'warning' | 'danger' | 'info' }> = {
+  connected: { label: '实时监听已连接', type: 'success' },
+  connecting: { label: '正在连接监听', type: 'info' },
+  reconnecting: { label: '监听重连中', type: 'warning' },
+  partial_failure: { label: '部分规则监听失败', type: 'danger' },
+  unsupported: { label: '宿主机不支持监听', type: 'warning' },
+  idle: { label: '未启用实时监听', type: 'info' },
+}
 
 interface CategoryConfig {
   movie: string[]
@@ -329,9 +359,18 @@ const cleanupConfigSaving = ref(false)
 const cd2UploadVisible = ref(false)
 const cd2UploadLoading = ref(false)
 const cd2UploadSaving = ref(false)
+const cd2SourceScanning = ref(false)
 const cd2UploadRules = ref<RssCd2UploadConfig[] | null>(null)
+const cd2UploadSavedSnapshots = ref<Record<string, string>>({})
 const cd2UploadRuleIndex = ref(0)
 const cd2UploadForm = computed(() => cd2UploadRules.value?.[cd2UploadRuleIndex.value])
+const cd2CurrentRuleDirty = computed(() => {
+  const form = cd2UploadForm.value
+  if (!form || !form.id) return true
+  const saved = cd2UploadSavedSnapshots.value[form.id]
+  return saved !== JSON.stringify(form)
+})
+const cd2SourceStatus = ref<Cd2SourceStatus | null>(null)
 const cd2UploadLogsVisible = ref(false)
 const cd2UploadLogsLoading = ref(false)
 const cd2UploadLogsError = ref('')
@@ -986,14 +1025,30 @@ const saveCleanupConfig = async () => {
   }
 }
 
+const loadCd2SourceStatus = async () => {
+  try {
+    const { data } = await axios.get<Cd2SourceStatus>('/api/rss/cd2-upload/status')
+    cd2SourceStatus.value = data
+  } catch {
+    // Non-blocking diagnostic status fetch
+  }
+}
+
 const openCd2UploadConfig = async () => {
   cd2UploadRules.value = null
+  cd2UploadSavedSnapshots.value = {}
   cd2UploadRuleIndex.value = 0
   cd2UploadVisible.value = true
   cd2UploadLoading.value = true
   try {
     const { data } = await axios.get<{ rules: RssCd2UploadConfig[] }>('/api/rss/cd2-upload/config')
     cd2UploadRules.value = data.rules
+    const snapshots: Record<string, string> = {}
+    for (const rule of data.rules) {
+      if (rule.id) snapshots[rule.id] = JSON.stringify(rule)
+    }
+    cd2UploadSavedSnapshots.value = snapshots
+    loadCd2SourceStatus()
   } catch (error) {
     ElMessage.error(getErrorMessage(error, '加载秒传设置失败'))
   } finally {
@@ -1004,8 +1059,8 @@ const openCd2UploadConfig = async () => {
 const addCd2UploadRule = () => {
   if (!cd2UploadRules.value) return
   cd2UploadRules.value.push({
-    id: null, name: '', enabled: false, source_root: '', scan_root: '', target_dir: '',
-    cron_expression: '', nas_ssh_host: '', nas_ssh_port: null,
+    id: null, name: '', enabled: false, source_root: '', scan_root: '', scan_source: false,
+    source_completed_only: false, target_dir: '', cron_expression: '', nas_ssh_host: '', nas_ssh_port: null,
   })
   cd2UploadRuleIndex.value = cd2UploadRules.value.length - 1
 }
@@ -1020,13 +1075,43 @@ const saveCd2UploadConfig = async () => {
   if (!cd2UploadRules.value) return
   cd2UploadSaving.value = true
   try {
-    await axios.put('/api/rss/cd2-upload/config', { rules: cd2UploadRules.value })
+    const { data } = await axios.put<{ rules: RssCd2UploadConfig[] }>('/api/rss/cd2-upload/config', { rules: cd2UploadRules.value })
+    cd2UploadRules.value = data.rules
+    const snapshots: Record<string, string> = {}
+    for (const rule of data.rules) {
+      if (rule.id) snapshots[rule.id] = JSON.stringify(rule)
+    }
+    cd2UploadSavedSnapshots.value = snapshots
     cd2UploadVisible.value = false
     ElMessage.success('秒传设置已保存')
+    loadCd2SourceStatus()
   } catch (error) {
     ElMessage.error(getErrorMessage(error, '保存秒传设置失败'))
   } finally {
     cd2UploadSaving.value = false
+  }
+}
+
+const triggerCd2SourceScan = async (ruleId?: string | null) => {
+  if (ruleId && cd2CurrentRuleDirty.value) {
+    ElMessage.warning('当前规则有未保存修改，请先点击「保存」后再扫描源目录')
+    return
+  }
+  cd2SourceScanning.value = true
+  try {
+    const { data } = await axios.post<{ status: string; rule_ids: string[]; scan_ids: number[]; message: string }>(
+      '/api/rss/cd2-upload/scan-source',
+      { rule_id: ruleId || null },
+    )
+    ElMessage.success(data.message || '已加入源目录扫描队列')
+    loadCd2SourceStatus()
+    if (cd2UploadLogsVisible.value) {
+      window.setTimeout(() => loadCd2UploadLogs(1), 1500)
+    }
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '加入源目录扫描队列失败'))
+  } finally {
+    cd2SourceScanning.value = false
   }
 }
 
@@ -1051,6 +1136,7 @@ const loadCd2UploadLogs = async (page: number) => {
 
 const openCd2UploadLogs = () => {
   cd2UploadLogsVisible.value = true
+  loadCd2SourceStatus()
   loadCd2UploadLogs(1)
 }
 
@@ -1980,7 +2066,20 @@ onUnmounted(() => {
             :label="rule.name || `规则 ${index + 1}`" :value="index" />
         </el-select>
         <el-button @click="addCd2UploadRule">新增规则</el-button>
+        <el-button
+          v-if="cd2UploadForm"
+          type="primary"
+          plain
+          :disabled="!cd2UploadForm.id || !cd2UploadForm.enabled || !cd2UploadForm.source_root.trim()"
+          :loading="cd2SourceScanning"
+          @click="triggerCd2SourceScan(cd2UploadForm.id)"
+        >
+          扫描源目录
+        </el-button>
         <el-button v-if="cd2UploadForm" type="danger" plain @click="removeCd2UploadRule">移除规则</el-button>
+      </div>
+      <div v-if="cd2UploadForm && cd2CurrentRuleDirty" class="field-hint" style="margin-bottom: 8px;">
+        当前规则尚未保存，扫描按钮仅对已保存配置生效。
       </div>
       <el-form v-if="cd2UploadForm" :key="cd2UploadRuleIndex" label-position="top">
         <el-form-item label="规则名称（可选）">
@@ -1989,13 +2088,21 @@ onUnmounted(() => {
         <el-form-item label="启用 CD2 秒传">
           <el-switch v-model="cd2UploadForm.enabled" />
         </el-form-item>
-        <el-form-item label="RSS 下载目录（群晖）">
+        <el-form-item label="源目录（群晖）">
           <el-input v-model="cd2UploadForm.source_root" placeholder="/volume2/共享文件夹/下载" />
-          <div class="field-hint">对启用了「完成后清理 qB」的 RSS 下载生效。仅用于定时扫描的规则可留空。</div>
+          <div class="field-hint">RSS 完成清理后从这里尝试秒传。可单独使用，也可开启下方实时监控或手动扫描。</div>
         </el-form-item>
-        <el-form-item label="定时扫描目录（群晖，可选）">
+        <el-form-item label="实时监控源目录">
+          <el-switch v-model="cd2UploadForm.scan_source" />
+          <div class="field-hint">通过群晖 Linux inotify 实时监听，不再每分钟轮询；未命中且配置了重试目录时自动移入。</div>
+        </el-form-item>
+        <el-form-item label="源目录仅存放已完成文件">
+          <el-switch v-model="cd2UploadForm.source_completed_only" />
+          <div class="field-hint">仅对确认只存放已完成成品的目录开启。关闭时，手动扫描会保留缺少完成证据的历史文件，不会尝试秒传。</div>
+        </el-form-item>
+        <el-form-item label="定时重试目录（群晖，可选）">
           <el-input v-model="cd2UploadForm.scan_root" placeholder="/volume2/共享文件夹/待秒传" />
-          <div class="field-hint">放入已下载完成的视频。与 RSS 下载目录重叠的部分按 qB 完成记录处理，留空时只重试 RSS。</div>
+          <div class="field-hint">按 Cron 定时重试。填写用于接收未命中文件时，须与源目录互不重叠、位于同一文件系统并配置重试 Cron。</div>
         </el-form-item>
         <el-form-item label="115 目标目录（CD2 路径）">
           <el-input v-model="cd2UploadForm.target_dir" placeholder="/115/网盘整理/网盘库待整理" />
@@ -2025,7 +2132,32 @@ onUnmounted(() => {
           <el-option label="全部结果" value="" />
           <el-option v-for="(label, status) in cd2UploadStatuses" :key="status" :label="label" :value="status" />
         </el-select>
-        <el-button :loading="cd2UploadLogsLoading" @click="loadCd2UploadLogs(1)"><RefreshCw :size="15" />刷新</el-button>
+        <el-button :loading="cd2UploadLogsLoading" @click="loadCd2SourceStatus(); loadCd2UploadLogs(1)"><RefreshCw :size="15" />刷新</el-button>
+        <el-button type="primary" plain :loading="cd2SourceScanning" @click="triggerCd2SourceScan()">
+          <Search :size="15" />主动扫描源目录
+        </el-button>
+      </div>
+      <div v-if="cd2SourceStatus" class="cd2-status-bar">
+        <el-tag
+          size="small"
+          :type="(cd2WatcherStateLabels[cd2SourceStatus.watcher.state] || cd2WatcherStateLabels.idle).type"
+        >
+          {{ (cd2WatcherStateLabels[cd2SourceStatus.watcher.state] || cd2WatcherStateLabels.idle).label }}
+        </el-tag>
+        <span class="field-hint">队列活跃任务：{{ cd2SourceStatus.queue.active_total }}</span>
+        <span v-if="cd2SourceStatus.queue.counts.verify_pending" class="field-hint">
+          待核对：{{ cd2SourceStatus.queue.counts.verify_pending }}
+        </span>
+        <span v-if="cd2SourceStatus.queue.cooldown_until" class="field-hint">
+          账号冷却至：{{ formatDate(cd2SourceStatus.queue.cooldown_until) }}
+        </span>
+        <span
+          v-for="host in cd2SourceStatus.watcher.hosts.filter(h => h.failed_rules.length)"
+          :key="host.host"
+          class="error-text"
+        >
+          {{ host.host }} 失败规则：{{ host.failed_rules.map(r => `${r.rule_id}(${r.code})`).join('、') }}
+        </span>
       </div>
       <el-alert v-if="cd2UploadLogsError" :title="cd2UploadLogsError" type="error" :closable="false" />
       <div v-else-if="isMobile" class="mobile-log-list" v-loading="cd2UploadLogsLoading">
@@ -2037,7 +2169,7 @@ onUnmounted(() => {
               {{ cd2UploadStatuses[log.status] }}
             </el-tag>
           </div>
-          <p class="mobile-release">{{ log.origin === 'rss' ? 'RSS' : '定时扫描' }} · {{ cd2UploadPhases[log.phase] }}</p>
+          <p class="mobile-release">{{ cd2UploadOrigins[log.origin] }} · {{ cd2UploadPhases[log.phase] }}</p>
           <p class="mobile-log-detail">{{ log.detail }}</p>
           <p v-if="log.source_path" class="mobile-release">群晖 {{ log.source_path }}</p>
           <p v-if="log.target_path" class="mobile-release">CD2 {{ log.target_path }}</p>
@@ -2048,7 +2180,7 @@ onUnmounted(() => {
           <template #default="{ row }">{{ formatDate(row.created_at) }}</template>
         </el-table-column>
         <el-table-column label="来源" width="100">
-          <template #default="{ row }">{{ row.origin === 'rss' ? 'RSS' : '定时扫描' }}</template>
+          <template #default="{ row }">{{ cd2UploadOrigins[row.origin as Cd2UploadLog['origin']] }}</template>
         </el-table-column>
         <el-table-column label="阶段" width="110">
           <template #default="{ row }">{{ cd2UploadPhases[row.phase as Cd2UploadLog['phase']] }}</template>
@@ -2226,7 +2358,9 @@ h2 { font-size: 17px; color: #fff; }
 .filters :deep(.el-select) { width: 145px; }
 .filters :deep(.el-input) { width: 180px; }
 .item-search { flex-wrap: nowrap; min-width: 0; }
-.cd2-log-controls { display: flex; gap: 8px; margin-bottom: 12px; }
+.cd2-log-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+.cd2-log-controls .el-button + .el-button { margin-left: 0; }
+.cd2-status-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
 .cd2-rule-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
 .cd2-rule-controls .el-select { flex: 1; min-width: 120px; }
 .cd2-rule-controls .el-button + .el-button { margin-left: 0; }

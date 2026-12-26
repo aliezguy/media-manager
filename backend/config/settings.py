@@ -112,6 +112,8 @@ DEFAULT_CONFIG = {
         "enabled": False,
         "source_root": "",
         "scan_root": "",
+        "scan_source": False,
+        "source_completed_only": False,
         "target_dir": "",
         "cron_expression": "",
         "nas_ssh_host": "",
