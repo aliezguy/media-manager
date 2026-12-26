@@ -39,24 +39,36 @@ onMounted(loadFile)
 
 <template>
   <div class="category-root">
-    <div class="console" v-loading="loading">
-      <!-- ========== 科技感头部导航 ========== -->
-      <div class="console-header">
+    <div class="cinema-panel console" v-loading="loading">
+      <!-- ==================== 控制台顶栏 ==================== -->
+      <header class="console-header">
         <div class="header-left">
-          <span class="header-title">
-            <Settings2 class="title-icon" />
-            策略配置编辑器
-          </span>
-          <span class="header-file">category.yaml</span>
+          <div class="section-icon">
+            <Settings2 :size="17" />
+          </div>
+          <div class="header-meta">
+            <div class="header-title-row">
+              <h1 class="header-title">策略配置编辑器</h1>
+              <span class="cinema-pill cinema-mono">category.yaml</span>
+            </div>
+            <p class="header-desc">直接编辑分类策略规则文件，保存后立即生效</p>
+          </div>
         </div>
 
-        <button class="save-btn" :disabled="loading" @click="saveFile">
-          <Save class="save-icon" />
-          保存配置
-        </button>
-      </div>
+        <div class="header-actions">
+          <button
+            type="button"
+            class="cinema-btn cinema-btn--primary"
+            :disabled="loading"
+            @click="saveFile"
+          >
+            <Save :size="15" />
+            <span>保存配置</span>
+          </button>
+        </div>
+      </header>
 
-      <!-- ========== 骇客终端编辑器 ========== -->
+      <!-- ==================== YAML 编辑区 ==================== -->
       <div class="editor-area">
         <el-input
           v-model="fileContent"
@@ -67,134 +79,262 @@ onMounted(loadFile)
         />
       </div>
 
-      <!-- ========== 底部状态栏 ========== -->
-      <div class="status-bar">
-        <div class="status-labels">
-          <span>YAML</span>
-          <span>UTF-8</span>
-          <span>System Ready</span>
+      <!-- ==================== 底部状态栏 ==================== -->
+      <footer class="status-bar">
+        <div class="status-left">
+          <span class="status-dot" :class="{ 'is-loading': loading }"></span>
+          <span class="status-text cinema-mono">{{ loading ? 'Loading...' : 'System Ready' }}</span>
         </div>
-      </div>
+        <div class="status-labels cinema-mono">
+          <span>YAML</span>
+          <span class="status-sep" aria-hidden="true">·</span>
+          <span>UTF-8</span>
+        </div>
+      </footer>
     </div>
   </div>
 </template>
 
 <style scoped lang="postcss">
-/* ==================== 标签页容器 ==================== */
+/* ==================== 根容器 ==================== */
 .category-root {
+  display: flex;
+  flex-direction: column;
   height: 100%;
-  padding: 16px 24px;
+  min-height: 0;
+  padding: 16px 24px 20px;
 }
 
-/* ==================== 全息策略控制台容器 ==================== */
+/* ==================== 黑曜石配置控制台 ==================== */
 .console {
-  @apply flex flex-col w-full h-full bg-[#0B1120]/80 backdrop-blur-2xl
-    border border-white/10 rounded-2xl shadow-2xl overflow-hidden;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
 }
 
-/* ==================== 科技感头部导航 ==================== */
+/* ==================== 控制台顶栏 ==================== */
 .console-header {
-  @apply flex items-center justify-between px-6 py-4 bg-white/[0.02] border-b border-white/10;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  flex-wrap: wrap;
+  padding: 14px 20px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .header-left {
-  @apply flex items-center gap-2;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.section-icon {
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  color: #93B4FF;
+  background: var(--accent-primary-soft);
+  border: 1px solid var(--accent-primary-border);
+}
+
+.header-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.header-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .header-title {
-  @apply text-white text-base font-bold tracking-wide flex items-center gap-2;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--text-primary);
+  line-height: 1.3;
 }
 
-.title-icon {
-  @apply w-5 h-5 text-blue-400;
+.header-desc {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  line-height: 1.4;
 }
 
-/* 文件路径标签 */
-.header-file {
-  @apply text-slate-500 text-xs font-mono ml-2 px-2 py-0.5 rounded bg-black/20 border border-white/5;
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
 }
 
-/* 高科技发光幽灵保存按钮 */
-.save-btn {
-  @apply flex items-center gap-2 px-5 py-2 rounded-lg bg-blue-600/20 text-blue-400
-    border border-blue-500/30 hover:bg-blue-600/40 hover:text-white hover:border-blue-400
-    hover:shadow-[0_0_15px_rgba(59,130,246,0.3)] transition-all duration-300
-    font-medium text-sm cursor-pointer;
-}
-.save-btn:disabled {
-  @apply opacity-60 cursor-not-allowed;
-}
-.save-icon {
-  @apply w-4 h-4;
-}
-
-/* ==================== 骇客终端编辑器 ==================== */
+/* ==================== YAML 编辑区 ==================== */
 .editor-area {
-  @apply flex-1 w-full bg-[#050B14] p-4 overflow-hidden;
-  transition: box-shadow 0.3s ease;
-}
-/* Focus 时外层容器整体微微发光（替代原生蓝框） */
-.editor-area:focus-within {
-  box-shadow: inset 0 0 40px rgba(59, 130, 246, 0.06);
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  background: var(--bg-subtle);
+  padding: 16px 20px;
+  overflow: hidden;
+  transition: box-shadow 0.16s ease;
 }
 
-/* el-textarea 深度穿透：占满区域 + 等宽荧光字体 + 移除原生边框 */
-.editor-area :deep(.el-textarea) {
-  @apply block w-full h-full;
+.editor-area:focus-within {
+  box-shadow: inset 0 0 0 1px var(--accent-primary-border);
 }
+
+.editor-area :deep(.el-textarea) {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
 .editor-area :deep(.el-textarea__inner) {
-  @apply w-full h-full font-mono text-[13px] leading-relaxed text-emerald-400 bg-transparent;
+  width: 100%;
+  height: 100%;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--text-primary);
+  caret-color: var(--accent-primary);
+  background-color: transparent !important;
   border: none !important;
+  border-radius: 0 !important;
   box-shadow: none !important;
   outline: none !important;
   padding: 0;
   resize: none;
   scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.15) transparent;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
 }
+
 .editor-area :deep(.el-textarea__inner:focus),
 .editor-area :deep(.el-textarea__inner:focus-visible) {
+  background-color: transparent !important;
   border: none !important;
   box-shadow: none !important;
   outline: none !important;
 }
+
 .editor-area :deep(.el-textarea__inner::placeholder) {
-  @apply text-slate-600;
+  color: var(--text-faint);
 }
 
-/* 纤细半透明自定义滚动条 */
 .editor-area :deep(.el-textarea__inner::-webkit-scrollbar) {
-  width: 4px;
-  height: 4px;
+  width: 5px;
+  height: 5px;
 }
+
 .editor-area :deep(.el-textarea__inner::-webkit-scrollbar-track) {
   background: transparent;
 }
+
 .editor-area :deep(.el-textarea__inner::-webkit-scrollbar-thumb) {
-  background: rgba(255, 255, 255, 0.15);
-  border-radius: 2px;
-}
-.editor-area :deep(.el-textarea__inner::-webkit-scrollbar-thumb:hover) {
-  background: rgba(255, 255, 255, 0.3);
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
 }
 
-/* loading 遮罩 — 暗黑化，融入控制台 */
+.editor-area :deep(.el-textarea__inner::-webkit-scrollbar-thumb:hover) {
+  background: rgba(255, 255, 255, 0.28);
+}
+
 .console :deep(.el-loading-mask) {
-  background-color: rgba(5, 11, 20, 0.6);
-  backdrop-filter: blur(2px);
+  background-color: var(--bg-overlay);
+  backdrop-filter: blur(4px);
 }
 
 /* ==================== 底部状态栏 ==================== */
 .status-bar {
-  @apply flex items-center justify-end px-4 py-1.5 bg-[#0F172A] border-t border-white/5;
-}
-.status-labels {
-  @apply flex items-center gap-4 text-slate-500 text-[10px] font-mono uppercase tracking-widest;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 20px;
+  background: var(--bg-surface);
+  border-top: 1px solid var(--border-subtle);
 }
 
+.status-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--accent-green);
+  flex-shrink: 0;
+}
+
+.status-dot.is-loading {
+  background: var(--accent-yellow);
+}
+
+.status-text {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  letter-spacing: 0.02em;
+}
+
+.status-labels {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.status-sep {
+  color: var(--text-faint);
+}
+
+/* ==================== 移动端响应式 ==================== */
 @media (max-width: 768px) {
   .category-root {
-    padding: 10px 12px;
+    padding: 10px 12px 14px;
+  }
+
+  .console-header {
+    padding: 12px 14px;
+  }
+
+  .header-actions {
+    width: 100%;
+  }
+
+  .header-actions .cinema-btn {
+    flex: 1;
+  }
+
+  .editor-area {
+    padding: 12px 14px;
+  }
+
+  .status-bar {
+    padding: 8px 14px;
   }
 }
 </style>

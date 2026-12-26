@@ -1565,12 +1565,12 @@ onUnmounted(() => {
 
 <template>
   <div class="rss-page">
-    <header class="page-header">
+    <header class="page-header cinema-header">
       <div class="title-wrap">
-        <div class="title-icon"><Rss :size="21" /></div>
-        <h2>RSS 下载</h2>
+        <div class="title-icon"><Rss :size="17" /></div>
+        <h2 class="cinema-title">RSS 下载</h2>
       </div>
-      <div class="header-actions">
+      <div class="header-actions cinema-header-actions">
         <el-button :loading="feedsLoading || itemsLoading" @click="refreshAll">
           <RefreshCw :size="15" />刷新
         </el-button>
@@ -1591,6 +1591,7 @@ onUnmounted(() => {
       </div>
     </header>
 
+    <div class="rss-body">
     <el-alert
       v-if="feedsError"
       class="state-alert"
@@ -1717,7 +1718,7 @@ onUnmounted(() => {
       <div v-if="isMobile" class="mobile-items" v-loading="itemsLoading">
         <el-empty v-if="!itemsLoading && !items.length" description="没有符合条件的 RSS 条目" :image-size="64" />
         <article v-for="item in items" :key="item.item_id" class="mobile-item">
-          <div class="mobile-item-top">
+          <div class="mobile-item-top cinema-nums">
             <span>{{ feedName(item.feed_id) }} · {{ formatDate(item.published_at) }}</span>
             <el-tag size="small" :type="statusType(item)">{{ statusLabel(item) }}</el-tag>
           </div>
@@ -1725,10 +1726,10 @@ onUnmounted(() => {
             {{ item.recognition_data?.tmdb_name || item.title }}
           </button>
           <p v-if="item.recognition_data?.tmdb_name && item.recognition_data.tmdb_name !== item.title" class="mobile-release">{{ item.title }}</p>
-          <div class="mobile-item-meta">
+          <div class="mobile-item-meta cinema-nums">
             <el-tag size="small" :type="freeStatusType(effectiveFreeStatus(item.free_info))">{{ freeStatusLabel(effectiveFreeStatus(item.free_info)) }}</el-tag>
             <span v-if="item.free_info?.free_until">{{ formatRemaining(item.free_info) }}</span>
-            <span v-if="item.video_size">{{ formatVideoSize(item.video_size) }}</span>
+            <span v-if="item.video_size" class="cinema-mono">{{ formatVideoSize(item.video_size) }}</span>
             <span>{{ formatSwarmInfo(item.swarm_info) }}</span>
           </div>
           <p v-if="item.last_error" class="mobile-item-error">{{ lastErrorText(item.last_error) }}</p>
@@ -1758,14 +1759,14 @@ onUnmounted(() => {
           <template #default="{ row }">{{ feedName(row.feed_id) }}</template>
         </el-table-column>
         <el-table-column label="发布时间" width="168">
-          <template #default="{ row }">{{ formatDate(row.published_at) }}</template>
+          <template #default="{ row }"><span class="cinema-nums date-text">{{ formatDate(row.published_at) }}</span></template>
         </el-table-column>
         <el-table-column label="处理状态" width="115">
           <template #default="{ row }"><el-tag size="small" :type="statusType(row)">{{ statusLabel(row) }}</el-tag></template>
         </el-table-column>
         <el-table-column label="复查状态" min-width="160">
           <template #default="{ row }">
-            <div class="swarm-cell">
+            <div class="swarm-cell cinema-nums">
               <strong>{{ recheckStateLabel(row) }}</strong>
               <span v-if="row.last_rechecked_at">上次：{{ formatDate(row.last_rechecked_at) }}</span>
               <span v-if="row.next_recheck_at">下次：{{ formatDate(row.next_recheck_at) }}</span>
@@ -1774,7 +1775,7 @@ onUnmounted(() => {
         </el-table-column>
         <el-table-column label="免费状态" width="142">
           <template #default="{ row }">
-            <div class="free-cell">
+            <div class="free-cell cinema-nums">
               <el-tag size="small" :type="freeStatusType(effectiveFreeStatus(row.free_info))">{{ freeStatusLabel(effectiveFreeStatus(row.free_info)) }}</el-tag>
               <span v-if="row.free_info?.free_until">{{ formatRemaining(row.free_info) }}</span>
               <span v-if="formatDownloadFactor(row.free_info)">{{ formatDownloadFactor(row.free_info) }}</span>
@@ -1782,22 +1783,22 @@ onUnmounted(() => {
           </template>
         </el-table-column>
         <el-table-column label="视频大小" width="120">
-          <template #default="{ row }">{{ formatVideoSize(row.video_size) }}</template>
+          <template #default="{ row }"><span class="cinema-mono size-text">{{ formatVideoSize(row.video_size) }}</span></template>
         </el-table-column>
         <el-table-column label="做种情况" width="150">
           <template #default="{ row }">
-            <div class="swarm-cell">
+            <div class="swarm-cell cinema-nums">
               <strong>{{ formatSwarmInfo(row.swarm_info) }}</strong>
               <span v-if="row.swarm_info?.completed !== null && row.swarm_info?.completed !== undefined">完成 {{ row.swarm_info.completed }}</span>
             </div>
           </template>
         </el-table-column>
         <el-table-column label="版本信息" min-width="230" show-overflow-tooltip>
-          <template #default="{ row }">{{ formatReleaseInfo(row.release_info) }}</template>
+          <template #default="{ row }"><span class="release-text">{{ formatReleaseInfo(row.release_info) }}</span></template>
         </el-table-column>
         <el-table-column label="媒体信息" min-width="240">
           <template #default="{ row }">
-            <div v-if="row.recognition_data" class="media-cell">
+            <div v-if="row.recognition_data" class="media-cell cinema-nums">
               <strong>{{ row.recognition_data.tmdb_name || row.recognition_data.title || '—' }}</strong>
               <span>{{ mediaTypeLabel(row.recognition_data.media_type) }} · {{ row.recognition_data.category || '未分类' }} · {{ row.recognition_data.year || '年份未知' }} · TMDB {{ row.recognition_data.tmdb_id || '—' }}</span>
               <span v-if="row.recognition_data.is_complete">
@@ -1814,7 +1815,7 @@ onUnmounted(() => {
           <template #default="{ row }">{{ decisionLabel(row.decision) }}</template>
         </el-table-column>
         <el-table-column label="qB Hash" width="130" show-overflow-tooltip>
-          <template #default="{ row }">{{ row.qb_hash || '—' }}</template>
+          <template #default="{ row }"><span class="cinema-mono hash-text">{{ row.qb_hash || '—' }}</span></template>
         </el-table-column>
         <el-table-column label="错误摘要" min-width="180" show-overflow-tooltip>
           <template #default="{ row }"><span class="error-text">{{ stringify(row.last_error) }}</span></template>
@@ -1846,6 +1847,7 @@ onUnmounted(() => {
         />
       </div>
     </section>
+    </div>
 
     <el-dialog v-model="dialogVisible" :title="editingFeed ? '编辑 RSS 订阅' : '新建 RSS 订阅'" width="min(620px, 94vw)">
       <el-form ref="feedFormRef" :model="feedForm" :rules="feedRules" label-position="top">
@@ -2137,7 +2139,7 @@ onUnmounted(() => {
           <Search :size="15" />主动扫描源目录
         </el-button>
       </div>
-      <div v-if="cd2SourceStatus" class="cd2-status-bar">
+      <div v-if="cd2SourceStatus" class="cd2-status-bar cinema-nums">
         <el-tag
           size="small"
           :type="(cd2WatcherStateLabels[cd2SourceStatus.watcher.state] || cd2WatcherStateLabels.idle).type"
@@ -2163,7 +2165,7 @@ onUnmounted(() => {
       <div v-else-if="isMobile" class="mobile-log-list" v-loading="cd2UploadLogsLoading">
         <el-empty v-if="!cd2UploadLogsLoading && !cd2UploadLogs.length" description="暂无符合条件的秒传记录" :image-size="60" />
         <article v-for="log in cd2UploadLogs" :key="log.id" class="mobile-item">
-          <div class="mobile-item-top">
+          <div class="mobile-item-top cinema-nums">
             <span>{{ formatDate(log.created_at) }}</span>
             <el-tag size="small" :type="log.status === 'success' ? 'success' : log.status === 'failed' ? 'danger' : log.status === 'retry' ? 'warning' : 'info'">
               {{ cd2UploadStatuses[log.status] }}
@@ -2171,13 +2173,13 @@ onUnmounted(() => {
           </div>
           <p class="mobile-release">{{ cd2UploadOrigins[log.origin] }} · {{ cd2UploadPhases[log.phase] }}</p>
           <p class="mobile-log-detail">{{ log.detail }}</p>
-          <p v-if="log.source_path" class="mobile-release">群晖 {{ log.source_path }}</p>
-          <p v-if="log.target_path" class="mobile-release">CD2 {{ log.target_path }}</p>
+          <p v-if="log.source_path" class="mobile-release cinema-mono">群晖 {{ log.source_path }}</p>
+          <p v-if="log.target_path" class="mobile-release cinema-mono">CD2 {{ log.target_path }}</p>
         </article>
       </div>
-      <el-table v-else v-loading="cd2UploadLogsLoading" :data="cd2UploadLogs" max-height="55vh" empty-text="暂无符合条件的秒传记录">
+      <el-table v-else v-loading="cd2UploadLogsLoading" :data="cd2UploadLogs" class="cd2-log-table" max-height="55vh" empty-text="暂无符合条件的秒传记录">
         <el-table-column label="时间" width="176">
-          <template #default="{ row }">{{ formatDate(row.created_at) }}</template>
+          <template #default="{ row }"><span class="cinema-nums date-text">{{ formatDate(row.created_at) }}</span></template>
         </el-table-column>
         <el-table-column label="来源" width="100">
           <template #default="{ row }">{{ cd2UploadOrigins[row.origin as Cd2UploadLog['origin']] }}</template>
@@ -2268,24 +2270,24 @@ onUnmounted(() => {
             </template>
             <template v-else>—</template>
           </el-descriptions-item>
-          <el-descriptions-item label="视频大小">{{ formatVideoSize(selectedItem.video_size) }}</el-descriptions-item>
+          <el-descriptions-item label="视频大小"><span class="cinema-mono">{{ formatVideoSize(selectedItem.video_size) }}</span></el-descriptions-item>
           <el-descriptions-item label="做种情况">
-            {{ formatSwarmInfo(selectedItem.swarm_info) }}<span v-if="selectedItem.swarm_info?.completed !== null && selectedItem.swarm_info?.completed !== undefined"> · 完成 {{ selectedItem.swarm_info.completed }}</span>
+            <span class="cinema-nums">{{ formatSwarmInfo(selectedItem.swarm_info) }}<span v-if="selectedItem.swarm_info?.completed !== null && selectedItem.swarm_info?.completed !== undefined"> · 完成 {{ selectedItem.swarm_info.completed }}</span></span>
           </el-descriptions-item>
           <el-descriptions-item label="版本信息">{{ formatReleaseInfo(selectedItem.release_info) }}</el-descriptions-item>
           <el-descriptions-item label="来源">{{ feedName(selectedItem.feed_id) }}</el-descriptions-item>
-          <el-descriptions-item label="发布时间">{{ formatDate(selectedItem.published_at) }}</el-descriptions-item>
-          <el-descriptions-item label="下载地址">{{ safeUrlSummary(selectedItem.download_url) }}</el-descriptions-item>
-          <el-descriptions-item label="GUID">{{ safeUrlSummary(selectedItem.guid) }}</el-descriptions-item>
+          <el-descriptions-item label="发布时间"><span class="cinema-nums">{{ formatDate(selectedItem.published_at) }}</span></el-descriptions-item>
+          <el-descriptions-item label="下载地址"><span class="cinema-mono">{{ safeUrlSummary(selectedItem.download_url) }}</span></el-descriptions-item>
+          <el-descriptions-item label="GUID"><span class="cinema-mono">{{ safeUrlSummary(selectedItem.guid) }}</span></el-descriptions-item>
           <el-descriptions-item label="决策">{{ decisionLabel(selectedItem.decision) }}</el-descriptions-item>
           <el-descriptions-item label="决策原因">{{ stringify(selectedItem.decision_reason) }}</el-descriptions-item>
           <el-descriptions-item label="免费状态">
             <el-tag size="small" :type="freeStatusType(effectiveFreeStatus(selectedItem.free_info))">{{ freeStatusLabel(effectiveFreeStatus(selectedItem.free_info)) }}</el-tag>
           </el-descriptions-item>
-          <el-descriptions-item label="免费剩余时间">{{ formatRemaining(selectedItem.free_info) }}</el-descriptions-item>
-          <el-descriptions-item label="免费截止时间">{{ formatDate(selectedItem.free_info?.free_until || null) }}</el-descriptions-item>
-          <el-descriptions-item label="下载系数">{{ formatDownloadFactor(selectedItem.free_info) || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="qB Hash">{{ selectedItem.qb_hash || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="免费剩余时间"><span class="cinema-nums">{{ formatRemaining(selectedItem.free_info) }}</span></el-descriptions-item>
+          <el-descriptions-item label="免费截止时间"><span class="cinema-nums">{{ formatDate(selectedItem.free_info?.free_until || null) }}</span></el-descriptions-item>
+          <el-descriptions-item label="下载系数"><span class="cinema-nums">{{ formatDownloadFactor(selectedItem.free_info) || '—' }}</span></el-descriptions-item>
+          <el-descriptions-item label="qB Hash"><span class="cinema-mono">{{ selectedItem.qb_hash || '—' }}</span></el-descriptions-item>
           <el-descriptions-item label="错误摘要"><span class="error-text">{{ stringify(selectedItem.last_error) }}</span></el-descriptions-item>
         </el-descriptions>
         <div class="detail-section audit-section">
@@ -2326,119 +2328,820 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.rss-page { min-height: calc(100vh - 96px); padding: 14px 20px 36px; color: #e2e8f0; }
-.page-header, .panel-heading, .feed-name-row, .card-actions, .detail-actions, .warning-switch { display: flex; align-items: center; }
-.page-header { justify-content: space-between; gap: 16px; margin-bottom: 16px; }
-.title-wrap { display: flex; align-items: center; gap: 13px; }
-.title-icon { display: grid; place-items: center; width: 42px; height: 42px; border: 1px solid rgba(59,130,246,.35); border-radius: 12px; color: #60a5fa; background: rgba(59,130,246,.12); box-shadow: 0 0 20px rgba(59,130,246,.13); }
-h2, h3, h4, p { margin: 0; }
-h2 { font-size: 17px; color: #fff; }
-.title-wrap p, .panel-heading span { margin-top: 3px; font-size: 12px; color: #64748b; }
-.header-actions, .batch-actions, .item-search { display: flex; flex-wrap: wrap; gap: 8px; }
-.header-actions :deep(.el-button + .el-button), .batch-actions :deep(.el-button + .el-button), .filters :deep(.el-button + .el-button) { margin-left: 0; }
-.header-actions :deep(.el-button) svg, .card-actions :deep(.el-button) svg { margin-right: 5px; }
-.state-alert { margin-bottom: 14px; }
-.panel { overflow: hidden; margin-bottom: 16px; border: 1px solid rgba(148,163,184,.12); border-radius: 14px; background: rgba(15,23,42,.72); box-shadow: 0 10px 35px rgba(2,6,23,.2); }
-.panel-heading { justify-content: space-between; gap: 14px; padding: 14px 16px; border-bottom: 1px solid rgba(148,163,184,.1); }
-.panel-heading h3 { font-size: 14px; color: #f8fafc; }
-.item-heading-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 9px; }
-.feed-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 10px; padding: 12px; }
-.feed-card { display: flex; flex-direction: column; justify-content: space-between; gap: 14px; min-width: 0; padding: 14px; border: 1px solid rgba(148,163,184,.12); border-radius: 11px; background: rgba(255,255,255,.025); }
-.feed-name-row { flex-wrap: wrap; gap: 8px; }
-.feed-name { font-weight: 700; color: #f8fafc; }
-.feed-url { overflow: hidden; margin-top: 7px; color: #94a3b8; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; text-overflow: ellipsis; white-space: nowrap; }
-.feed-meta { display: flex; flex-wrap: wrap; gap: 5px 14px; margin-top: 10px; font-size: 12px; color: #94a3b8; overflow-wrap: anywhere; }
-.rule-summary { flex-basis: 100%; color: #7dd3fc; }
-.feed-state { margin-top: 9px; font-size: 12px; color: #64748b; }
-.feed-state.error, .error-text { color: #f87171; }
-.card-actions { justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
-.card-actions :deep(.el-button + .el-button) { margin-left: 0; }
-.item-heading { align-items: flex-start; }
-.filters { display: flex; flex: 1; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
-.filters :deep(.el-select) { width: 145px; }
-.filters :deep(.el-input) { width: 180px; }
-.item-search { flex-wrap: nowrap; min-width: 0; }
-.cd2-log-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
-.cd2-log-controls .el-button + .el-button { margin-left: 0; }
-.cd2-status-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
-.cd2-rule-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
-.cd2-rule-controls .el-select { flex: 1; min-width: 120px; }
-.cd2-rule-controls .el-button + .el-button { margin-left: 0; }
-.cd2-log-controls .el-select { width: 150px; }
-.rss-table { --el-table-bg-color: transparent; --el-table-tr-bg-color: transparent; --el-table-header-bg-color: rgba(255,255,255,.035); --el-table-border-color: rgba(148,163,184,.1); --el-table-text-color: #cbd5e1; --el-table-header-text-color: #94a3b8; --el-table-row-hover-bg-color: rgba(59,130,246,.08); cursor: pointer; }
-.media-cell { display: flex; flex-direction: column; gap: 3px; }
-.media-cell strong { color: #e2e8f0; }
-.media-cell span, .muted { font-size: 12px; color: #64748b; }
-.free-cell { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
-.free-cell span { color: #64748b; font-size: 11px; }
-.swarm-cell { display: flex; flex-direction: column; gap: 3px; }
-.swarm-cell strong { color: #cbd5e1; font-size: 12px; }
-.swarm-cell span { color: #64748b; font-size: 11px; }
-.pagination-wrap { display: flex; justify-content: flex-end; padding: 14px 16px; }
-.mobile-items, .mobile-log-list { display: grid; gap: 8px; }
-.mobile-items { padding: 8px; }
-.mobile-log-list { max-height: 55vh; overflow: auto; }
-.mobile-item { display: grid; gap: 7px; min-width: 0; padding: 12px; border: 1px solid #29364a; border-radius: 10px; background: #141f31; overflow-wrap: anywhere; }
-.mobile-item-top, .mobile-item-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.mobile-item-top, .mobile-release, .mobile-item-meta { font-size: 12px; color: #a2b1c7; }
-.mobile-item-title { justify-self: start; border: 0; padding: 0; background: none; color: #f1f5f9; font: inherit; font-weight: 700; text-align: start; cursor: pointer; overflow-wrap: anywhere; }
-.mobile-item-title:focus-visible { outline: 2px solid #60a5fa; outline-offset: 3px; }
-.mobile-item-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
-.mobile-item-error { color: #fca5a5; font-size: 12px; }
-.mobile-item-actions { border-top: 1px solid #29364a; }
-.mobile-item-actions :deep(.el-checkbox), .mobile-item-actions :deep(.el-button) { min-height: 40px; }
-.mobile-log-detail { color: #e2e8f0; font-size: 13px; }
-.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
-.rule-editor { margin: 4px 0 18px; padding: 13px; border: 1px solid rgba(59,130,246,.2); border-radius: 10px; background: rgba(59,130,246,.045); }
-.rule-editor-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
-.rule-editor-heading > div { display: flex; flex-direction: column; gap: 3px; }
-.rule-editor-heading strong { color: #e2e8f0; font-size: 13px; }
-.rule-editor-heading span { color: #64748b; font-size: 12px; }
-.mode-select { width: 130px; }
-.match-preview { padding: 9px 10px; border-radius: 7px; background: rgba(15,23,42,.7); color: #94a3b8; font-size: 12px; line-height: 1.55; }
-.match-preview span { margin-right: 8px; color: #38bdf8; font-weight: 700; }
-.field-hint { margin-top: 6px; font-size: 12px; color: #64748b; }
-.warning-hint { color: #f59e0b; }
-.warning-switch { gap: 10px; color: #f59e0b; font-weight: 600; }
-.detail-content { min-height: 280px; }
-.detail-actions { justify-content: space-between; margin-bottom: 16px; }
-.detail-action-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
-.detail-action-buttons :deep(.el-button) svg { margin-right: 5px; }
-.detail-section { margin-top: 18px; }
-.detail-section h4 { margin-bottom: 8px; color: #cbd5e1; }
-.audit-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
-.audit-event-title { color: #e2e8f0; font-weight: 600; }
-.audit-event-status, .audit-event-details { margin-top: 4px; color: #94a3b8; font-size: 12px; }
-.audit-event-reason { margin-top: 4px; color: #cbd5e1; white-space: pre-wrap; }
-pre { overflow: auto; max-height: 320px; margin: 0; padding: 13px; border: 1px solid rgba(148,163,184,.12); border-radius: 9px; background: #020617; color: #94a3b8; font: 12px/1.65 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
-:deep(.el-dialog), :deep(.el-drawer) { --el-dialog-bg-color: #0f172a; --el-drawer-bg-color: #0f172a; color: #cbd5e1; }
-:deep(.el-dialog__title), :deep(.el-drawer__title), :deep(.el-form-item__label), :deep(.el-descriptions__label) { color: #e2e8f0 !important; }
-:deep(.el-descriptions__body), :deep(.el-descriptions__cell) { background: rgba(15,23,42,.75) !important; color: #cbd5e1 !important; }
-@media (max-width: 900px) {
-  .rss-page { padding-inline: 12px; }
-  .page-header, .item-heading { align-items: stretch; flex-direction: column; }
-  .header-actions, .filters { justify-content: flex-start; }
-  .item-heading-actions { align-items: stretch; }
-  .feed-grid { grid-template-columns: 1fr; }
+/* ==================== Obsidian Cinema — RSS Manager ==================== */
+.rss-page {
+  min-height: 100%;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
 }
+
+.rss-body {
+  padding: 18px 24px 36px;
+}
+
+.page-header,
+.panel-heading,
+.feed-name-row,
+.card-actions,
+.detail-actions,
+.warning-switch {
+  display: flex;
+  align-items: center;
+}
+
+/* 顶部吸顶栏对齐 .cinema-header */
+.page-header {
+  justify-content: space-between;
+  gap: 12px 16px;
+}
+
+.title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.title-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--accent-primary-border);
+  background: var(--accent-primary-soft);
+  color: var(--accent-primary);
+  box-shadow: var(--specular-top);
+}
+
+h2,
+h3,
+h4,
+p {
+  margin: 0;
+}
+
+.title-wrap p,
+.panel-heading span {
+  display: inline-block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.header-actions,
+.batch-actions,
+.item-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.header-actions :deep(.el-button + .el-button),
+.batch-actions :deep(.el-button + .el-button),
+.filters :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
+.header-actions :deep(.el-button) svg,
+.card-actions :deep(.el-button) svg,
+.cd2-log-controls :deep(.el-button) svg,
+.detail-action-buttons :deep(.el-button) svg {
+  margin-right: 5px;
+}
+
+/* 错误提醒条（低饱和暗黑语义） */
+.state-alert {
+  margin-bottom: 14px;
+  border-radius: var(--radius-md);
+}
+
+.rss-page :deep(.el-alert--error.is-light) {
+  background: var(--accent-red-soft);
+  border: 1px solid var(--accent-red-border);
+  border-radius: var(--radius-md);
+  color: var(--accent-red);
+}
+
+.rss-page :deep(.el-alert__title) {
+  color: var(--accent-red);
+  font-size: 13px;
+}
+
+/* 黑曜石主面板 */
+.panel {
+  overflow: hidden;
+  margin-bottom: 16px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.panel-heading {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+}
+
+.panel-heading > div:first-child {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.panel-heading h3 {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--text-primary);
+}
+
+.item-heading-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* 订阅源卡片网格 */
+.feed-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr));
+  gap: 12px;
+  padding: 14px 16px;
+}
+
+.feed-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 14px;
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  background: var(--bg-subtle);
+  box-shadow: var(--shadow-sm);
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.feed-card:hover {
+  border-color: var(--border-hover);
+  background: var(--bg-elevated);
+}
+
+.feed-name-row {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.feed-name {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+}
+
+.feed-url {
+  overflow: hidden;
+  margin-top: 8px;
+  padding: 4px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xs);
+  background: var(--bg-canvas);
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.feed-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.rule-summary {
+  flex-basis: 100%;
+  color: var(--accent-primary-hover);
+}
+
+.feed-state {
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.feed-state.error,
+.error-text {
+  color: var(--accent-red);
+}
+
+.card-actions {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.card-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
+/* 筛选工具栏 */
+.item-heading {
+  align-items: flex-start;
+}
+
+.filters {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+}
+
+.filters :deep(.el-select) {
+  width: 145px;
+}
+
+.filters :deep(.el-input) {
+  width: 190px;
+}
+
+.item-search {
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+/* CD2 弹窗控制条与状态条 */
+.cd2-log-controls,
+.cd2-rule-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.cd2-log-controls .el-button + .el-button,
+.cd2-rule-controls .el-button + .el-button {
+  margin-left: 0;
+}
+
+.cd2-rule-controls .el-select {
+  flex: 1;
+  min-width: 120px;
+}
+
+.cd2-log-controls .el-select {
+  width: 150px;
+}
+
+.cd2-status-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+}
+
+.cd2-status-bar .field-hint {
+  margin-top: 0;
+}
+
+/* 数据表格 */
+.rss-table,
+.cd2-log-table {
+  --el-table-bg-color: transparent;
+  --el-table-tr-bg-color: transparent;
+  --el-table-header-bg-color: var(--bg-subtle);
+  --el-table-border-color: var(--border-subtle);
+  --el-table-text-color: var(--text-primary);
+  --el-table-header-text-color: var(--text-tertiary);
+  --el-table-row-hover-bg-color: rgba(255, 255, 255, 0.035);
+  font-variant-numeric: tabular-nums;
+}
+
+.rss-table {
+  cursor: pointer;
+}
+
+.rss-table :deep(td.el-table-fixed-column--right) {
+  background: var(--bg-surface);
+}
+
+.rss-table :deep(tr:hover > td.el-table-fixed-column--right) {
+  background: var(--bg-elevated) !important;
+}
+
+.rss-table :deep(th.el-table-fixed-column--right) {
+  background: var(--bg-subtle) !important;
+}
+
+.rss-page :deep(.el-tag) {
+  border-radius: var(--radius-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.date-text {
+  color: var(--text-secondary);
+  font-size: 12.5px;
+}
+
+.size-text {
+  color: var(--text-primary);
+  font-size: 12.5px;
+}
+
+.hash-text {
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+
+.release-text {
+  color: var(--text-secondary);
+  font-size: 12.5px;
+}
+
+.media-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.media-cell strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.media-cell span,
+.muted {
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.free-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+}
+
+.free-cell span {
+  color: var(--text-tertiary);
+  font-size: 11.5px;
+}
+
+.swarm-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.swarm-cell strong {
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.swarm-cell span {
+  color: var(--text-tertiary);
+  font-size: 11.5px;
+}
+
+.pagination-wrap {
+  display: flex;
+  justify-content: flex-end;
+  padding: 12px 16px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+/* 移动端卡片列表 */
+.mobile-items,
+.mobile-log-list {
+  display: grid;
+  gap: 8px;
+}
+
+.mobile-items {
+  padding: 10px;
+}
+
+.mobile-log-list {
+  max-height: 55vh;
+  overflow: auto;
+}
+
+.mobile-item {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  box-shadow: var(--shadow-sm);
+  overflow-wrap: anywhere;
+}
+
+.mobile-item-top,
+.mobile-item-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.mobile-item-top,
+.mobile-release,
+.mobile-item-meta {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.mobile-item-title {
+  justify-self: start;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  font-weight: 600;
+  text-align: start;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.mobile-item-title:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 3px;
+  border-radius: var(--radius-xs);
+}
+
+.mobile-item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.mobile-item-error {
+  color: var(--accent-red);
+  font-size: 12px;
+}
+
+.mobile-item-actions {
+  padding-top: 2px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.mobile-item-actions :deep(.el-checkbox),
+.mobile-item-actions :deep(.el-button) {
+  min-height: 40px;
+}
+
+.mobile-log-detail {
+  color: var(--text-primary);
+  font-size: 13px;
+}
+
+/* 表单与规则编辑器 */
+.form-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 14px;
+}
+
+.form-grid :deep(.el-input-number),
+.form-grid :deep(.el-select) {
+  width: 100%;
+}
+
+.rule-editor {
+  margin: 4px 0 18px;
+  padding: 14px 16px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  background: var(--bg-subtle);
+  box-shadow: var(--specular-top);
+}
+
+.rule-editor-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.rule-editor-heading > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rule-editor-heading strong {
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.rule-editor-heading span {
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+
+.mode-select {
+  width: 130px;
+}
+
+.match-preview {
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-canvas);
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.match-preview span {
+  margin-right: 8px;
+  color: var(--accent-primary-hover);
+  font-weight: 600;
+}
+
+.field-hint {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--text-tertiary);
+  line-height: 1.45;
+}
+
+.warning-hint {
+  color: var(--accent-yellow);
+}
+
+.warning-switch {
+  gap: 10px;
+  color: var(--accent-yellow);
+  font-weight: 500;
+}
+
+/* 详情抽屉 */
+.detail-content {
+  min-height: 280px;
+}
+
+.detail-actions {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 16px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.detail-action-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.detail-action-buttons :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
+.detail-section {
+  margin-top: 18px;
+}
+
+.detail-section h4 {
+  margin-bottom: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+}
+
+.audit-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.audit-heading h4 {
+  margin-bottom: 0;
+}
+
+.audit-event-title {
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.audit-event-status,
+.audit-event-details {
+  margin-top: 4px;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.audit-event-reason {
+  margin-top: 4px;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  white-space: pre-wrap;
+}
+
+.detail-content :deep(.el-timeline-item__tail) {
+  border-left-color: var(--border-default);
+}
+
+.detail-content :deep(.el-timeline-item__node) {
+  background-color: var(--accent-primary);
+}
+
+.detail-content :deep(.el-timeline-item__timestamp) {
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+pre {
+  overflow: auto;
+  max-height: 320px;
+  margin: 0;
+  padding: 13px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-canvas);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Descriptions 暗黑细线质感 */
+:deep(.el-descriptions__table) {
+  border-color: var(--border-subtle);
+}
+
+:deep(.el-descriptions__label.el-descriptions__cell.is-bordered-label) {
+  width: 126px;
+  background: var(--bg-subtle) !important;
+  color: var(--text-tertiary) !important;
+  font-weight: 500;
+  border-color: var(--border-subtle) !important;
+}
+
+:deep(.el-descriptions__content.el-descriptions__cell.is-bordered-content) {
+  background: var(--bg-surface) !important;
+  color: var(--text-primary) !important;
+  border-color: var(--border-subtle) !important;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ==================== Responsive Breakpoints ==================== */
+@media (max-width: 900px) {
+  .rss-body {
+    padding: 14px 14px 28px;
+  }
+
+  .page-header,
+  .item-heading {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .header-actions,
+  .filters {
+    justify-content: flex-start;
+  }
+
+  .item-heading-actions {
+    align-items: stretch;
+  }
+
+  .feed-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (max-width: 767px) {
-  .rss-page { min-height: auto; padding: 8px 8px 20px; }
-  .page-header { margin-bottom: 10px; }
-  .title-wrap { display: none; }
-  .header-actions { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
-  .header-actions :deep(.el-button) { width: 100%; min-height: 40px; padding-inline: 4px; }
-  .header-actions :deep(.el-button) svg { display: none; }
-  .panel { margin-bottom: 10px; }
-  .panel-heading { gap: 8px; padding: 9px 10px; }
-  .item-heading-actions { gap: 8px; }
-  .filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .filters:not(.filters-expanded) .advanced-filter { display: none; }
-  .item-search { grid-column: 1 / -1; }
-  .form-grid { grid-template-columns: 1fr; }
-  .filters :deep(.el-select), .filters :deep(.el-input) { width: 100%; }
-  .pagination-wrap { justify-content: center; padding: 10px 4px; }
-  .detail-action-buttons { justify-content: flex-start; }
-  .detail-action-buttons :deep(.el-button + .el-button) { margin-left: 0; }
-  .detail-content :deep(.el-descriptions__cell) { word-break: break-word; }
+  .rss-page {
+    min-height: auto;
+  }
+
+  .page-header {
+    min-height: auto;
+    padding: 8px 10px;
+  }
+
+  .rss-body {
+    padding: 10px 10px 20px;
+  }
+
+  .title-wrap {
+    display: none;
+  }
+
+  .header-actions {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .header-actions :deep(.el-button) {
+    width: 100%;
+    min-height: 40px;
+    padding-inline: 4px;
+  }
+
+  .header-actions :deep(.el-button) svg {
+    display: none;
+  }
+
+  .panel {
+    margin-bottom: 10px;
+  }
+
+  .panel-heading {
+    gap: 8px;
+    padding: 10px 12px;
+  }
+
+  .item-heading-actions {
+    gap: 8px;
+  }
+
+  .filters {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .filters:not(.filters-expanded) .advanced-filter {
+    display: none;
+  }
+
+  .item-search {
+    grid-column: 1 / -1;
+  }
+
+  .form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .filters :deep(.el-select),
+  .filters :deep(.el-input) {
+    width: 100%;
+  }
+
+  .pagination-wrap {
+    justify-content: center;
+    padding: 10px 4px;
+  }
+
+  .detail-action-buttons {
+    justify-content: flex-start;
+  }
+
+  .detail-action-buttons :deep(.el-button + .el-button) {
+    margin-left: 0;
+  }
+
+  .detail-content :deep(.el-descriptions__cell) {
+    word-break: break-word;
+  }
 }
 </style>

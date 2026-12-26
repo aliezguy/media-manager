@@ -558,180 +558,294 @@ onBeforeUnmount(clearRefreshPoll)
 
 <template>
   <div class="netdisk-page">
-    <div class="netdisk-glow glow-a"></div>
-    <div class="netdisk-glow glow-b"></div>
-
-    <header class="page-header">
+    <header class="cinema-header netdisk-header">
       <div class="title-wrap">
-        <div class="title-icon"><HardDrive :size="22" /></div>
-        <div>
-          <h1>网盘库</h1>
-          <p>查看 115 网盘资源，确认后直接移动到正式 Emby 库</p>
-          <div class="cache-status">
-            <span>{{ cacheUpdatedLabel }}</span>
-            <span v-if="backgroundRefreshing" class="cache-status-live">· 后台刷新中</span>
-            <span v-if="cacheMeta?.last_error" class="cache-status-error">· 上次刷新失败：{{ cacheMeta.last_error }}</span>
+        <div class="title-icon"><HardDrive :size="18" /></div>
+        <div class="cinema-header-title-group">
+          <div class="cinema-header-title-row">
+            <h1 class="cinema-title">网盘库</h1>
+            <span class="cinema-pill cache-pill cinema-nums">
+              <span class="cache-dot" :class="{ live: backgroundRefreshing, error: Boolean(cacheMeta?.last_error) }"></span>
+              <span>{{ cacheUpdatedLabel }}</span>
+              <span v-if="backgroundRefreshing" class="cache-status-live">· 后台刷新中</span>
+              <span v-if="cacheMeta?.last_error" class="cache-status-error">· 刷新失败：{{ cacheMeta.last_error }}</span>
+            </span>
           </div>
+          <p class="cinema-subtitle">查看 115 网盘资源，确认后直接移动到正式 Emby 库</p>
         </div>
       </div>
-      <div class="header-actions">
-        <button class="ghost-btn" type="button" :disabled="loading || backgroundRefreshing" @click="loadLibrary(currentPath, viewMode, true)">
-          <RefreshCw :size="15" :class="{ spinning: loading || backgroundRefreshing }" /> 刷新
+      <div class="cinema-header-actions">
+        <button class="cinema-btn" type="button" :disabled="loading || backgroundRefreshing" @click="loadLibrary(currentPath, viewMode, true)">
+          <RefreshCw :size="14" :class="{ spinning: loading || backgroundRefreshing }" />
+          <span>刷新</span>
         </button>
-        <button class="primary-btn" type="button" :disabled="!selectedItems.length || moving" @click="moveSelected">
-          <MoveRight :size="16" /> 移动选中 <span v-if="selectedItems.length">({{ selectedItems.length }})</span>
+        <button class="cinema-btn cinema-btn--primary cinema-nums" type="button" :disabled="!selectedItems.length || moving" @click="moveSelected">
+          <MoveRight :size="15" />
+          <span>移动选中</span>
+          <span v-if="selectedItems.length" class="btn-count">{{ selectedItems.length }}</span>
         </button>
       </div>
     </header>
 
-    <section class="path-bar">
-      <div class="breadcrumbs">
-        <button v-for="(crumb, index) in breadcrumbs" :key="crumb.path" type="button" class="crumb" @click="loadLibrary(crumb.path, crumb.path === sourceRoot ? 'media' : 'directory')">
-          <span>{{ crumb.label }}</span><ChevronRight v-if="index < breadcrumbs.length - 1" :size="14" />
-        </button>
-      </div>
-      <div class="target-path"><ArrowRight :size="14" /> 目标：{{ targetPath || targetRoot || '未配置' }}</div>
-    </section>
-
-    <section v-if="viewMode === 'directory' && mediaContext" class="detail-hero">
-      <div class="detail-cover">
-        <img v-if="mediaContext.poster_url" :src="mediaContext.poster_url" :alt="mediaContext.title" @error="handleMediaPosterError" />
-        <div v-else class="detail-cover-placeholder"><FolderOpen :size="30" /><span>暂无封面</span></div>
-      </div>
-      <div class="detail-copy">
-        <div class="detail-kicker">电视剧<span v-if="mediaContext.category"> · {{ mediaContext.category }}</span></div>
-        <h2>{{ mediaContext.title }} <span v-if="mediaContext.year">{{ mediaContext.year }}</span></h2>
-        <p class="detail-meta">
-          <span v-if="mediaContext.tmdb_id">TMDB {{ mediaContext.tmdb_id }}</span>
-          <span v-if="mediaContext.seasons">{{ mediaContext.seasons }} 季</span>
-          <span v-if="mediaContext.episodes">{{ mediaContext.episodes }} 集</span>
-        </p>
-        <div v-if="seasonContext" class="version-summary-list hero-summary">
-          <span class="summary-total">{{ seasonContext.directory_name || seasonContext.season_label }} · {{ seasonContext.episode_count }} 集</span>
-          <span v-for="version in seasonContext.versions" :key="`${seasonContext.directory_name || seasonContext.season_label}-${version.label}`" class="version-chip" :title="episodeDetail(version)">
-            {{ version.label }} {{ version.episode_count }}集 <span class="episode-detail">（{{ episodeDetail(version) }}）</span>
-          </span>
-          <span v-if="!seasonContext.versions.length" class="version-chip muted">暂无版本标记</span>
+    <div class="netdisk-content">
+      <section class="path-bar cinema-panel">
+        <nav class="breadcrumbs" aria-label="目录路径">
+          <button
+            v-for="(crumb, index) in breadcrumbs"
+            :key="crumb.path"
+            type="button"
+            class="crumb"
+            @click="loadLibrary(crumb.path, crumb.path === sourceRoot ? 'media' : 'directory')"
+          >
+            <span>{{ crumb.label }}</span>
+            <ChevronRight v-if="index < breadcrumbs.length - 1" :size="13" class="crumb-sep" />
+          </button>
+        </nav>
+        <div class="target-path cinema-mono" :title="targetPath || targetRoot || '未配置'">
+          <ArrowRight :size="13" />
+          <span>目标：{{ targetPath || targetRoot || '未配置' }}</span>
         </div>
-        <p class="detail-hint">下面列出该剧的 Season 目录；点击具体 Season 后查看视频文件。</p>
-      </div>
-    </section>
+      </section>
 
-    <section class="stats-row">
-      <div class="stat-card"><span class="stat-label">当前项目</span><strong>{{ stats.items }}</strong><small>项</small></div>
-      <div class="stat-card"><span class="stat-label">文件夹</span><strong>{{ stats.directories }}</strong><small>个</small></div>
-      <div class="stat-card"><span class="stat-label">文件</span><strong>{{ stats.files }}</strong><small>个</small></div>
-      <div class="stat-card"><span class="stat-label">估算大小</span><strong>{{ formatBytes(stats.total_size) }}</strong></div>
-      <div class="stat-card accent"><span class="stat-label">已选择</span><strong>{{ selectedItems.length }}</strong><small>项待移动</small></div>
-    </section>
-
-    <section class="toolbar">
-      <div class="toolbar-left">
-        <button class="icon-btn" type="button" :disabled="!canGoUp" title="返回上一级" @click="goUp"><ArrowLeft :size="17" /></button>
-        <label class="select-all"><input v-model="allVisibleSelected" type="checkbox" /><span>全选当前筛选</span></label>
-        <button v-if="selectedItems.length" class="clear-selection" type="button" @click="clearSelection"><X :size="14" /> 清除选择</button>
-      </div>
-      <div class="filters">
-        <div class="search-box"><Search :size="16" /><input v-model="searchQuery" placeholder="搜索资源名称" /></div>
-        <select v-model="statusFilter" aria-label="状态筛选">
-          <option value="">全部状态</option>
-          <option value="recognized">已识别</option>
-          <option value="unrecognized">待识别</option>
-          <option value="in_emby">已在 Emby 库</option>
-        </select>
-        <select v-model="categoryFilter" aria-label="分类筛选">
-          <option value="">全部分类</option>
-          <option v-for="category in categories" :key="category" :value="category">{{ category }}</option>
-        </select>
-        <SlidersHorizontal :size="17" class="filter-icon" />
-      </div>
-    </section>
-
-    <div v-if="error" class="error-banner"><span>{{ error }}</span><button type="button" @click="loadLibrary(currentPath, viewMode, true)">重试</button></div>
-    <div v-if="loading" class="loading-state"><RefreshCw :size="22" class="spinning" /><span>正在读取网盘库目录…</span></div>
-    <div v-else-if="!filteredItems.length" class="empty-state"><FolderOpen :size="42" /><strong>当前目录没有匹配的资源</strong><span>可以切换目录或调整筛选条件</span></div>
-
-    <div v-if="viewMode === 'directory' && mediaContext && !loading && filteredItems.length" class="directory-heading">
-      <span>目录内容</span><strong>{{ filteredItems.length }} 项</strong>
-    </div>
-
-    <section v-if="!loading && filteredItems.length" class="media-grid">
-      <article v-for="item in filteredItems" :key="item.fullPathName" class="media-card" :class="{ selected: selectedPaths.has(item.fullPathName), exists: item.targetExists, clickable: item.isDirectory }" @click="openFolder(item)">
-        <div class="poster" :class="{ 'poster-folder': item.isDirectory }">
-          <img v-if="posterUrl(item)" :src="posterUrl(item)" :alt="displayName(item)" loading="lazy" @error="handlePosterError(item)" />
-          <div v-else class="poster-placeholder"><Folder v-if="item.isDirectory" :size="42" /><File v-else :size="38" /><span>{{ item.isDirectory ? '网盘文件夹' : '媒体文件' }}</span></div>
-          <label class="card-check" @click.stop><input type="checkbox" :checked="selectedPaths.has(item.fullPathName)" @change="toggleSelected(item)" /></label>
-          <span class="status-pill" :class="statusClass(item)"><Check v-if="item.targetExists" :size="12" />{{ statusLabel(item) }}</span>
+      <section v-if="viewMode === 'directory' && mediaContext" class="detail-hero cinema-panel">
+        <div class="detail-cover">
+          <img v-if="mediaContext.poster_url" :src="mediaContext.poster_url" :alt="mediaContext.title" @error="handleMediaPosterError" />
+          <div v-else class="detail-cover-placeholder"><FolderOpen :size="26" /><span>暂无封面</span></div>
         </div>
-        <div class="card-body">
-          <div class="card-title-row"><h2 :title="displayName(item)">{{ displayName(item) }}</h2><span v-if="item.media?.year" class="year">{{ item.media.year }}</span></div>
-          <p class="original-name" :title="item.name">{{ item.name }}</p>
-          <div class="meta-row">
-            <span v-if="item.media?.category" class="meta-chip">分类：{{ item.media.category }}</span>
-            <span v-if="item.media?.tmdb_id" class="meta-chip">TMDB {{ item.media.tmdb_id }}</span>
-            <span v-if="item.media?.seasons" class="meta-chip">{{ item.media.seasons }} 季</span>
-            <span v-if="item.media?.episodes" class="meta-chip">{{ item.media.episodes }} 集</span>
-            <span v-if="item.season_number" class="meta-chip season-chip">{{ item.season_label }}</span>
-            <span v-if="item.isDirectory && item.fileCount !== undefined" class="meta-chip">{{ item.fileCount }} 文件</span>
-            <span class="meta-chip">大小：{{ formatBytes(itemSize(item)) }}</span>
+        <div class="detail-copy">
+          <div class="detail-kicker">电视剧<span v-if="mediaContext.category"> · {{ mediaContext.category }}</span></div>
+          <h2>{{ mediaContext.title }}<span v-if="mediaContext.year" class="cinema-nums">{{ mediaContext.year }}</span></h2>
+          <p class="detail-meta cinema-nums">
+            <span v-if="mediaContext.tmdb_id" class="cinema-mono">TMDB {{ mediaContext.tmdb_id }}</span>
+            <span v-if="mediaContext.seasons">{{ mediaContext.seasons }} 季</span>
+            <span v-if="mediaContext.episodes">{{ mediaContext.episodes }} 集</span>
+          </p>
+          <div v-if="seasonContext" class="version-summary-list hero-summary cinema-nums">
+            <span class="summary-total">{{ seasonContext.directory_name || seasonContext.season_label }} · {{ seasonContext.episode_count }} 集</span>
+            <span
+              v-for="version in seasonContext.versions"
+              :key="`${seasonContext.directory_name || seasonContext.season_label}-${version.label}`"
+              class="version-chip"
+              :title="episodeDetail(version)"
+            >
+              <span>{{ version.label }} {{ version.episode_count }}集</span>
+              <span class="episode-detail cinema-mono">（{{ episodeDetail(version) }}）</span>
+            </span>
+            <span v-if="!seasonContext.versions.length" class="version-chip muted">暂无版本标记</span>
           </div>
-          <div v-if="item.media?.season_summaries?.length" class="season-summary-list">
-            <div v-for="(season, seasonIndex) in item.media.season_summaries" :key="`${item.fullPathName}-${season.directory_name || season.season_label}-${seasonIndex}`" class="version-summary-row">
-              <span class="summary-season">{{ season.directory_name || season.season_label }} · {{ season.episode_count }}集</span>
-              <span v-for="version in season.versions" :key="`${season.season_label}-${version.label}`" class="version-chip" :title="episodeDetail(version)">
-                {{ version.label }} {{ version.episode_count }}集 <span class="episode-detail">（{{ episodeDetail(version) }}）</span>
-              </span>
-              <span v-if="!season.versions.length" class="version-chip muted">暂无版本标记</span>
+          <p class="detail-hint">下面列出该剧的 Season 目录；点击具体 Season 后查看视频文件。</p>
+        </div>
+      </section>
+
+      <section class="stats-row">
+        <div class="cinema-stat stat-card">
+          <span class="stat-label">当前项目</span>
+          <div class="stat-value-row cinema-nums"><strong>{{ stats.items }}</strong><small>项</small></div>
+        </div>
+        <div class="cinema-stat stat-card">
+          <span class="stat-label">文件夹</span>
+          <div class="stat-value-row cinema-nums"><strong>{{ stats.directories }}</strong><small>个</small></div>
+        </div>
+        <div class="cinema-stat stat-card">
+          <span class="stat-label">文件</span>
+          <div class="stat-value-row cinema-nums"><strong>{{ stats.files }}</strong><small>个</small></div>
+        </div>
+        <div class="cinema-stat stat-card">
+          <span class="stat-label">估算大小</span>
+          <div class="stat-value-row cinema-nums"><strong>{{ formatBytes(stats.total_size) }}</strong></div>
+        </div>
+        <div class="cinema-stat stat-card" :class="{ 'stat-card--selected': selectedItems.length > 0 }">
+          <span class="stat-label">已选择</span>
+          <div class="stat-value-row cinema-nums"><strong>{{ selectedItems.length }}</strong><small>项待移动</small></div>
+        </div>
+      </section>
+
+      <section class="toolbar cinema-toolbar">
+        <div class="toolbar-left">
+          <button class="cinema-icon-btn" type="button" :disabled="!canGoUp" title="返回上一级" @click="goUp">
+            <ArrowLeft :size="16" />
+          </button>
+          <label class="select-all">
+            <input v-model="allVisibleSelected" type="checkbox" />
+            <span>全选当前筛选</span>
+          </label>
+          <button v-if="selectedItems.length" class="clear-selection cinema-nums" type="button" @click="clearSelection">
+            <X :size="13" />
+            <span>清除已选 ({{ selectedItems.length }})</span>
+          </button>
+        </div>
+        <div class="filters">
+          <div class="search-box">
+            <Search :size="15" />
+            <input v-model="searchQuery" placeholder="搜索资源名称" />
+          </div>
+          <select v-model="statusFilter" aria-label="状态筛选">
+            <option value="">全部状态</option>
+            <option value="recognized">已识别</option>
+            <option value="unrecognized">待识别</option>
+            <option value="in_emby">已在 Emby 库</option>
+          </select>
+          <select v-model="categoryFilter" aria-label="分类筛选">
+            <option value="">全部分类</option>
+            <option v-for="category in categories" :key="category" :value="category">{{ category }}</option>
+          </select>
+          <SlidersHorizontal :size="15" class="filter-icon" />
+        </div>
+      </section>
+
+      <div v-if="error" class="error-banner">
+        <span>{{ error }}</span>
+        <button type="button" @click="loadLibrary(currentPath, viewMode, true)">重试</button>
+      </div>
+      <div v-if="loading" class="loading-state">
+        <RefreshCw :size="20" class="spinning" />
+        <span>正在读取网盘库目录…</span>
+      </div>
+      <div v-else-if="!filteredItems.length" class="empty-state cinema-panel">
+        <FolderOpen :size="36" />
+        <strong>当前目录没有匹配的资源</strong>
+        <span>可以切换目录或调整筛选条件</span>
+      </div>
+
+      <div v-if="viewMode === 'directory' && mediaContext && !loading && filteredItems.length" class="directory-heading cinema-nums">
+        <span>目录内容</span>
+        <strong class="cinema-pill">{{ filteredItems.length }} 项</strong>
+      </div>
+
+      <section v-if="!loading && filteredItems.length" class="media-grid">
+        <article
+          v-for="item in filteredItems"
+          :key="item.fullPathName"
+          class="media-card"
+          :class="{ selected: selectedPaths.has(item.fullPathName), exists: item.targetExists, clickable: item.isDirectory }"
+          @click="openFolder(item)"
+        >
+          <div class="poster" :class="{ 'poster-folder': item.isDirectory, 'poster-file': !item.isDirectory }">
+            <img v-if="posterUrl(item)" :src="posterUrl(item)" :alt="displayName(item)" loading="lazy" @error="handlePosterError(item)" />
+            <div v-else class="poster-placeholder">
+              <Folder v-if="item.isDirectory" :size="38" />
+              <File v-else :size="34" />
+              <span>{{ item.isDirectory ? '网盘文件夹' : '媒体文件' }}</span>
+            </div>
+            <label class="card-check" @click.stop>
+              <input type="checkbox" :checked="selectedPaths.has(item.fullPathName)" @change="toggleSelected(item)" />
+            </label>
+            <span class="status-pill" :class="statusClass(item)">
+              <Check v-if="item.targetExists" :size="11" />
+              <span>{{ statusLabel(item) }}</span>
+            </span>
+            <div class="poster-overlay">
+              <div class="card-title-row">
+                <h2 :title="displayName(item)">{{ displayName(item) }}</h2>
+                <span v-if="item.media?.year" class="year cinema-nums">{{ item.media.year }}</span>
+              </div>
+              <p class="original-name" :title="item.name">{{ item.name }}</p>
             </div>
           </div>
-          <div v-else-if="item.season_summary" class="season-summary-list">
-            <span class="summary-total">{{ item.season_summary.directory_name || item.season_summary.season_label }} · {{ item.season_summary.episode_count }} 集</span>
-            <span v-for="version in item.season_summary.versions" :key="`${item.fullPathName}-${version.label}`" class="version-chip" :title="episodeDetail(version)">
-              {{ version.label }} {{ version.episode_count }}集 <span class="episode-detail">（{{ episodeDetail(version) }}）</span>
-            </span>
-            <span v-if="!item.season_summary.versions.length" class="version-chip muted">暂无版本标记</span>
-          </div>
-          <div class="card-actions">
-            <button v-if="item.isDirectory" type="button" class="small-btn" @click.stop="openFolder(item)"><FolderOpen :size="14" />进入目录</button>
-            <button v-if="item.isDirectory && item.media?.tmdb_id" type="button" class="small-btn audit-btn" @click.stop="openCompleteness(item)"><Search :size="14" />集数核对</button>
-            <button type="button" class="small-btn move-btn" :disabled="Boolean(item.targetExists) || moving" @click.stop="movePaths([item.fullPathName])"><MoveRight :size="14" />{{ item.targetExists ? '已在库内' : '移动到 Emby' }}</button>
-          </div>
-        </div>
-      </article>
-    </section>
 
-    <footer class="page-footer"><Sparkles :size="14" /> 网盘库只负责浏览与确认；移动后会保持源目录相对结构</footer>
+          <div class="card-body">
+            <div class="meta-row cinema-nums">
+              <span v-if="item.media?.category" class="meta-chip">{{ item.media.category }}</span>
+              <span v-if="item.media?.tmdb_id" class="meta-chip cinema-mono">TMDB {{ item.media.tmdb_id }}</span>
+              <span v-if="item.media?.seasons" class="meta-chip">{{ item.media.seasons }} 季</span>
+              <span v-if="item.media?.episodes" class="meta-chip">{{ item.media.episodes }} 集</span>
+              <span v-if="item.season_number" class="meta-chip season-chip">{{ item.season_label }}</span>
+              <span v-if="item.isDirectory && item.fileCount !== undefined" class="meta-chip">{{ item.fileCount }} 文件</span>
+              <span class="meta-chip">{{ formatBytes(itemSize(item)) }}</span>
+            </div>
+
+            <div v-if="item.media?.season_summaries?.length" class="season-summary-list cinema-nums">
+              <div
+                v-for="(season, seasonIndex) in item.media.season_summaries"
+                :key="`${item.fullPathName}-${season.directory_name || season.season_label}-${seasonIndex}`"
+                class="version-summary-row"
+              >
+                <span class="summary-season">{{ season.directory_name || season.season_label }} · {{ season.episode_count }}集</span>
+                <span
+                  v-for="version in season.versions"
+                  :key="`${season.season_label}-${version.label}`"
+                  class="version-chip"
+                  :title="episodeDetail(version)"
+                >
+                  <span>{{ version.label }} {{ version.episode_count }}集</span>
+                  <span class="episode-detail cinema-mono">（{{ episodeDetail(version) }}）</span>
+                </span>
+                <span v-if="!season.versions.length" class="version-chip muted">暂无版本标记</span>
+              </div>
+            </div>
+            <div v-else-if="item.season_summary" class="season-summary-list cinema-nums">
+              <div class="version-summary-row">
+                <span class="summary-total">{{ item.season_summary.directory_name || item.season_summary.season_label }} · {{ item.season_summary.episode_count }} 集</span>
+                <span
+                  v-for="version in item.season_summary.versions"
+                  :key="`${item.fullPathName}-${version.label}`"
+                  class="version-chip"
+                  :title="episodeDetail(version)"
+                >
+                  <span>{{ version.label }} {{ version.episode_count }}集</span>
+                  <span class="episode-detail cinema-mono">（{{ episodeDetail(version) }}）</span>
+                </span>
+                <span v-if="!item.season_summary.versions.length" class="version-chip muted">暂无版本标记</span>
+              </div>
+            </div>
+
+            <div class="card-actions">
+              <button v-if="item.isDirectory" type="button" class="small-btn" @click.stop="openFolder(item)">
+                <FolderOpen :size="13" /><span>进入目录</span>
+              </button>
+              <button v-if="item.isDirectory && item.media?.tmdb_id" type="button" class="small-btn audit-btn" @click.stop="openCompleteness(item)">
+                <Search :size="13" /><span>集数核对</span>
+              </button>
+              <button type="button" class="small-btn move-btn" :disabled="Boolean(item.targetExists) || moving" @click.stop="movePaths([item.fullPathName])">
+                <MoveRight :size="13" /><span>{{ item.targetExists ? '已在库内' : '移动到 Emby' }}</span>
+              </button>
+            </div>
+          </div>
+        </article>
+      </section>
+
+      <footer class="page-footer">
+        <Sparkles :size="13" />
+        <span>网盘库只负责浏览与确认；移动后会保持源目录相对结构</span>
+      </footer>
+    </div>
 
     <div v-if="completenessVisible" class="completeness-overlay" @click.self="closeCompleteness">
       <section class="completeness-dialog" role="dialog" aria-modal="true" aria-labelledby="completeness-title">
         <header class="completeness-header">
-          <div>
+          <div class="completeness-title-group">
             <p>只读对账 · 不会自动下载或移动文件</p>
             <h2 id="completeness-title">{{ completenessMedia?.title || '电视剧' }} · 集数核对</h2>
-            <span v-if="completenessMedia?.tmdb_id" class="completeness-tmdb">TMDB {{ completenessMedia.tmdb_id }}</span>
+            <span v-if="completenessMedia?.tmdb_id" class="completeness-tmdb cinema-mono">TMDB {{ completenessMedia.tmdb_id }}</span>
           </div>
           <div class="completeness-actions">
-            <button class="ghost-btn" type="button" :disabled="completenessLoading" @click="refreshCompleteness">
-              <RefreshCw :size="14" :class="{ spinning: completenessLoading }" />{{ completenessLoading ? '正在核对' : '刷新核对' }}
+            <button class="cinema-btn" type="button" :disabled="completenessLoading" @click="refreshCompleteness">
+              <RefreshCw :size="14" :class="{ spinning: completenessLoading }" />
+              <span>{{ completenessLoading ? '正在核对' : '刷新核对' }}</span>
             </button>
-            <button class="icon-btn" type="button" aria-label="关闭集数核对" @click="closeCompleteness"><X :size="17" /></button>
+            <button class="cinema-icon-btn" type="button" aria-label="关闭集数核对" @click="closeCompleteness">
+              <X :size="16" />
+            </button>
           </div>
         </header>
         <p class="completeness-note">只有 TMDB、qB、网盘库和 Emby 目标库数据都可读时，才会显示“确认缺失”；其他情况显示“数据不足，无法判断”。</p>
         <div v-if="completenessError" class="completeness-error">核对请求失败：{{ completenessError }}</div>
-        <div v-if="completenessLoading && !completenessData" class="completeness-loading"><RefreshCw :size="19" class="spinning" />正在读取逐集证据…</div>
+        <div v-if="completenessLoading && !completenessData" class="completeness-loading">
+          <RefreshCw :size="18" class="spinning" />
+          <span>正在读取逐集证据…</span>
+        </div>
         <template v-if="completenessData">
           <div class="completeness-summary" :class="completenessStateClass(completenessData.status)">
-            <strong>{{ completenessStateLabel(completenessData.status) }}</strong>
-            <span>核对时间：{{ completenessData.generated_at.replace('T', ' ').slice(0, 19) }}</span>
-            <span v-if="completenessData.errors.length">{{ completenessData.errors.join('；') }}</span>
+            <span class="episode-state" :class="completenessStateClass(completenessData.status)">{{ completenessStateLabel(completenessData.status) }}</span>
+            <span class="cinema-mono">核对时间：{{ completenessData.generated_at.replace('T', ' ').slice(0, 19) }}</span>
+            <span v-if="completenessData.errors.length" class="summary-errors">{{ completenessData.errors.join('；') }}</span>
           </div>
           <div v-if="!completenessData.seasons.length" class="completeness-empty">暂时没有可展示的 TMDB 正片季清单；请检查 TMDB 配置或稍后刷新。</div>
           <section v-for="season in completenessData.seasons" :key="season.season_number" class="completeness-season">
             <header class="season-check-header">
-              <div>
+              <div class="cinema-nums">
                 <h3>Season {{ season.season_number }}</h3>
-                <span>{{ season.expected_episode_count }} 集</span>
+                <span class="season-ep-count">{{ season.expected_episode_count }} 集</span>
                 <span v-if="season.missing_episode_numbers.length" class="missing-count">确认缺失 {{ season.missing_episode_numbers.length }} 集</span>
               </div>
               <span class="episode-state" :class="completenessStateClass(season.status)">{{ completenessStateLabel(season.status) }}</span>
@@ -739,18 +853,23 @@ onBeforeUnmount(clearRefreshPoll)
             <div class="source-check-grid">
               <div v-for="source in completenessSourceKeys" :key="source" class="source-check" :class="{ unavailable: !completenessSourceFor(season, source).available }">
                 <span>{{ completenessSourceLabel(source) }}</span>
-                <strong>{{ completenessSourceTime(completenessSourceFor(season, source)) }}</strong>
+                <strong class="cinema-mono">{{ completenessSourceTime(completenessSourceFor(season, source)) }}</strong>
               </div>
             </div>
             <section v-for="track in season.group_tracks || []" :key="`${track.version_key}-${track.release_group}`" class="group-track">
-              <div class="group-track-heading">
+              <div class="group-track-heading cinema-nums">
                 <strong>{{ track.version_key }} · {{ track.release_group }}</strong>
                 <span class="episode-state" :class="completenessStateClass(track.status)">{{ completenessStateLabel(track.status) }}</span>
                 <span v-if="track.lock_state !== 'SUBMITTED'" class="episode-state episode-state-warning">qB 投递待确认</span>
-                <span v-if="track.missing_episode_numbers.length" class="missing-count">同组缺集 E{{ track.missing_episode_numbers.map(number => String(number).padStart(2, '0')).join('、E') }}</span>
+                <span v-if="track.missing_episode_numbers.length" class="missing-count cinema-mono">同组缺集 E{{ track.missing_episode_numbers.map(number => String(number).padStart(2, '0')).join('、E') }}</span>
               </div>
-              <div v-if="track.uncovered_episode_numbers.length" class="group-track-gaps">
-                <span v-for="episode in track.episodes.filter(item => track.uncovered_episode_numbers.includes(item.episode_number))" :key="episode.episode_number" :class="completenessStateClass(episode.state)">
+              <div v-if="track.uncovered_episode_numbers.length" class="group-track-gaps cinema-mono">
+                <span
+                  v-for="episode in track.episodes.filter(item => track.uncovered_episode_numbers.includes(item.episode_number))"
+                  :key="episode.episode_number"
+                  class="gap-chip"
+                  :class="completenessStateClass(episode.state)"
+                >
                   E{{ String(episode.episode_number).padStart(2, '0') }} · {{ episode.reason }}
                 </span>
               </div>
@@ -758,9 +877,9 @@ onBeforeUnmount(clearRefreshPoll)
             <div class="episode-check-list">
               <article v-for="episode in season.episodes" :key="episode.episode_number" class="episode-check-row" :class="completenessStateClass(episode.state)">
                 <div class="episode-check-main">
-                  <strong>E{{ String(episode.episode_number).padStart(2, '0') }}</strong>
+                  <strong class="episode-code cinema-mono">E{{ String(episode.episode_number).padStart(2, '0') }}</strong>
                   <span class="episode-name">{{ episode.name || '—' }}</span>
-                  <span class="episode-air-date">{{ episode.air_date || '播出日期未知' }}</span>
+                  <span class="episode-air-date cinema-mono">{{ episode.air_date || '播出日期未知' }}</span>
                   <span class="episode-state" :class="completenessStateClass(episode.state)">{{ completenessStateLabel(episode.state) }}</span>
                 </div>
                 <p class="episode-reason">{{ episode.reason }}</p>
@@ -779,183 +898,1440 @@ onBeforeUnmount(clearRefreshPoll)
 </template>
 
 <style scoped>
-.netdisk-page { position: relative; min-height: 100%; padding: 24px 28px 42px; color: #e5edf9; overflow: hidden; }
-.netdisk-glow { position: fixed; width: 460px; height: 460px; border-radius: 50%; pointer-events: none; filter: blur(4px); opacity: .45; }
-.glow-a { top: -220px; right: 4%; background: radial-gradient(circle, rgba(56, 189, 248, .16), transparent 68%); }
-.glow-b { bottom: -220px; left: 8%; background: radial-gradient(circle, rgba(99, 102, 241, .13), transparent 68%); }
-.page-header, .path-bar, .detail-hero, .toolbar, .stats-row, .directory-heading, .media-grid, .page-footer { position: relative; z-index: 1; max-width: 1500px; margin-left: auto; margin-right: auto; }
-.page-header { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 4px 0 20px; }
-.title-wrap { display: flex; align-items: center; gap: 14px; }
-.title-icon { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 15px; color: #a5f3fc; background: linear-gradient(145deg, rgba(14, 116, 144, .55), rgba(30, 64, 175, .35)); border: 1px solid rgba(103, 232, 249, .28); box-shadow: 0 12px 32px rgba(8, 47, 73, .35); }
-h1 { margin: 0; font-size: 25px; letter-spacing: .02em; font-weight: 800; color: #f8fbff; }
-.title-wrap p { margin: 5px 0 0; color: #8190a9; font-size: 12px; letter-spacing: .03em; }
-.cache-status { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; color: #71819a; font-size: 10px; }
-.cache-status-live { color: #67e8f9; }
-.cache-status-error { color: #fca5a5; }
-.header-actions, .toolbar-left, .filters { display: flex; align-items: center; gap: 10px; }
-button { font: inherit; cursor: pointer; }
-button:disabled { cursor: not-allowed; opacity: .48; }
-.ghost-btn, .primary-btn, .icon-btn, .small-btn, .clear-selection { display: inline-flex; align-items: center; justify-content: center; gap: 7px; border-radius: 9px; transition: .18s ease; }
-.ghost-btn { padding: 9px 13px; color: #c9d5e9; background: rgba(15, 23, 42, .78); border: 1px solid rgba(148, 163, 184, .2); }
-.ghost-btn:hover { border-color: rgba(125, 211, 252, .55); color: #e0f2fe; }
-.primary-btn { padding: 10px 15px; color: #071521; background: linear-gradient(135deg, #67e8f9, #60a5fa); border: 0; font-weight: 750; box-shadow: 0 10px 24px rgba(14, 165, 233, .22); }
-.primary-btn:hover { transform: translateY(-1px); box-shadow: 0 14px 28px rgba(14, 165, 233, .3); }
-.path-bar { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 12px 15px; margin-bottom: 16px; border: 1px solid rgba(148, 163, 184, .14); border-radius: 13px; background: rgba(15, 23, 42, .68); }
-.breadcrumbs { display: flex; align-items: center; min-width: 0; overflow: auto; }
-.crumb { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; color: #91a3bd; border: 0; background: transparent; padding: 4px 2px; font-size: 12px; }
-.crumb:hover { color: #bae6fd; }
-.crumb:last-child { color: #f1f5f9; font-weight: 650; }
-.target-path { display: inline-flex; align-items: center; gap: 6px; color: #71819d; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
-.target-path svg { color: #60a5fa; flex: none; }
-.detail-hero { display: flex; align-items: center; gap: 18px; min-height: 142px; padding: 14px 17px; margin-bottom: 16px; border: 1px solid rgba(103, 232, 249, .22); border-radius: 15px; background: linear-gradient(110deg, rgba(8, 47, 73, .58), rgba(15, 23, 42, .76) 58%); box-shadow: 0 18px 38px rgba(2, 6, 23, .2); }
-.detail-cover { width: 88px; height: 116px; flex: none; overflow: hidden; border-radius: 9px; background: linear-gradient(145deg, #1e3a5f, #172554); }
-.detail-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.detail-cover-placeholder { display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 6px; width: 100%; height: 100%; color: #7dd3fc; font-size: 10px; }
-.detail-copy { min-width: 0; }
-.detail-kicker { color: #67e8f9; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; }
-.detail-copy h2 { margin: 8px 0 8px; color: #f8fafc; font-size: 22px; font-weight: 800; }
-.detail-copy h2 span { margin-left: 8px; color: #7dd3fc; font-size: 13px; font-weight: 650; }
-.detail-meta { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; color: #b7c7db; font-size: 12px; }
-.detail-meta span { padding: 4px 8px; border-radius: 999px; border: 1px solid rgba(148, 163, 184, .18); background: rgba(15, 23, 42, .45); }
-.version-summary-list { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; margin-top: 8px; color: #b7c7db; font-size: 10px; }
-.version-summary-row { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; width: 100%; }
-.summary-total, .summary-season { color: #8fdcf1; font-weight: 700; }
-.summary-season { min-width: 58px; }
-.version-chip { padding: 3px 6px; color: #c4f1fb; border: 1px solid rgba(34, 211, 238, .24); border-radius: 5px; background: rgba(8, 47, 73, .38); white-space: normal; line-height: 1.45; }
-.episode-detail { color: #d7f7fc; }
-.group-track { margin: 8px 0 12px; padding: 10px; border: 1px solid rgba(103, 232, 249, .18); border-radius: 8px; background: rgba(8, 47, 73, .18); }
-.group-track-heading, .group-track-gaps { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
-.group-track-heading strong { color: #a5f3fc; font-size: 12px; }
-.group-track-gaps { margin-top: 7px; }
-.group-track-gaps span { padding: 4px 7px; border: 1px solid rgba(148, 163, 184, .18); border-radius: 6px; color: #cbd5e1; font-size: 10px; }
-.version-chip.muted { color: #94a3b8; border-color: rgba(148, 163, 184, .16); background: rgba(30, 41, 59, .42); }
-.hero-summary { margin-top: 9px; }
-.detail-hint { margin: 11px 0 0; color: #8292aa; font-size: 11px; }
-.stats-row { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-bottom: 17px; }
-.stat-card { min-height: 73px; display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; padding: 13px 15px; border-radius: 13px; border: 1px solid rgba(148, 163, 184, .13); background: linear-gradient(150deg, rgba(30, 41, 59, .75), rgba(15, 23, 42, .66)); }
-.stat-label { display: block; width: 100%; color: #8290a7; font-size: 11px; }
-.stat-card strong { color: #f8fafc; font-size: 21px; line-height: 1; }
-.stat-card small { color: #71819a; font-size: 11px; }
-.stat-card.accent { border-color: rgba(34, 211, 238, .25); background: linear-gradient(150deg, rgba(8, 47, 73, .68), rgba(15, 23, 42, .72)); }
-.stat-card.accent strong { color: #67e8f9; }
-.toolbar { display: flex; justify-content: space-between; gap: 15px; flex-wrap: wrap; padding: 12px 0; }
-.icon-btn { width: 34px; height: 32px; color: #b5c3d8; background: rgba(30, 41, 59, .8); border: 1px solid rgba(148, 163, 184, .2); }
-.icon-btn:hover:not(:disabled) { color: #e0f2fe; border-color: rgba(103, 232, 249, .42); }
-.select-all { display: inline-flex; align-items: center; gap: 7px; color: #a7b6cb; font-size: 12px; user-select: none; }
-input[type='checkbox'] { accent-color: #38bdf8; width: 15px; height: 15px; }
-.clear-selection { border: 0; background: transparent; color: #7dd3fc; font-size: 12px; padding: 6px; }
-.search-box { display: flex; align-items: center; gap: 7px; min-width: 210px; padding: 7px 10px; color: #71819a; background: rgba(15, 23, 42, .76); border: 1px solid rgba(148, 163, 184, .19); border-radius: 8px; }
-.search-box input { min-width: 0; width: 100%; color: #e2e8f0; background: transparent; border: 0; outline: 0; font-size: 12px; }
-.search-box input::placeholder { color: #60708a; }
-select { height: 32px; padding: 0 10px; color: #b8c6d9; background: rgba(15, 23, 42, .76); border: 1px solid rgba(148, 163, 184, .19); border-radius: 8px; outline: 0; font-size: 12px; }
-select:focus { border-color: rgba(103, 232, 249, .55); }
-.filter-icon { color: #667791; }
-.directory-heading { display: flex; align-items: baseline; gap: 10px; padding: 2px 0 10px; color: #cbd5e1; font-size: 14px; }
-.directory-heading strong { color: #67e8f9; font-size: 11px; font-weight: 600; }
-.error-banner { position: relative; z-index: 1; display: flex; justify-content: space-between; gap: 10px; max-width: 1500px; margin: 10px auto; padding: 10px 13px; color: #fecaca; background: rgba(127, 29, 29, .32); border: 1px solid rgba(248, 113, 113, .32); border-radius: 9px; font-size: 12px; }
-.error-banner button { border: 0; color: #fecaca; background: transparent; text-decoration: underline; }
-.loading-state, .empty-state { position: relative; z-index: 1; display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 280px; color: #8493aa; flex-direction: column; }
-.empty-state strong { color: #cbd5e1; font-size: 14px; }
-.empty-state span { font-size: 12px; }
-.media-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(285px, 1fr)); gap: 16px; }
-.media-card { overflow: hidden; border: 1px solid rgba(148, 163, 184, .14); border-radius: 16px; background: linear-gradient(155deg, rgba(30, 41, 59, .83), rgba(15, 23, 42, .88)); box-shadow: 0 16px 30px rgba(2, 6, 23, .2); transition: transform .2s ease, border-color .2s ease, box-shadow .2s ease; }
-.media-card.clickable { cursor: pointer; }
-.media-card:hover { transform: translateY(-3px); border-color: rgba(125, 211, 252, .37); box-shadow: 0 20px 38px rgba(2, 6, 23, .38); }
-.media-card.selected { border-color: rgba(103, 232, 249, .8); box-shadow: 0 0 0 1px rgba(103, 232, 249, .25), 0 20px 38px rgba(8, 47, 73, .3); }
-.media-card.exists { opacity: .72; }
-.poster { position: relative; height: 166px; overflow: hidden; background: #111b2f; }
-.poster img { width: 100%; height: 100%; object-fit: cover; display: block; filter: saturate(.88); }
-.poster::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(2, 6, 23, .12), transparent 45%, rgba(2, 6, 23, .67)); pointer-events: none; }
-.poster-folder { background: radial-gradient(circle at 24% 24%, rgba(34, 211, 238, .18), transparent 34%), linear-gradient(145deg, #16243d, #111827 65%, #172554); }
-.poster-placeholder { position: absolute; inset: 0; z-index: 1; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 8px; color: #86a3c6; }
-.poster-placeholder span { color: #71819a; font-size: 11px; }
-.card-check { position: absolute; z-index: 2; top: 11px; left: 11px; display: grid; place-items: center; width: 27px; height: 27px; border-radius: 8px; background: rgba(2, 6, 23, .6); border: 1px solid rgba(226, 232, 240, .28); backdrop-filter: blur(8px); }
-.card-check input { margin: 0; width: 14px; height: 14px; }
-.status-pill { position: absolute; z-index: 2; right: 11px; bottom: 11px; display: inline-flex; align-items: center; gap: 4px; padding: 5px 8px; border-radius: 999px; font-size: 10px; font-weight: 700; backdrop-filter: blur(8px); }
-.status-done { color: #bbf7d0; background: rgba(20, 83, 45, .75); border: 1px solid rgba(74, 222, 128, .28); }
-.status-recognized { color: #bae6fd; background: rgba(7, 89, 133, .72); border: 1px solid rgba(56, 189, 248, .28); }
-.status-pending { color: #cbd5e1; background: rgba(51, 65, 85, .76); border: 1px solid rgba(148, 163, 184, .25); }
-.card-body { padding: 14px 15px 15px; }
-.card-title-row { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
-.card-title-row h2 { overflow: hidden; margin: 0; color: #f1f5f9; font-size: 15px; font-weight: 750; white-space: nowrap; text-overflow: ellipsis; }
-.year { flex: none; color: #7dd3fc; font-size: 11px; }
-.original-name { overflow: hidden; margin: 5px 0 11px; color: #71819a; font-size: 11px; white-space: nowrap; text-overflow: ellipsis; }
-.meta-row { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; min-height: 27px; color: #93a4bd; font-size: 10px; }
-.meta-chip { max-width: 100%; padding: 4px 6px; color: #aabbd0; border: 1px solid rgba(148, 163, 184, .14); border-radius: 5px; background: rgba(15, 23, 42, .45); white-space: normal; overflow-wrap: anywhere; }
-.meta-chip.season-chip { color: #bae6fd; border-color: rgba(56, 189, 248, .24); background: rgba(7, 89, 133, .25); }
-.season-summary-list { max-height: 126px; overflow: auto; padding-right: 3px; }
-.season-summary-list .version-summary-row { padding: 3px 0; }
-.card-actions { display: flex; gap: 8px; padding-top: 13px; margin-top: 11px; border-top: 1px solid rgba(148, 163, 184, .11); }
-.small-btn { flex: 1; padding: 7px 8px; color: #9fb0c7; background: rgba(30, 41, 59, .68); border: 1px solid rgba(148, 163, 184, .16); font-size: 11px; }
-.small-btn:hover:not(:disabled) { color: #e0f2fe; border-color: rgba(125, 211, 252, .45); }
-.small-btn.audit-btn { color: #bae6fd; border-color: rgba(56, 189, 248, .22); background: rgba(12, 74, 110, .24); }
-.small-btn.move-btn { color: #a5f3fc; border-color: rgba(34, 211, 238, .22); background: rgba(8, 47, 73, .35); }
-.completeness-overlay { position: fixed; z-index: 30; inset: 0; display: flex; align-items: center; justify-content: center; padding: 22px; background: rgba(2, 6, 23, .76); backdrop-filter: blur(7px); }
-.completeness-dialog { width: min(1060px, 100%); max-height: min(92vh, 940px); overflow: auto; padding: 22px; border: 1px solid rgba(103, 232, 249, .25); border-radius: 18px; color: #e2e8f0; background: linear-gradient(155deg, #172338, #0d1729 65%); box-shadow: 0 30px 90px rgba(0, 0, 0, .48); }
-.completeness-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding-bottom: 15px; border-bottom: 1px solid rgba(148, 163, 184, .14); }
-.completeness-header p { margin: 0 0 5px; color: #67e8f9; font-size: 10px; letter-spacing: .1em; }
-.completeness-header h2 { margin: 0 0 5px; color: #f8fafc; font-size: 20px; }
-.completeness-tmdb { color: #93a4bd; font-size: 11px; }
-.completeness-actions { display: flex; align-items: center; gap: 8px; }
-.completeness-note { margin: 12px 0; color: #8ea0ba; font-size: 11px; line-height: 1.6; }
-.completeness-error { margin: 10px 0; padding: 10px 12px; color: #fecaca; border: 1px solid rgba(248, 113, 113, .25); border-radius: 8px; background: rgba(127, 29, 29, .22); font-size: 12px; }
-.completeness-loading, .completeness-empty { display: flex; align-items: center; justify-content: center; gap: 9px; min-height: 150px; color: #91a3bd; font-size: 12px; }
-.completeness-summary { display: flex; align-items: baseline; flex-wrap: wrap; gap: 10px; margin: 12px 0; padding: 10px 12px; border: 1px solid rgba(148, 163, 184, .16); border-radius: 9px; background: rgba(15, 23, 42, .62); }
-.completeness-summary strong { color: #cbd5e1; font-size: 12px; }
-.completeness-summary span { color: #8493aa; font-size: 10px; }
-.completeness-season { padding: 13px 0; border-top: 1px solid rgba(148, 163, 184, .12); }
-.season-check-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 9px; }
-.season-check-header > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 9px; }
-.season-check-header h3 { margin: 0; color: #e0f2fe; font-size: 15px; }
-.season-check-header > div > span { color: #8190a9; font-size: 11px; }
-.season-check-header .missing-count { color: #fca5a5; }
-.source-check-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 7px; margin-bottom: 10px; }
-.source-check { min-width: 0; display: flex; flex-direction: column; gap: 4px; padding: 7px 8px; border: 1px solid rgba(74, 222, 128, .15); border-radius: 7px; background: rgba(20, 83, 45, .12); }
-.source-check span { color: #a8b7cc; font-size: 10px; }
-.source-check strong { overflow: hidden; color: #86efac; font-size: 9px; font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
-.source-check.unavailable { border-color: rgba(248, 113, 113, .2); background: rgba(127, 29, 29, .12); }
-.source-check.unavailable strong { color: #fca5a5; }
-.episode-check-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
-.episode-check-row { min-width: 0; padding: 9px 10px; border: 1px solid rgba(148, 163, 184, .13); border-radius: 8px; background: rgba(15, 23, 42, .42); }
-.episode-check-main { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
-.episode-check-main > strong { color: #c4f1fb; font-size: 11px; }
-.episode-name { overflow: hidden; flex: 1; min-width: 70px; color: #cad5e4; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
-.episode-air-date { color: #667791; font-size: 9px; }
-.episode-state { display: inline-flex; flex: none; align-items: center; padding: 3px 6px; border: 1px solid transparent; border-radius: 999px; font-size: 9px; line-height: 1.2; white-space: nowrap; }
-.episode-state-done { color: #bbf7d0 !important; border-color: rgba(74, 222, 128, .22) !important; background: rgba(20, 83, 45, .25) !important; }
-.episode-state-stored { color: #a5f3fc !important; border-color: rgba(34, 211, 238, .2) !important; background: rgba(8, 47, 73, .3) !important; }
-.episode-state-active { color: #bfdbfe !important; border-color: rgba(96, 165, 250, .23) !important; background: rgba(30, 64, 175, .22) !important; }
-.episode-state-candidate { color: #fde68a !important; border-color: rgba(250, 204, 21, .2) !important; background: rgba(113, 63, 18, .22) !important; }
-.episode-state-warning { color: #fdba74 !important; border-color: rgba(251, 146, 60, .24) !important; background: rgba(124, 45, 18, .22) !important; }
-.episode-state-missing { color: #fecaca !important; border-color: rgba(248, 113, 113, .28) !important; background: rgba(127, 29, 29, .27) !important; }
-.episode-state-unknown { color: #cbd5e1 !important; border-color: rgba(148, 163, 184, .22) !important; background: rgba(51, 65, 85, .38) !important; }
-.episode-state-muted { color: #a8b2c2 !important; border-color: rgba(148, 163, 184, .18) !important; background: rgba(51, 65, 85, .28) !important; }
-.episode-reason { margin: 5px 0 0; color: #8493aa; font-size: 10px; line-height: 1.5; }
-.episode-evidence { margin: 5px 0 0; padding: 0; list-style: none; }
-.episode-evidence li { display: flex; gap: 6px; margin-top: 3px; color: #93a4bd; font-size: 9px; line-height: 1.45; overflow-wrap: anywhere; }
-.episode-evidence li span { flex: none; color: #67e8f9; }
-.page-footer { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 25px 0 0; color: #566782; font-size: 11px; }
-.page-footer svg { color: #67e8f9; }
-.spinning { animation: spin 1s linear infinite; }
-@keyframes spin { to { transform: rotate(360deg); } }
-@media (max-width: 900px) {
-  .netdisk-page { padding: 18px 14px 30px; }
-  .page-header, .path-bar { align-items: flex-start; flex-direction: column; }
-  .header-actions { width: 100%; }
-  .header-actions button { flex: 1; }
-  .detail-hero { align-items: flex-start; }
-  .completeness-overlay { padding: 8px; }
-  .completeness-dialog { max-height: 96vh; padding: 15px; border-radius: 13px; }
-  .completeness-header { flex-direction: column; }
-  .completeness-actions { width: 100%; justify-content: flex-end; }
-  .source-check-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .episode-check-list { grid-template-columns: 1fr; }
-  .target-path { max-width: 100%; }
-  .stats-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .stat-card:last-child { grid-column: span 2; }
-  .toolbar, .filters { width: 100%; }
-  .filters { flex-wrap: wrap; }
-  .search-box { flex: 1; }
-  select { flex: 1; }
+.netdisk-page {
+  min-height: 100%;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+}
+
+/* ==================== 吸顶页头 ==================== */
+.netdisk-header {
+  gap: 12px 20px;
+}
+
+.title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.title-icon {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  flex: none;
+  border-radius: var(--radius-md);
+  color: var(--accent-primary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  box-shadow: var(--specular-top);
+}
+
+.cache-pill {
+  font-size: 11px;
+  color: var(--text-secondary);
+  background: var(--bg-elevated);
+  border-color: var(--border-subtle);
+  max-width: 100%;
+  white-space: normal;
+}
+
+.cache-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-green);
+  flex: none;
+}
+
+.cache-dot.live {
+  background: var(--accent-primary);
+  animation: pulse-dot 1.4s ease-in-out infinite;
+}
+
+.cache-dot.error {
+  background: var(--accent-red);
+}
+
+.cache-status-live {
+  color: var(--accent-primary);
+}
+
+.cache-status-error {
+  color: var(--accent-red);
+}
+
+.btn-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-full);
+  background: rgba(255, 255, 255, 0.2);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+/* ==================== 主体内容容器 ==================== */
+.netdisk-content {
+  max-width: 1520px;
+  margin: 0 auto;
+  padding: 18px 24px 40px;
+}
+
+button {
+  font: inherit;
+}
+
+/* ==================== 路径面包屑条 ==================== */
+.path-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 18px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+}
+
+.breadcrumbs {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  overflow-x: auto;
+  gap: 2px;
+}
+
+.crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  border: 0;
+  background: transparent;
+  padding: 4px 6px;
+  border-radius: var(--radius-xs);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.crumb:hover {
+  color: var(--text-primary);
+  background: var(--bg-elevated);
+}
+
+.crumb:last-child {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.crumb-sep {
+  color: var(--text-faint);
+  flex: none;
+}
+
+.target-path {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 50%;
+  padding: 4px 10px;
+  border-radius: var(--radius-xs);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-tertiary);
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.target-path svg {
+  color: var(--accent-primary);
+  flex: none;
+}
+
+.target-path span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ==================== 剧集详情头图区 ==================== */
+.detail-hero {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 16px 18px;
+  margin-bottom: 14px;
+  background: linear-gradient(180deg, var(--bg-elevated) 0%, var(--bg-surface) 100%);
+  box-shadow: var(--shadow-md);
+}
+
+.detail-cover {
+  width: 92px;
+  aspect-ratio: 2 / 3;
+  flex: none;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background: var(--bg-subtle);
+  box-shadow: var(--shadow-sm);
+}
+
+.detail-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center top;
+  display: block;
+}
+
+.detail-cover-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  height: 100%;
+  color: var(--text-tertiary);
+  font-size: 11px;
+}
+
+.detail-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.detail-kicker {
+  color: var(--accent-primary);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.detail-copy h2 {
+  margin: 5px 0 8px;
+  color: var(--text-primary);
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+}
+
+.detail-copy h2 span {
+  margin-left: 8px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.detail-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.detail-meta span {
+  padding: 2px 8px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-default);
+  background: var(--bg-subtle);
+}
+
+.hero-summary {
+  margin-top: 10px;
+}
+
+.detail-hint {
+  margin: 10px 0 0;
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+
+/* ==================== 统计指标行 ==================== */
+.stats-row {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.stat-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 76px;
+  padding: 13px 16px;
+}
+
+.stat-label {
+  color: var(--text-tertiary);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.stat-value-row {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+}
+
+.stat-card strong {
+  color: var(--text-primary);
+  font-size: 21px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1;
+}
+
+.stat-card small {
+  color: var(--text-tertiary);
+  font-size: 11.5px;
+}
+
+.stat-card--selected {
+  border-color: var(--accent-primary-border);
+  background: linear-gradient(180deg, rgba(94, 139, 255, 0.08) 0%, var(--bg-surface) 100%);
+}
+
+.stat-card--selected strong {
+  color: var(--accent-primary);
+}
+
+/* ==================== 工具与筛选栏 ==================== */
+.toolbar {
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.toolbar-left,
+.filters {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.select-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 6px;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  cursor: pointer;
+  user-select: none;
+  transition: color 0.15s ease;
+}
+
+.select-all:hover {
+  color: var(--text-primary);
+}
+
+input[type='checkbox'] {
+  accent-color: var(--accent-primary);
+  width: 15px;
+  height: 15px;
+  cursor: pointer;
+}
+
+.clear-selection {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--accent-primary-border);
+  background: var(--accent-primary-soft);
+  color: #93B4FF;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.clear-selection:hover {
+  background: var(--accent-primary);
+  border-color: var(--accent-primary);
+  color: #FFFFFF;
+}
+
+.search-box {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 220px;
+  height: 34px;
+  padding: 0 11px;
+  color: var(--text-tertiary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.search-box:hover {
+  border-color: var(--border-hover);
+}
+
+.search-box:focus-within {
+  background: var(--bg-active);
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 3px var(--accent-primary-soft);
+  color: var(--text-secondary);
+}
+
+.search-box input {
+  min-width: 0;
+  width: 100%;
+  color: var(--text-primary);
+  background: transparent;
+  border: 0;
+  outline: 0;
+  font-size: 12.5px;
+}
+
+.search-box input::placeholder {
+  color: var(--text-tertiary);
+}
+
+select {
+  height: 34px;
+  padding: 0 10px;
+  color: var(--text-secondary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  outline: 0;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background-color 0.16s ease, color 0.16s ease;
+}
+
+select:hover {
+  border-color: var(--border-hover);
+  color: var(--text-primary);
+}
+
+select:focus {
+  background: var(--bg-active);
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 3px var(--accent-primary-soft);
+  color: var(--text-primary);
+}
+
+.filter-icon {
+  color: var(--text-faint);
+  flex: none;
+}
+
+/* ==================== 目录标题 / 错误 / 空状态 ==================== */
+.directory-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  color: var(--text-secondary);
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+.error-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+  padding: 10px 14px;
+  color: #FCA5A5;
+  background: var(--accent-red-soft);
+  border: 1px solid var(--accent-red-border);
+  border-radius: var(--radius-md);
+  font-size: 12.5px;
+}
+
+.error-banner button {
+  border: 0;
+  color: #FCA5A5;
+  background: transparent;
+  text-decoration: underline;
+  cursor: pointer;
+  font-weight: 500;
+}
+
+.loading-state,
+.empty-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 260px;
+  color: var(--text-tertiary);
+}
+
+.empty-state strong {
+  color: var(--text-primary);
+  font-size: 14.5px;
+  font-weight: 600;
+}
+
+.empty-state span {
+  font-size: 12.5px;
+  color: var(--text-tertiary);
+}
+
+/* ==================== Obsidian × Infuse 影院海报网格 ==================== */
+.media-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(268px, 1fr));
+  gap: 16px;
+}
+
+.media-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-sm);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, opacity 0.2s ease;
+}
+
+.media-card.clickable {
+  cursor: pointer;
+}
+
+.media-card:hover {
+  border-color: var(--border-hover);
+  box-shadow: var(--shadow-md);
+}
+
+.media-card.selected {
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 1px var(--accent-primary-border), var(--shadow-md);
+}
+
+.media-card.exists {
+  opacity: 0.82;
+}
+
+.media-card.exists:hover {
+  opacity: 1;
+}
+
+/* 2:3 影院海报画幅（文件项使用紧凑 16:10） */
+.poster {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  max-height: 360px;
+  overflow: hidden;
+  background: var(--bg-elevated);
+}
+
+.poster-file {
+  aspect-ratio: 16 / 10;
+  max-height: 196px;
+}
+
+.poster img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center top;
+  display: block;
+  transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.media-card:hover .poster img {
+  transform: scale(1.02);
+}
+
+/* 底部与顶部精细暗幕，确保任何亮色海报上的标题和徽章清晰可读 */
+.poster::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    180deg,
+    rgba(10, 11, 14, 0.36) 0%,
+    rgba(10, 11, 14, 0.04) 26%,
+    rgba(10, 11, 14, 0.08) 52%,
+    rgba(10, 11, 14, 0.78) 80%,
+    rgba(10, 11, 14, 0.96) 100%
+  );
+  pointer-events: none;
+  z-index: 1;
+}
+
+.poster-placeholder {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 48px;
+  color: var(--text-tertiary);
+  background: linear-gradient(160deg, var(--bg-elevated) 0%, var(--bg-subtle) 100%);
+}
+
+.poster-placeholder span {
+  color: var(--text-faint);
+  font-size: 11.5px;
+}
+
+.card-check {
+  position: absolute;
+  z-index: 3;
+  top: 10px;
+  left: 10px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-xs);
+  background: rgba(10, 11, 14, 0.66);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.card-check:hover {
+  border-color: rgba(255, 255, 255, 0.32);
+  background: rgba(10, 11, 14, 0.84);
+}
+
+.card-check input {
+  margin: 0;
+  width: 14px;
+  height: 14px;
+}
+
+.status-pill {
+  position: absolute;
+  z-index: 3;
+  top: 10px;
+  right: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: var(--radius-xs);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.status-done {
+  color: #6EE7B7;
+  background: rgba(10, 18, 15, 0.82);
+  border: 1px solid var(--accent-green-border);
+}
+
+.status-recognized {
+  color: #93B4FF;
+  background: rgba(12, 16, 26, 0.82);
+  border: 1px solid var(--accent-primary-border);
+}
+
+.status-pending {
+  color: var(--text-secondary);
+  background: rgba(14, 16, 21, 0.82);
+  border: 1px solid var(--border-hover);
+}
+
+/* 海报底部浮层标题区 */
+.poster-overlay {
+  position: absolute;
+  z-index: 2;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 16px 14px 12px;
+}
+
+.card-title-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.card-title-row h2 {
+  overflow: hidden;
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.3;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.65);
+}
+
+.year {
+  flex: none;
+  color: rgba(243, 244, 246, 0.72);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.original-name {
+  overflow: hidden;
+  margin: 3px 0 0;
+  color: rgba(156, 163, 175, 0.86);
+  font-size: 11.5px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* ==================== 卡片主体与元数据 ==================== */
+.card-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px 14px;
+  background: var(--bg-surface);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.meta-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 11px;
+}
+
+.meta-chip {
+  max-width: 100%;
+  padding: 2px 7px;
+  color: var(--text-secondary);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xs);
+  background: var(--bg-elevated);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+
+.meta-chip.season-chip {
+  color: #93B4FF;
+  border-color: var(--accent-primary-border);
+  background: var(--accent-primary-soft);
+}
+
+/* ==================== 季/版本摘要芯片 ==================== */
+.version-summary-list {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 11px;
+}
+
+.season-summary-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 128px;
+  overflow: auto;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  font-size: 11px;
+}
+
+.version-summary-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  width: 100%;
+}
+
+.summary-total,
+.summary-season {
+  color: var(--text-primary);
+  font-weight: 600;
+  font-size: 11px;
+}
+
+.summary-season {
+  min-width: 58px;
+}
+
+.version-chip {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 2px 6px;
+  color: var(--text-primary);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-xs);
+  background: var(--bg-elevated);
+  white-space: normal;
+  line-height: 1.45;
+}
+
+.episode-detail {
+  color: var(--text-secondary);
+  font-size: 10.5px;
+}
+
+.version-chip.muted {
+  color: var(--text-tertiary);
+  border-color: var(--border-subtle);
+  background: transparent;
+}
+
+/* ==================== 卡片底部操作按钮 ==================== */
+.card-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.small-btn {
+  flex: 1;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: var(--radius-xs);
+  color: var(--text-secondary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.small-btn:hover:not(:disabled) {
+  color: var(--text-primary);
+  background: var(--bg-active);
+  border-color: var(--border-hover);
+}
+
+.small-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.small-btn.audit-btn {
+  color: #C4B5FD;
+  border-color: var(--accent-purple-border);
+  background: var(--accent-purple-soft);
+}
+
+.small-btn.audit-btn:hover:not(:disabled) {
+  color: #FFFFFF;
+  border-color: var(--accent-purple);
+  background: rgba(167, 139, 250, 0.24);
+}
+
+.small-btn.move-btn {
+  color: #93B4FF;
+  border-color: var(--accent-primary-border);
+  background: var(--accent-primary-soft);
+}
+
+.small-btn.move-btn:hover:not(:disabled) {
+  color: #FFFFFF;
+  border-color: var(--accent-primary);
+  background: var(--accent-primary);
+}
+
+/* ==================== 页脚 ==================== */
+.page-footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 24px 0 0;
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+
+.page-footer svg {
+  color: var(--text-faint);
+}
+
+/* ==================== 集数核对弹窗与矩阵 ==================== */
+.completeness-overlay {
+  position: fixed;
+  z-index: 60;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(10, 11, 14, 0.78);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.completeness-dialog {
+  width: min(1060px, 100%);
+  max-height: min(92vh, 920px);
+  overflow: auto;
+  padding: 20px 22px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-xl);
+  color: var(--text-primary);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-lg);
+}
+
+.completeness-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.completeness-title-group p {
+  margin: 0 0 4px;
+  color: var(--accent-primary);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+}
+
+.completeness-title-group h2 {
+  margin: 0 0 4px;
+  color: var(--text-primary);
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.completeness-tmdb {
+  color: var(--text-tertiary);
+  font-size: 11.5px;
+}
+
+.completeness-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.completeness-note {
+  margin: 12px 0;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.completeness-error {
+  margin: 10px 0;
+  padding: 10px 12px;
+  color: #FCA5A5;
+  border: 1px solid var(--accent-red-border);
+  border-radius: var(--radius-sm);
+  background: var(--accent-red-soft);
+  font-size: 12px;
+}
+
+.completeness-loading,
+.completeness-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-height: 150px;
+  color: var(--text-tertiary);
+  font-size: 12.5px;
+}
+
+.completeness-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 12px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.summary-errors {
+  color: #FCA5A5;
+}
+
+.completeness-season {
+  padding: 14px 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.season-check-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.season-check-header > div {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.season-check-header h3 {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 14.5px;
+  font-weight: 600;
+}
+
+.season-ep-count {
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+
+.missing-count {
+  color: var(--accent-red);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+/* 数据源健康矩阵 */
+.source-check-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.source-check {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--accent-green-border);
+  border-radius: var(--radius-sm);
+  background: rgba(52, 211, 153, 0.06);
+}
+
+.source-check span {
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.source-check strong {
+  overflow: hidden;
+  color: #6EE7B7;
+  font-size: 10.5px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.source-check.unavailable {
+  border-color: var(--accent-red-border);
+  background: var(--accent-red-soft);
+}
+
+.source-check.unavailable strong {
+  color: #FCA5A5;
+}
+
+/* 制作组轨道 */
+.group-track {
+  margin: 8px 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+}
+
+.group-track-heading,
+.group-track-gaps {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.group-track-heading strong {
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.group-track-gaps {
+  margin-top: 8px;
+}
+
+.gap-chip {
+  padding: 3px 7px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-xs);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+/* 逐集完整性矩阵 */
+.episode-check-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.episode-check-row {
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-left-width: 2px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.episode-check-row:hover {
+  background: var(--bg-elevated);
+}
+
+.episode-check-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.episode-code {
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.episode-name {
+  overflow: hidden;
+  flex: 1;
+  min-width: 72px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.episode-air-date {
+  color: var(--text-tertiary);
+  font-size: 10.5px;
+}
+
+/* 语义状态胶囊 */
+.episode-state {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  padding: 2px 7px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-xs);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.episode-state.episode-state-done,
+.gap-chip.episode-state-done {
+  color: #6EE7B7;
+  border-color: var(--accent-green-border);
+  background: var(--accent-green-soft);
+}
+
+.episode-state.episode-state-stored,
+.gap-chip.episode-state-stored {
+  color: #93B4FF;
+  border-color: var(--accent-primary-border);
+  background: var(--accent-primary-soft);
+}
+
+.episode-state.episode-state-active,
+.gap-chip.episode-state-active {
+  color: #C4B5FD;
+  border-color: var(--accent-purple-border);
+  background: var(--accent-purple-soft);
+}
+
+.episode-state.episode-state-candidate,
+.gap-chip.episode-state-candidate {
+  color: #FCD34D;
+  border-color: var(--accent-yellow-border);
+  background: var(--accent-yellow-soft);
+}
+
+.episode-state.episode-state-warning,
+.gap-chip.episode-state-warning {
+  color: #FDBA74;
+  border-color: rgba(251, 146, 60, 0.28);
+  background: rgba(251, 146, 60, 0.12);
+}
+
+.episode-state.episode-state-missing,
+.gap-chip.episode-state-missing {
+  color: #FCA5A5;
+  border-color: var(--accent-red-border);
+  background: var(--accent-red-soft);
+}
+
+.episode-state.episode-state-unknown,
+.gap-chip.episode-state-unknown,
+.episode-state.episode-state-muted,
+.gap-chip.episode-state-muted {
+  color: var(--text-secondary);
+  border-color: var(--border-default);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+/* 逐集行左侧语义色条（克制呈现，不污染暗黑卡片底色） */
+.episode-check-row.episode-state-done,
+.completeness-summary.episode-state-done {
+  border-left-color: var(--accent-green);
+}
+
+.episode-check-row.episode-state-stored,
+.completeness-summary.episode-state-stored {
+  border-left-color: var(--accent-primary);
+}
+
+.episode-check-row.episode-state-active,
+.completeness-summary.episode-state-active {
+  border-left-color: var(--accent-purple);
+}
+
+.episode-check-row.episode-state-candidate,
+.completeness-summary.episode-state-candidate {
+  border-left-color: var(--accent-yellow);
+}
+
+.episode-check-row.episode-state-warning,
+.completeness-summary.episode-state-warning {
+  border-left-color: var(--accent-orange);
+}
+
+.episode-check-row.episode-state-missing,
+.completeness-summary.episode-state-missing {
+  border-left-color: var(--accent-red);
+}
+
+.episode-check-row.episode-state-unknown,
+.episode-check-row.episode-state-muted,
+.completeness-summary.episode-state-unknown,
+.completeness-summary.episode-state-muted {
+  border-left-color: var(--border-hover);
+}
+
+.episode-reason {
+  margin: 6px 0 0;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.episode-evidence {
+  margin: 6px 0 0;
+  padding: 6px 0 0;
+  border-top: 1px solid var(--border-subtle);
+  list-style: none;
+}
+
+.episode-evidence li {
+  display: flex;
+  gap: 6px;
+  margin-top: 4px;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.episode-evidence li:first-child {
+  margin-top: 0;
+}
+
+.episode-evidence li span {
+  flex: none;
+  color: var(--accent-primary);
+  font-weight: 500;
+}
+
+.spinning {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes pulse-dot {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+/* ==================== 响应式适配 ==================== */
+@media (max-width: 960px) {
+  .netdisk-content {
+    padding: 14px 14px 32px;
+  }
+
+  .netdisk-header {
+    align-items: flex-start;
+  }
+
+  .cinema-header-actions {
+    width: 100%;
+  }
+
+  .cinema-header-actions .cinema-btn {
+    flex: 1;
+  }
+
+  .path-bar {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .target-path {
+    max-width: 100%;
+    width: 100%;
+  }
+
+  .detail-hero {
+    align-items: flex-start;
+    gap: 14px;
+    padding: 14px;
+  }
+
+  .detail-cover {
+    width: 76px;
+  }
+
+  .stats-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .stat-card:last-child {
+    grid-column: span 2;
+  }
+
+  .toolbar,
+  .toolbar-left,
+  .filters {
+    width: 100%;
+  }
+
+  .search-box {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  select {
+    flex: 1;
+    min-width: 120px;
+  }
+
+  .filter-icon {
+    display: none;
+  }
+
+  .media-grid {
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 12px;
+  }
+
+  .poster {
+    max-height: 310px;
+  }
+
+  .completeness-overlay {
+    padding: 8px;
+  }
+
+  .completeness-dialog {
+    max-height: 95vh;
+    padding: 16px;
+    border-radius: var(--radius-lg);
+  }
+
+  .completeness-header {
+    flex-direction: column;
+  }
+
+  .completeness-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .source-check-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .episode-check-list {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 520px) {
+  .media-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .card-actions {
+    flex-wrap: wrap;
+  }
 }
 </style>

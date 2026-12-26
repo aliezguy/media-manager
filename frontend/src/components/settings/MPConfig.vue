@@ -203,14 +203,14 @@ const removeKeyword = (tag: string) => {
 <template>
   <div class="mp-container">
     <!-- ==================== 基础设置卡片 ==================== -->
-    <section class="glass-card">
+    <section class="config-panel">
       <header class="card-head">
         <div class="icon-badge">
-          <SlidersHorizontal :size="19" />
+          <SlidersHorizontal :size="18" />
         </div>
         <div class="min-w-0 flex-1">
-          <h2 class="text-[15px] font-bold tracking-wide text-white">基础设置 & 连接</h2>
-          <p class="mt-1 text-xs leading-relaxed text-slate-500">MoviePilot / TMDB 连接参数</p>
+          <h2 class="card-title">基础设置 & 连接</h2>
+          <p class="card-desc">MoviePilot / TMDB 连接参数</p>
         </div>
       </header>
 
@@ -218,7 +218,7 @@ const removeKeyword = (tag: string) => {
         <div class="grid grid-cols-1 gap-x-6 gap-y-5 md:grid-cols-3">
           <div>
             <label class="field-label"><Globe :size="13" />MoviePilot 地址</label>
-            <el-input v-model="config.mp_host" placeholder="http://ip:3000" />
+            <el-input v-model="config.mp_host" class="mono-input" placeholder="http://ip:3000" />
           </div>
           <div>
             <label class="field-label"><UserRound :size="13" />MP 用户名</label>
@@ -232,28 +232,28 @@ const removeKeyword = (tag: string) => {
 
         <div class="mt-5">
           <label class="field-label"><KeyRound :size="13" />TMDB API Key（用于自动分类）</label>
-          <el-input v-model="config.tmdb_api_key" type="password" show-password placeholder="请输入 TMDB Key" />
+          <el-input v-model="config.tmdb_api_key" type="password" show-password class="mono-input" placeholder="请输入 TMDB Key" />
           <p class="field-tip">配置后，新增订阅将根据 TMDB 信息自动归类（如：日韩剧、综艺）。</p>
         </div>
 
-        <!-- 左下角保存按钮 -->
-        <div class="mt-6 flex justify-start">
+        <!-- 保存按钮栏 -->
+        <div class="action-bar">
           <button type="button" class="btn btn-primary" @click="saveConfig">
-            <Save :size="16" />保存全部配置
+            <Save :size="15" />保存全部配置
           </button>
         </div>
       </div>
     </section>
 
     <!-- ==================== 数据源卡片 ==================== -->
-    <section class="glass-card">
+    <section class="config-panel">
       <header class="card-head">
         <div class="icon-badge purple">
-          <Database :size="19" />
+          <Database :size="18" />
         </div>
         <div class="min-w-0 flex-1">
-          <h2 class="text-[15px] font-bold tracking-wide text-white">数据源（TMDB / 豆瓣）</h2>
-          <p class="mt-1 text-xs leading-relaxed text-slate-500">自动分类 / 媒体信息汉化的外部数据接口</p>
+          <h2 class="card-title">数据源（TMDB / 豆瓣）</h2>
+          <p class="card-desc">自动分类 / 媒体信息汉化的外部数据接口</p>
         </div>
       </header>
 
@@ -261,14 +261,14 @@ const removeKeyword = (tag: string) => {
         <div class="grid grid-cols-1 gap-x-6 gap-y-5 md:grid-cols-2">
           <div>
             <label class="field-label"><Globe :size="13" />TMDB API 地址</label>
-            <el-input v-model="config.tmdb_base_url" placeholder="https://api.tmdb.org/3" />
+            <el-input v-model="config.tmdb_base_url" class="mono-input" placeholder="https://api.tmdb.org/3" />
             <p class="field-tip">TMDB v3 API 基础地址；切换代理网关时改这里</p>
           </div>
           <div>
             <label class="field-label"><Globe :size="13" />豆瓣 API 总开关</label>
-            <div class="flex items-center gap-3">
+            <div class="switch-row">
               <el-switch v-model="config.douban_enabled" />
-              <span class="text-xs text-slate-400">{{ config.douban_enabled ? '已启用' : '已停用' }}</span>
+              <span class="switch-hint">{{ config.douban_enabled ? '已启用' : '已停用' }}</span>
             </div>
             <p class="field-tip">豆瓣封控严重时可临时关闭，媒体信息汉化走 TMDB/本地大模型</p>
           </div>
@@ -277,6 +277,7 @@ const removeKeyword = (tag: string) => {
             <el-input
               v-model="config.douban_cookie"
               type="textarea"
+              class="mono-textarea"
               :rows="3"
               placeholder="浏览器登录豆瓣后，从开发者工具复制 Cookie 串"
             />
@@ -287,53 +288,48 @@ const removeKeyword = (tag: string) => {
     </section>
 
     <!-- ==================== 策略管理卡片 ==================== -->
-    <section class="glass-card">
+    <section class="config-panel">
       <header class="card-head">
         <div class="icon-badge purple">
-          <BellRing :size="19" />
+          <BellRing :size="18" />
         </div>
         <div class="min-w-0 flex-1">
-          <h2 class="text-[15px] font-bold tracking-wide text-white">策略管理</h2>
-          <p class="mt-1 text-xs leading-relaxed text-slate-500">追更 / 洗版 自动化策略规则</p>
+          <h2 class="card-title">策略管理</h2>
+          <p class="card-desc">追更 / 洗版 自动化策略规则</p>
         </div>
       </header>
 
       <div class="card-body">
-        <!-- 胶囊 Tab + 新建按钮 -->
-        <div class="flex flex-wrap items-center justify-between gap-3.5">
-          <!-- 胶囊式滑动 Tab：滑块 translate-x-full 平滑位移 -->
-          <div class="relative grid min-w-[300px] flex-1 grid-cols-2 gap-1 rounded-2xl border border-white/10 bg-white/5 p-1 backdrop-blur-md max-w-[480px]">
-            <div
-              class="absolute inset-y-1 left-1 w-[calc(50%-4px)] rounded-xl bg-gradient-to-br from-electric to-violet-500 shadow-glow-blue transition-all duration-300 ease-out"
-              :class="activeTab === 'wash' ? 'translate-x-full' : 'translate-x-0'"
-            ></div>
+        <!-- 分段 Tab + 新建按钮 -->
+        <div class="strategy-toolbar">
+          <div class="segmented-track">
             <button
               type="button"
-              class="relative z-[1] flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[10px] px-4 py-2.5 text-[13px] font-semibold transition-colors duration-300"
-              :class="activeTab === 'subscribe' ? 'text-white' : 'text-slate-400 hover:text-slate-200'"
+              class="segmented-btn"
+              :class="{ active: activeTab === 'subscribe' }"
               @click="activeTab = 'subscribe'"
             >
-              <BellRing :size="15" />
+              <BellRing :size="14" />
               <span>追更 / 订阅策略</span>
             </button>
             <button
               type="button"
-              class="relative z-[1] flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[10px] px-4 py-2.5 text-[13px] font-semibold transition-colors duration-300"
-              :class="activeTab === 'wash' ? 'text-white' : 'text-slate-400 hover:text-slate-200'"
+              class="segmented-btn"
+              :class="{ active: activeTab === 'wash' }"
               @click="activeTab = 'wash'"
             >
-              <Download :size="15" />
+              <Download :size="14" />
               <span>洗版 / 订阅策略</span>
             </button>
           </div>
 
           <button type="button" class="btn btn-primary btn-add" @click="openAddDialog">
-            <Plus :size="16" />
+            <Plus :size="15" />
             {{ activeTab === 'subscribe' ? '新建追更策略' : '新建洗版策略' }}
           </button>
         </div>
 
-        <p class="mt-3 mb-4.5 text-[13px] leading-relaxed text-slate-500">
+        <p class="strategy-hint">
           {{ activeTab === 'subscribe'
             ? '新增订阅时，根据剧名匹配规则，自动设置下载器、过滤组等参数。'
             : '订阅状态变为"已完成"时，根据规则触发洗版（下载更高质量版本）。' }}
@@ -343,7 +339,7 @@ const removeKeyword = (tag: string) => {
         <draggable
           v-if="currentSchemes.length"
           v-model="currentSchemes"
-          :animation="300"
+          :animation="240"
           ghost-class="ghost-card"
           drag-class="drag-card"
           handle=".drag-handle"
@@ -354,16 +350,16 @@ const removeKeyword = (tag: string) => {
           <template #item="{ element: row, index }">
             <div class="strategy-card" :class="{ 'is-inactive': !row.active }">
               <!-- Header: 编号 + 名称 + Switch（拖拽手柄） -->
-              <div class="drag-handle flex items-center justify-between gap-2">
-                <div class="flex min-w-0 items-center gap-2">
-                  <span class="sc-priority">#{{ index + 1 }}</span>
-                  <span class="truncate text-[14px] font-semibold text-white">{{ row.name }}</span>
+              <div class="drag-handle sc-head">
+                <div class="sc-title-group">
+                  <span class="sc-priority cinema-mono">#{{ index + 1 }}</span>
+                  <span class="sc-name">{{ row.name }}</span>
                 </div>
                 <el-switch v-model="row.active" size="small" @change="saveConfig" />
               </div>
 
               <!-- 匹配关键词 -->
-              <div class="flex flex-wrap gap-1">
+              <div class="sc-chips-row">
                 <template v-if="row.keywords && row.keywords.length">
                   <span v-for="k in row.keywords" :key="k" class="sc-chip sc-chip-keyword">{{ k }}</span>
                 </template>
@@ -371,33 +367,33 @@ const removeKeyword = (tag: string) => {
               </div>
 
               <!-- Divider -->
-              <div class="h-px bg-white/5"></div>
+              <div class="sc-divider"></div>
 
               <!-- 规则键值对 -->
-              <div class="flex flex-col gap-1.5">
-                <div class="flex items-center gap-1.5 text-xs">
+              <div class="sc-meta-list">
+                <div class="sc-meta-row">
                   <span class="sc-label">过滤规则</span>
-                  <span class="truncate text-slate-300">{{
+                  <span class="sc-value">{{
                     row.filter_groups && row.filter_groups.length
                       ? row.filter_groups.join(', ')
                       : '未设置'
                   }}</span>
                 </div>
-                <div class="flex items-center gap-1.5 text-xs">
+                <div class="sc-meta-row">
                   <span class="sc-label">下载器</span>
                   <span v-if="row.downloader" class="sc-chip sc-chip-downloader">{{ row.downloader }}</span>
-                  <span v-else class="truncate text-slate-300">默认</span>
+                  <span v-else class="sc-value">默认</span>
                 </div>
-                <div v-if="row.quality" class="flex items-center gap-1.5 text-xs">
+                <div v-if="row.quality" class="sc-meta-row">
                   <span class="sc-label">质量</span>
                   <span class="sc-chip sc-chip-quality">{{ row.quality }}</span>
                 </div>
               </div>
 
               <!-- 限定站点 -->
-              <div v-if="row.sites && row.sites.length" class="flex flex-col gap-1.5">
+              <div v-if="row.sites && row.sites.length" class="sc-sites">
                 <span class="sc-label">限定站点</span>
-                <div class="flex flex-wrap gap-1">
+                <div class="sc-chips-row">
                   <span v-for="sid in row.sites" :key="sid" class="sc-chip sc-chip-site">
                     {{ getSiteName(sid) }}
                   </span>
@@ -405,8 +401,8 @@ const removeKeyword = (tag: string) => {
               </div>
 
               <!-- Footer: 操作 -->
-              <div class="mt-auto flex items-center justify-between border-t border-white/5 pt-2.5">
-                <div class="flex gap-1">
+              <div class="sc-footer">
+                <div class="sc-actions">
                   <button
                     type="button"
                     class="ac-btn"
@@ -428,7 +424,7 @@ const removeKeyword = (tag: string) => {
                     <ArrowDown :size="14" />
                   </button>
                 </div>
-                <div class="flex gap-1">
+                <div class="sc-actions">
                   <button type="button" class="ac-btn" @click="openEditDialog(index, row)" title="编辑">
                     <Pencil :size="14" />
                   </button>
@@ -442,12 +438,12 @@ const removeKeyword = (tag: string) => {
         </draggable>
 
         <!-- 空状态 -->
-        <div v-else class="flex flex-col items-center justify-center px-5 py-12 text-center">
-          <div class="mb-3.5 flex h-16 w-16 items-center justify-center rounded-[18px] border border-white/10 bg-white/5 text-slate-500">
-            <ClipboardList :size="30" />
+        <div v-else class="empty-state">
+          <div class="empty-icon">
+            <ClipboardList :size="26" />
           </div>
-          <p class="mb-1 text-[15px] font-semibold text-slate-200">暂无策略</p>
-          <p class="text-[13px] text-slate-500">点击上方按钮创建第一条策略规则</p>
+          <p class="empty-title">暂无策略</p>
+          <p class="empty-desc">点击上方按钮创建第一条策略规则</p>
         </div>
       </div>
     </section>
@@ -544,48 +540,67 @@ const removeKeyword = (tag: string) => {
 <style scoped lang="postcss">
 /* ==================== 容器 ==================== */
 .mp-container {
-  @apply mx-auto flex max-w-[1200px] flex-col gap-5 p-4 pb-10 md:p-5;
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 20px 24px 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
 }
 
-/* ==================== 毛玻璃卡片 ==================== */
-.glass-card {
-  @apply relative z-[1] overflow-hidden rounded-[22px] border border-white/10;
-  background: linear-gradient(160deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0.02));
-  backdrop-filter: blur(18px) saturate(140%);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
-  box-shadow: 0 24px 60px -24px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.06);
-}
-.glass-card::before {
-  content: '';
-  position: absolute;
-  top: 0; left: 12%; right: 12%;
-  height: 1px;
-  z-index: 0;
-  background: linear-gradient(90deg, transparent, rgba(59, 130, 246, 0.55), rgba(139, 92, 246, 0.55), transparent);
+/* ==================== Obsidian Cinema 面板 ==================== */
+.config-panel {
+  overflow: hidden;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--specular-top), 0 1px 2px rgba(0, 0, 0, 0.35);
 }
 
 .card-head {
-  @apply relative z-[1] flex flex-wrap items-center gap-3.5 border-b border-white/5 px-6 py-[18px];
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border-subtle);
 }
+
+.card-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+}
+
+.card-desc {
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-tertiary);
+}
+
 .card-body {
-  @apply relative z-[1] p-6;
+  padding: 20px;
 }
 
 .icon-badge {
-  width: 40px; height: 40px;
+  width: 36px;
+  height: 36px;
   flex-shrink: 0;
-  display: flex; align-items: center; justify-content: center;
-  border-radius: 12px;
-  color: #60a5fa;
-  background: linear-gradient(135deg, rgba(59, 130, 246, 0.18), rgba(59, 130, 246, 0.05));
-  border: 1px solid rgba(59, 130, 246, 0.32);
-  box-shadow: 0 0 18px rgba(59, 130, 246, 0.22), inset 0 0 10px rgba(59, 130, 246, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  color: var(--accent-primary);
+  background: var(--accent-primary-soft);
+  border: 1px solid var(--accent-primary-border);
 }
+
 .icon-badge.purple {
-  color: #a78bfa;
-  background: linear-gradient(135deg, rgba(139, 92, 246, 0.18), rgba(139, 92, 246, 0.05));
-  border-color: rgba(139, 92, 246, 0.32);
-  box-shadow: 0 0 18px rgba(139, 92, 246, 0.22), inset 0 0 10px rgba(139, 92, 246, 0.08);
+  color: var(--accent-purple);
+  background: var(--accent-purple-soft);
+  border-color: var(--accent-purple-border);
 }
 
 /* ==================== 表单字段 ==================== */
@@ -593,63 +608,56 @@ const removeKeyword = (tag: string) => {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-bottom: 8px;
+  margin-bottom: 7px;
   font-size: 12.5px;
-  font-weight: 600;
-  color: #cbd5e1;
-  letter-spacing: 0.2px;
+  font-weight: 500;
+  color: var(--text-secondary);
 }
-.field-label svg { color: #64748b; }
+
+.field-label svg {
+  color: var(--text-tertiary);
+}
+
 .field-tip {
   margin-top: 6px;
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.5;
-  color: #64748b;
+  color: var(--text-tertiary);
 }
 
-/* ==================== Element Plus 深度定制（复用步骤 3 电光蓝发光 Input） ==================== */
-:deep(.el-input__wrapper) {
-  @apply rounded-xl bg-black/20 transition-shadow duration-200;
-  box-shadow: 0 0 0 1px rgba(148, 163, 184, 0.10);
-}
-:deep(.el-input__wrapper:hover) {
-  box-shadow: 0 0 0 1px rgba(148, 163, 184, 0.28);
-}
-:deep(.el-input__wrapper.is-focus) {
-  background: rgba(59, 130, 246, 0.06);
-  border-color: #3b82f6;
-  box-shadow: 0 0 0 1px #3b82f6, 0 0 8px rgba(59, 130, 246, 0.5);
-}
-:deep(.el-input__inner) { color: #f1f5f9; }
-:deep(.el-input__inner::placeholder) { color: #475569; }
-:deep(.el-input__password) { color: #64748b; }
-:deep(.el-input__password:hover) { color: #60a5fa; }
-
-/* el-select 触发器 —— 与 Input 同风格（弹窗内多级下拉） */
-:deep(.el-select__wrapper) {
-  @apply rounded-xl bg-black/20 transition-shadow duration-200;
-  box-shadow: 0 0 0 1px rgba(148, 163, 184, 0.10);
-}
-:deep(.el-select__wrapper:hover) {
-  box-shadow: 0 0 0 1px rgba(148, 163, 184, 0.28);
-}
-:deep(.el-select__wrapper.is-focused) {
-  background: rgba(59, 130, 246, 0.06);
-  border-color: #3b82f6;
-  box-shadow: 0 0 0 1px #3b82f6, 0 0 8px rgba(59, 130, 246, 0.5);
+.mono-input :deep(.el-input__inner),
+.mono-textarea :deep(.el-textarea__inner) {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12.5px;
 }
 
-/* el-form-item 标签对齐深色主题 */
-:deep(.el-form-item__label) { color: #cbd5e1; }
-
-/* Switch —— 激活时强烈电光蓝光晕 */
-:deep(.el-switch) {
-  --el-switch-on-color: #3b82f6;
-  --el-switch-off-color: rgba(148, 163, 184, 0.28);
-  --el-switch-border-color: transparent;
+:deep(.el-input__password) {
+  color: var(--text-tertiary);
 }
-:deep(.el-switch.is-checked .el-switch__core) {
-  box-shadow: 0 0 12px rgba(59, 130, 246, 0.6);
+
+:deep(.el-input__password:hover) {
+  color: var(--text-primary);
+}
+
+.switch-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+}
+
+.switch-hint {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.action-bar {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  justify-content: flex-start;
 }
 
 /* ==================== 按钮 ==================== */
@@ -657,181 +665,422 @@ const removeKeyword = (tag: string) => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  padding: 10px 22px;
-  border-radius: 12px;
+  gap: 6px;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: var(--radius-sm);
   border: 1px solid transparent;
-  font-size: 14px;
-  font-weight: 600;
+  font-size: 13px;
+  font-weight: 500;
   font-family: inherit;
-  color: #fff;
+  color: #FFFFFF;
   cursor: pointer;
   white-space: nowrap;
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: background-color 0.16s ease, border-color 0.16s ease, opacity 0.16s ease;
 }
+
 .btn-primary {
-  background: linear-gradient(135deg, #3b82f6 0%, #8b5cf6 100%);
-  box-shadow: 0 4px 20px rgba(59, 130, 246, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  background: var(--accent-primary);
 }
+
 .btn-primary:hover {
-  transform: translateY(-1px) scale(1.03);
-  box-shadow: 0 8px 30px rgba(99, 102, 241, 0.55), 0 0 26px rgba(139, 92, 246, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  background: var(--accent-primary-hover);
 }
-.btn-primary:active { transform: scale(0.98); }
-.btn-add { padding: 9px 18px; font-size: 13px; }
+
+/* ==================== 策略工具栏与分段 Tab ==================== */
+.strategy-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.segmented-track {
+  display: inline-grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px;
+  padding: 3px;
+  min-width: 280px;
+  max-width: 420px;
+  flex: 1;
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-default);
+}
+
+.segmented-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+  font-family: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.segmented-btn:hover {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.segmented-btn.active {
+  color: var(--text-primary);
+  background: var(--bg-active);
+  border-color: var(--border-default);
+  box-shadow: var(--specular-top);
+  font-weight: 600;
+}
+
+.segmented-btn.active svg {
+  color: var(--accent-primary);
+}
+
+.strategy-hint {
+  margin: 12px 0 16px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-tertiary);
+}
 
 /* ==================== 策略卡片网格 ==================== */
 .strategy-card {
-  @apply relative flex flex-col gap-3 rounded-2xl border border-white/10 bg-white/5 p-4 backdrop-blur-md transition-all duration-200;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding: 15px;
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-default);
+  box-shadow: var(--specular-top);
+  transition: border-color 0.16s ease, background-color 0.16s ease, opacity 0.16s ease;
 }
+
 .strategy-card:hover {
-  @apply -translate-y-0.5 border-electric/35 bg-white/[0.055] shadow-[0_14px_32px_-16px_rgba(59,130,246,0.35)];
+  border-color: var(--border-hover);
+  background: var(--bg-elevated);
 }
-.strategy-card.is-inactive { opacity: 0.5; }
-.strategy-card.is-inactive:hover { opacity: 0.8; }
+
+.strategy-card.is-inactive {
+  opacity: 0.5;
+}
+
+.strategy-card.is-inactive:hover {
+  opacity: 0.8;
+}
+
+.sc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sc-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sc-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 /* 编号徽章 */
 .sc-priority {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 32px;
-  height: 30px;
-  padding: 0 8px;
+  min-width: 28px;
+  height: 24px;
+  padding: 0 7px;
   flex-shrink: 0;
-  border-radius: 9px;
-  background: linear-gradient(135deg, rgba(59, 130, 246, 0.18), rgba(139, 92, 246, 0.18));
-  border: 1px solid rgba(59, 130, 246, 0.35);
-  color: #93c5fd;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  border-radius: var(--radius-xs);
+  background: var(--accent-primary-soft);
+  border: 1px solid var(--accent-primary-border);
+  color: #93B4FF;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.sc-chips-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.sc-divider {
+  height: 1px;
+  background: var(--border-subtle);
+}
+
+.sc-meta-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sc-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   font-size: 12px;
-  font-weight: 700;
-  box-shadow: 0 0 12px rgba(59, 130, 246, 0.2);
+}
+
+.sc-value {
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sc-sites {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 /* ==================== 数据药丸 ==================== */
 .sc-chip {
   display: inline-flex;
   align-items: center;
-  padding: 3px 10px;
-  border-radius: 999px;
+  padding: 2px 8px;
+  border-radius: var(--radius-xs);
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 500;
   white-space: nowrap;
-  line-height: 1.4;
+  line-height: 1.45;
+  border: 1px solid transparent;
 }
+
 .sc-chip-keyword {
-  background: rgba(59, 130, 246, 0.1);
-  color: #93c5fd;
-  border: 1px solid rgba(59, 130, 246, 0.25);
+  background: var(--accent-primary-soft);
+  color: #93B4FF;
+  border-color: var(--accent-primary-border);
 }
+
 .sc-chip-default {
-  background: rgba(100, 116, 139, 0.12);
-  color: #64748b;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-tertiary);
+  border-color: var(--border-subtle);
   font-style: italic;
 }
-/* 下载器 —— 霓虹绿 */
+
 .sc-chip-downloader {
-  background: rgba(16, 185, 129, 0.1);
-  color: #34d399;
-  border: 1px solid rgba(16, 185, 129, 0.3);
-  box-shadow: 0 0 10px rgba(16, 185, 129, 0.15);
+  background: var(--accent-green-soft);
+  color: #6EE7B7;
+  border-color: var(--accent-green-border);
 }
-/* 质量 —— 警示黄发光 */
+
 .sc-chip-quality {
-  background: rgba(250, 204, 21, 0.08);
-  color: #facc15;
-  border: 1px solid rgba(250, 204, 21, 0.3);
-  text-shadow: 0 0 8px rgba(250, 204, 21, 0.5);
-  box-shadow: 0 0 10px rgba(250, 204, 21, 0.12);
+  background: var(--accent-yellow-soft);
+  color: #FCD34D;
+  border-color: var(--accent-yellow-border);
 }
-/* 站点 —— 半透明药丸 */
+
 .sc-chip-site {
-  background: rgba(255, 255, 255, 0.05);
-  color: #cbd5e1;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  font-size: 10px;
-  padding: 2px 9px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-secondary);
+  border-color: var(--border-default);
+  font-size: 10.5px;
+  padding: 1px 7px;
 }
 
 .sc-label {
-  color: #64748b;
+  color: var(--text-tertiary);
   flex-shrink: 0;
-  font-size: 11px;
+  font-size: 11.5px;
   min-width: 52px;
 }
 
-/* ==================== 底部操作按钮（线框 · 默认降透明 · Hover 亮主题色并放大） ==================== */
+/* ==================== 底部操作按钮 ==================== */
+.sc-footer {
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.sc-actions {
+  display: flex;
+  gap: 4px;
+}
+
 .ac-btn {
-  @apply flex h-[30px] w-[30px] items-center justify-center rounded-lg border border-white/10 bg-transparent text-slate-500 opacity-50 transition-all duration-200;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-tertiary);
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
 }
+
 .ac-btn:hover:not(:disabled):not(.is-disabled) {
-  @apply scale-110 border-electric/40 bg-blue-500/10 text-blue-400 opacity-100 drop-shadow-[0_0_6px_rgba(59,130,246,0.5)];
+  border-color: var(--border-hover);
+  background: var(--bg-active);
+  color: var(--text-primary);
 }
-.ac-btn.is-disabled { @apply pointer-events-none opacity-25; }
-/* 删除 —— Hover 变红 + 红色光晕 */
+
+.ac-btn.is-disabled {
+  pointer-events: none;
+  opacity: 0.3;
+}
+
 .ac-btn-warn:hover:not(:disabled):not(.is-disabled) {
-  @apply scale-110 border-danger/40 bg-red-500/10 text-red-400 opacity-100 drop-shadow-[0_0_6px_rgba(239,68,68,0.5)];
+  border-color: var(--accent-red-border);
+  background: var(--accent-red-soft);
+  color: #FCA5A5;
+}
+
+/* ==================== 空状态 ==================== */
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 44px 16px;
+  text-align: center;
+  border: 1px dashed var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+}
+
+.empty-icon {
+  margin-bottom: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  color: var(--text-tertiary);
+}
+
+.empty-title {
+  margin-bottom: 4px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.empty-desc {
+  font-size: 12.5px;
+  color: var(--text-tertiary);
 }
 
 /* ==================== 弹窗内关键词输入 ==================== */
 .keyword-input {
-  border: 1px solid rgba(148, 163, 184, 0.2);
-  background: rgba(2, 6, 23, 0.4);
+  width: 100%;
+  border: 1px solid var(--border-default);
+  background: var(--bg-elevated);
   padding: 6px 8px;
-  border-radius: 12px;
-  min-height: 40px;
+  border-radius: var(--radius-sm);
+  min-height: 38px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
-  transition: border-color 0.2s;
+  gap: 5px;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
 }
+
 .keyword-input:focus-within {
-  border-color: #3b82f6;
-  box-shadow: 0 0 0 1px #3b82f6, 0 0 12px rgba(59, 130, 246, 0.25);
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 3px var(--accent-primary-soft);
 }
+
 .keyword-tag {
-  --el-tag-bg-color: rgba(59, 130, 246, 0.12);
-  --el-tag-border-color: transparent;
-  --el-tag-text-color: #93c5fd;
+  --el-tag-bg-color: var(--accent-primary-soft);
+  --el-tag-border-color: var(--accent-primary-border);
+  --el-tag-text-color: #93B4FF;
 }
+
 .tip {
-  font-size: 12px;
-  color: #64748b;
-  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+  margin-top: 5px;
   line-height: 1.5;
 }
 
 /* ==================== 拖拽排序动画 ==================== */
-.drag-handle { cursor: grab; user-select: none; }
-.drag-handle:active { cursor: grabbing; }
-:deep(.ghost-card) {
-  opacity: 0.25;
-  background: rgba(59, 130, 246, 0.12) !important;
-  border: 1px dashed #3b82f6 !important;
-  border-radius: 16px;
+.drag-handle {
+  cursor: grab;
+  user-select: none;
 }
+
+.drag-handle:active {
+  cursor: grabbing;
+}
+
+:deep(.ghost-card) {
+  opacity: 0.3;
+  background: var(--accent-primary-soft) !important;
+  border: 1px dashed var(--accent-primary-border) !important;
+  border-radius: var(--radius-md);
+}
+
 :deep(.drag-card) {
-  transform: scale(1.04) !important;
-  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.5), 0 0 20px rgba(59, 130, 246, 0.3) !important;
+  box-shadow: var(--shadow-md) !important;
   z-index: 1000 !important;
   cursor: grabbing !important;
-  background: rgba(255, 255, 255, 0.08) !important;
-  border-color: #3b82f6 !important;
+  background: var(--bg-elevated) !important;
+  border-color: var(--accent-primary-border) !important;
 }
-.drag-handle .el-switch { pointer-events: none; }
 
 /* ==================== 响应式 ==================== */
 @media (max-width: 768px) {
-  .card-head { @apply px-4 py-3.5; }
-  .card-body { @apply p-4; }
-  .btn-add { width: 100%; }
-  .tab-btn { font-size: 12px; padding: 10px 8px; }
+  .mp-container {
+    padding: 12px 12px 32px;
+  }
+
+  .card-head {
+    padding: 14px 16px;
+  }
+
+  .card-body {
+    padding: 16px;
+  }
+
+  .segmented-track {
+    min-width: 0;
+    max-width: none;
+    width: 100%;
+  }
+
+  .btn-add {
+    width: 100%;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .tab-pill, .strategy-card, .btn, .ac-btn, .el-input__wrapper {
+  .strategy-card,
+  .btn,
+  .ac-btn,
+  .segmented-btn {
     transition: none !important;
   }
 }

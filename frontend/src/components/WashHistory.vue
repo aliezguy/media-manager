@@ -116,215 +116,561 @@ onMounted(() => {
 </script>
 
 <template>
-  <!-- ==================== 固定高度容器：内部列表滚动，分页器固定在底部 ==================== -->
-  <div class="records-root mx-auto flex h-[calc(100vh-120px)] w-full max-w-[1100px] flex-col overflow-hidden px-5 pt-3.5">
-    <!-- ==================== 头部 ==================== -->
-    <header class="flex flex-shrink-0 flex-wrap items-center justify-between gap-3.5 pb-3.5">
-      <div class="flex min-w-0 items-center gap-3.5">
-        <div
-          class="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl border border-electric/30 bg-gradient-to-br from-electric/20 to-electric/5 text-blue-400 shadow-[0_0_18px_rgba(59,130,246,0.22),inset_0_0_10px_rgba(59,130,246,0.08)]"
-        >
-          <History :size="20" />
+  <div class="wash-history-page">
+    <!-- ==================== 统一吸顶页头 ==================== -->
+    <header class="cinema-header">
+      <div class="cinema-header-title-group">
+        <div class="cinema-header-title-row">
+          <div class="header-icon-well" aria-hidden="true">
+            <History :size="17" />
+          </div>
+          <h2 class="cinema-title">订阅任务历史</h2>
+          <span class="cinema-pill cinema-nums">共 {{ total }} 条</span>
         </div>
-        <div class="min-w-0">
-          <h2 class="text-base font-bold tracking-wide text-white">订阅任务历史</h2>
-          <p class="mt-0.5 text-xs text-slate-500">共 {{ total }} 条执行记录</p>
-        </div>
+        <p class="cinema-subtitle">完结洗版与新增订阅配置的执行记录及参数明细</p>
       </div>
-      <div class="flex items-center gap-2.5">
+
+      <div class="cinema-header-actions">
         <button
           type="button"
-          class="flex h-9 w-9 items-center justify-center rounded-[10px] border border-white/10 bg-white/5 text-slate-400 transition-all duration-200 hover:border-electric/40 hover:bg-electric/10 hover:text-blue-400 hover:shadow-[0_0_14px_rgba(59,130,246,0.25)]"
+          class="cinema-icon-btn"
+          :disabled="loading"
+          title="刷新历史记录"
+          aria-label="刷新历史记录"
           @click="fetchHistory"
-          title="刷新"
         >
-          <RefreshCw :size="16" :class="{ spin: loading }" />
+          <RefreshCw :size="15" :class="{ spin: loading }" />
         </button>
         <button
           type="button"
-          class="inline-flex items-center gap-1.5 rounded-[10px] border border-danger/40 bg-danger/10 px-4 py-2 text-[13px] font-semibold text-red-400 transition-all duration-200 hover:bg-danger/20 hover:text-red-300 hover:border-danger/60 hover:shadow-[0_0_18px_rgba(239,68,68,0.35)]"
+          class="cinema-btn cinema-btn--danger"
+          :disabled="loading || !total"
           @click="clearHistory"
         >
-          <Trash2 :size="15" />清空
+          <Trash2 :size="14" />
+          <span>清空</span>
         </button>
       </div>
     </header>
 
-    <!-- ==================== 主视窗（独立 overflow-y-auto，内部滚动） ==================== -->
-    <div class="records-body min-h-0 flex-1 overflow-y-auto overflow-x-hidden pr-1" v-loading="loading">
-      <!-- 空状态：居中呼吸灯 -->
-      <div v-if="!loading && !total" class="flex h-full min-h-[320px] flex-col items-center justify-center gap-1.5 text-center">
-        <div class="empty-breathe mb-2.5 flex text-slate-500 drop-shadow-[0_0_24px_rgba(59,130,246,0.3)]">
-          <History :size="64" />
+    <!-- ==================== 自然滚动内容区 ==================== -->
+    <div class="wash-content" v-loading="loading">
+      <!-- 空状态 -->
+      <div v-if="!loading && !total" class="cinema-panel empty-state">
+        <div class="empty-icon-well">
+          <History :size="28" />
         </div>
-        <p class="text-[15px] font-semibold text-slate-400">暂无记录</p>
-        <p class="text-[13px] text-slate-600">还没有任何订阅任务历史</p>
+        <p class="empty-title">暂无执行记录</p>
+        <p class="empty-desc">触发完结洗版或新增订阅配置后，执行日志将显示在此处</p>
       </div>
 
-      <!-- 日志列表（极浅斑马纹） -->
-      <div v-else class="flex flex-col gap-0.5 pb-1">
-        <div
+      <!-- 历史日志卡片列表 -->
+      <div v-else class="history-list">
+        <article
           v-for="row in pagedData"
           :key="row.id"
-          class="flex items-stretch rounded-xl border border-transparent transition-all duration-200 even:bg-white/[0.02] hover:border-electric/20 hover:bg-white/5"
-          :class="{ 'row-fail': row.status !== 'success' }"
+          class="cinema-card history-card"
+          :class="{ 'is-failed': row.status !== 'success' }"
         >
-          <!-- 左侧状态发光条 -->
           <div
-            class="my-2 w-[3px] flex-shrink-0 self-stretch rounded-r"
-            :class="row.status === 'success'
-              ? 'bg-neon shadow-[0_0_8px_rgba(52,211,153,0.6)]'
-              : 'bg-danger shadow-[0_0_8px_rgba(248,113,113,0.6)]'"
+            class="status-rail"
+            :class="row.status === 'success' ? 'is-success' : 'is-danger'"
+            aria-hidden="true"
           ></div>
 
-          <div class="flex min-w-0 flex-1 flex-col gap-1.5 px-3.5 py-3">
-            <!-- 标题行 -->
-            <div class="flex flex-wrap items-start justify-between gap-3">
-              <div class="flex min-w-0 flex-wrap items-baseline gap-2">
-                <span class="text-[14px] font-semibold text-slate-100">{{ row.name }}</span>
-                <span class="text-xs font-semibold text-slate-400">S{{ row.season }}</span>
-                <span class="font-hud text-[11px] text-slate-600">TMDB {{ row.tmdb_id }}</span>
+          <div class="history-card-body">
+            <!-- 标题与状态行 -->
+            <div class="history-top-row">
+              <div class="history-meta-main">
+                <h3 class="history-name">{{ row.name }}</h3>
+                <span v-if="row.season != null" class="season-badge cinema-mono">
+                  S{{ row.season }}
+                </span>
+                <span v-if="row.tmdb_id" class="tmdb-id cinema-mono">
+                  TMDB {{ row.tmdb_id }}
+                </span>
               </div>
-              <div class="flex flex-shrink-0 gap-1.5">
+
+              <div class="history-badges">
                 <span
-                  class="inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-semibold"
-                  :class="row.status === 'success'
-                    ? 'border-neon/25 bg-neon/10 text-neon'
-                    : 'border-danger/25 bg-danger/10 text-danger'"
+                  class="cinema-pill"
+                  :class="row.status === 'success' ? 'cinema-pill--success' : 'cinema-pill--danger'"
                 >
-                  <span class="h-1.5 w-1.5 rounded-full bg-current shadow-[0_0_6px_currentColor]"></span>
+                  <span class="status-dot" aria-hidden="true"></span>
                   {{ row.status === 'success' ? '成功' : '失败' }}
                 </span>
                 <span
-                  class="whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-semibold"
+                  class="cinema-pill"
                   :class="row.wash_type === 'complete'
-                    ? 'border-warn/25 bg-warn/10 text-warn'
+                    ? 'cinema-pill--warning'
                     : row.wash_type === 'new_sub'
-                      ? 'border-electric/25 bg-electric/10 text-electric'
-                      : 'border-slate-500/20 bg-slate-500/10 text-slate-400'"
+                      ? 'cinema-pill--primary'
+                      : ''"
                 >
                   {{ row.wash_type === 'complete' ? '完结洗版' : row.wash_type === 'new_sub' ? '新增配置' : '未知' }}
                 </span>
               </div>
             </div>
 
-            <!-- 时间 -->
-            <div class="flex items-center gap-1.5 text-xs text-slate-600">
+            <!-- 时间戳 -->
+            <div class="history-time cinema-mono">
               <Clock :size="12" />
               <span>{{ formatDate(row.created_at) }}</span>
             </div>
 
             <!-- 执行参数 -->
-            <div v-if="row.wash_params" class="flex flex-wrap gap-1">
-              <span v-if="row.wash_params.scheme" class="p-chip p-scheme">策略: {{ row.wash_params.scheme }}</span>
-              <span v-if="row.wash_params.filter_groups" class="p-chip p-filter">规则: {{ row.wash_params.filter_groups?.join(',') }}</span>
-              <span v-if="row.wash_params.downloader" class="p-chip p-downloader">下载器: {{ row.wash_params.downloader }}</span>
-              <span v-if="row.wash_params.quality" class="p-chip p-quality">画质: {{ row.wash_params.quality }}</span>
-              <span v-if="row.wash_params.sites?.length" class="p-chip p-sites">站点: {{ formatSiteNames(row.wash_params.sites) }}</span>
+            <div
+              v-if="
+                row.wash_params && (
+                  row.wash_params.scheme ||
+                  row.wash_params.filter_groups?.length ||
+                  row.wash_params.downloader ||
+                  row.wash_params.quality ||
+                  row.wash_params.sites?.length
+                )
+              "
+              class="param-chips"
+            >
+              <span v-if="row.wash_params.scheme" class="p-chip p-scheme">
+                <span class="p-key">策略</span>{{ row.wash_params.scheme }}
+              </span>
+              <span v-if="row.wash_params.filter_groups?.length" class="p-chip p-filter">
+                <span class="p-key">规则</span>{{ row.wash_params.filter_groups.join(', ') }}
+              </span>
+              <span v-if="row.wash_params.downloader" class="p-chip p-downloader">
+                <span class="p-key">下载器</span>{{ row.wash_params.downloader }}
+              </span>
+              <span v-if="row.wash_params.quality" class="p-chip p-quality">
+                <span class="p-key">画质</span>{{ row.wash_params.quality }}
+              </span>
+              <span v-if="row.wash_params.sites?.length" class="p-chip p-sites">
+                <span class="p-key">站点</span>{{ formatSiteNames(row.wash_params.sites) }}
+              </span>
             </div>
 
-            <!-- 消息 -->
+            <!-- 执行消息 -->
             <div
               v-if="row.message"
-              class="break-all text-xs leading-relaxed"
-              :class="row.status !== 'success' ? 'text-red-400' : 'text-slate-400'"
+              class="history-message"
+              :class="{ 'is-error': row.status !== 'success' }"
             >
               {{ row.message }}
             </div>
           </div>
-        </div>
+        </article>
       </div>
-    </div>
 
-    <!-- ==================== 底部固定分页器（不随列表滚动） ==================== -->
-    <footer class="flex flex-shrink-0 flex-wrap items-center justify-between gap-3 border-t border-white/5 px-1 pb-3.5 pt-3">
-      <span class="font-hud text-xs text-slate-600">共 {{ total }} 条</span>
-      <div class="flex items-center gap-1.5">
-        <button
-          type="button"
-          class="pager-btn flex h-[30px] min-w-[30px] items-center justify-center rounded-lg border border-white/10 bg-white/5 px-2 text-[13px] font-semibold text-slate-400 transition-all duration-200 hover:border-electric/40 hover:bg-electric/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
-          :disabled="page <= 1"
-          @click="page--"
-          title="上一页"
-        >
-          <ChevronLeft :size="16" />
-        </button>
-        <template v-for="(p, i) in pageNumbers" :key="p">
-          <span v-if="i > 0 && p - pageNumbers[i - 1] > 1" class="px-1 text-slate-600">…</span>
+      <!-- ==================== 底部分页条 ==================== -->
+      <footer v-if="total > 0" class="history-footer">
+        <span class="footer-summary cinema-nums">
+          共 {{ total }} 条 · 第 {{ page }} / {{ totalPages }} 页
+        </span>
+
+        <nav class="pager-group" aria-label="历史记录分页">
           <button
             type="button"
-            class="pager-btn flex h-[30px] min-w-[30px] items-center justify-center rounded-lg border px-2 text-[13px] font-semibold transition-all duration-200 disabled:cursor-not-allowed disabled:opacity-35"
-            :class="p === page
-              ? 'border-transparent bg-electric text-white shadow-[0_0_14px_rgba(59,130,246,0.45)]'
-              : 'border-white/10 bg-white/5 text-slate-400 hover:border-electric/40 hover:bg-electric/10 hover:text-white'"
-            @click="page = p"
-          >{{ p }}</button>
-        </template>
-        <button
-          type="button"
-          class="pager-btn flex h-[30px] min-w-[30px] items-center justify-center rounded-lg border border-white/10 bg-white/5 px-2 text-[13px] font-semibold text-slate-400 transition-all duration-200 hover:border-electric/40 hover:bg-electric/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
-          :disabled="page >= totalPages"
-          @click="page++"
-          title="下一页"
-        >
-          <ChevronRight :size="16" />
-        </button>
-      </div>
-    </footer>
+            class="pager-btn"
+            :disabled="page <= 1"
+            title="上一页"
+            aria-label="上一页"
+            @click="page--"
+          >
+            <ChevronLeft :size="15" />
+          </button>
+
+          <template v-for="(p, i) in pageNumbers" :key="p">
+            <span v-if="i > 0 && p - pageNumbers[i - 1] > 1" class="pager-ellipsis">…</span>
+            <button
+              type="button"
+              class="pager-btn cinema-nums"
+              :class="{ 'is-active': p === page }"
+              @click="page = p"
+            >
+              {{ p }}
+            </button>
+          </template>
+
+          <button
+            type="button"
+            class="pager-btn"
+            :disabled="page >= totalPages"
+            title="下一页"
+            aria-label="下一页"
+            @click="page++"
+          >
+            <ChevronRight :size="15" />
+          </button>
+        </nav>
+      </footer>
+    </div>
   </div>
 </template>
 
 <style scoped>
-/* ==================== 主视窗极细自定义滚动条（4px 半透明白） ==================== */
-.records-body::-webkit-scrollbar { width: 4px; }
-.records-body::-webkit-scrollbar-track { background: transparent; }
-.records-body::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.2);
-  border-radius: 2px;
-}
-.records-body::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.4); }
-
-/* ==================== 空状态呼吸灯（缓慢 Pulse） ==================== */
-.empty-breathe {
-  animation: breathe 2.6s ease-in-out infinite;
-}
-@keyframes breathe {
-  0%, 100% { opacity: 0.35; transform: scale(1); }
-  50% { opacity: 0.9; transform: scale(1.05); }
+.wash-history-page {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-canvas);
 }
 
-/* ==================== 参数标签药丸 ==================== */
-.p-chip {
-  display: inline-block;
-  padding: 2px 9px;
-  border-radius: 999px;
-  font-size: 11px;
+.header-icon-well {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  color: var(--accent-primary);
+  flex-shrink: 0;
+}
+
+/* ==================== 内容容器 ==================== */
+.wash-content {
+  width: 100%;
+  max-width: 1160px;
+  margin: 0 auto;
+  padding: 20px 24px 36px;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.wash-content :deep(.el-loading-mask) {
+  background-color: rgba(10, 11, 14, 0.58);
+  backdrop-filter: blur(2px);
+}
+
+/* ==================== 空状态 ==================== */
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 320px;
+  padding: 40px 20px;
+  text-align: center;
+}
+
+.empty-icon-well {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  color: var(--text-tertiary);
+  margin-bottom: 14px;
+}
+
+.empty-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin-bottom: 4px;
+}
+
+.empty-desc {
+  font-size: 13px;
+  color: var(--text-tertiary);
+}
+
+/* ==================== 日志卡片列表 ==================== */
+.history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.history-card {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  overflow: hidden;
+}
+
+.history-card.is-failed {
+  border-color: rgba(248, 113, 113, 0.2);
+}
+
+.history-card.is-failed:hover {
+  border-color: rgba(248, 113, 113, 0.34);
+}
+
+.status-rail {
+  width: 3px;
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+
+.status-rail.is-success {
+  background: var(--accent-green);
+}
+
+.status-rail.is-danger {
+  background: var(--accent-red);
+}
+
+.history-card-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+}
+
+.history-top-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.history-meta-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.history-name {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  letter-spacing: -0.01em;
+  line-height: 1.35;
+}
+
+.season-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--radius-xs);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  font-size: 11.5px;
   font-weight: 500;
-  white-space: nowrap;
-  border: 1px solid;
+  color: var(--text-secondary);
 }
-.p-scheme { background: rgba(250, 204, 21, 0.07); color: #facc15; border-color: rgba(250, 204, 21, 0.25); text-shadow: 0 0 8px rgba(250, 204, 21, 0.35); }
-.p-filter { background: rgba(148, 163, 184, 0.08); color: #cbd5e1; border-color: rgba(148, 163, 184, 0.2); }
-.p-downloader { background: rgba(16, 185, 129, 0.08); color: #34d399; border-color: rgba(16, 185, 129, 0.25); }
-.p-quality { background: rgba(248, 113, 113, 0.07); color: #fb7185; border-color: rgba(248, 113, 113, 0.25); }
-.p-sites { background: rgba(139, 92, 246, 0.08); color: #a78bfa; border-color: rgba(139, 92, 246, 0.25); }
+
+.tmdb-id {
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+
+.history-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: currentColor;
+}
+
+/* ==================== 时间戳 ==================== */
+.history-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+/* ==================== 执行参数标签 ==================== */
+.param-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.p-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: var(--radius-xs);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: nowrap;
+  border: 1px solid var(--border-default);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+}
+
+.p-key {
+  opacity: 0.68;
+  font-weight: 400;
+}
+
+.p-scheme {
+  background: var(--accent-yellow-soft);
+  border-color: var(--accent-yellow-border);
+  color: #FCD34D;
+}
+
+.p-filter {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: var(--border-default);
+  color: var(--text-secondary);
+}
+
+.p-downloader {
+  background: var(--accent-green-soft);
+  border-color: var(--accent-green-border);
+  color: #6EE7B7;
+}
+
+.p-quality {
+  background: var(--accent-red-soft);
+  border-color: var(--accent-red-border);
+  color: #FCA5A5;
+}
+
+.p-sites {
+  background: var(--accent-purple-soft);
+  border-color: var(--accent-purple-border);
+  color: #C4B5FD;
+}
+
+/* ==================== 执行消息 ==================== */
+.history-message {
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+  word-break: break-word;
+  padding-top: 4px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.history-message.is-error {
+  color: #FCA5A5;
+  background: rgba(248, 113, 113, 0.07);
+  border: 1px solid var(--accent-red-border);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+}
+
+/* ==================== 分页条 ==================== */
+.history-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 16px;
+  margin-top: 4px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.footer-summary {
+  font-size: 12.5px;
+  color: var(--text-tertiary);
+}
+
+.pager-group {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.pager-ellipsis {
+  padding: 0 4px;
+  font-size: 12px;
+  color: var(--text-faint);
+}
+
+.pager-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-default);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.pager-btn:hover:not(:disabled):not(.is-active) {
+  background: var(--bg-active);
+  border-color: var(--border-hover);
+  color: var(--text-primary);
+}
+
+.pager-btn.is-active {
+  background: var(--accent-primary-soft);
+  border-color: var(--accent-primary-border);
+  color: #93B4FF;
+  font-weight: 600;
+}
+
+.pager-btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
 
 /* ==================== 动画 & 响应式 ==================== */
-@keyframes spin { to { transform: rotate(360deg); } }
-.spin { animation: spin 1s linear infinite; }
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.spin {
+  animation: spin 1s linear infinite;
+}
 
 @media (max-width: 768px) {
-  .records-root {
-    height: calc(100dvh - 112px);
-    padding: 0 12px;
+  .wash-content {
+    padding: 14px 14px 28px;
+  }
+
+  .history-card-body {
+    padding: 12px 13px;
+  }
+
+  .history-footer {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .pager-group {
+    justify-content: center;
+    flex-wrap: wrap;
+  }
+
+  .footer-summary {
+    text-align: center;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .empty-breathe, .spin, .record-row, .btn-icon, .btn-danger, .pager-btn {
+  .spin,
+  .cinema-card,
+  .pager-btn {
     animation: none !important;
     transition: none !important;
   }
-  .empty-breathe { opacity: 0.9; }
 }
 </style>

@@ -1,0 +1,249 @@
+/* ==================== Obsidian Cinema — Reusable UI Primitives ==================== */
+
+/* 等宽数据数字对齐 */
+.cinema-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.cinema-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 统一吸顶页头 */
+.cinema-header {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  min-height: 60px;
+  padding: 12px 24px;
+  background: var(--bg-overlay);
+  backdrop-filter: blur(14px) saturate(130%);
+  -webkit-backdrop-filter: blur(14px) saturate(130%);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.cinema-header-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.cinema-header-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.cinema-title {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+}
+
+.cinema-subtitle {
+  font-size: 12.5px;
+  color: var(--text-tertiary);
+  line-height: 1.4;
+}
+
+.cinema-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* 黑曜石面板与卡片（顶部 1px 微高光签名细节） */
+.cinema-panel {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+
+.cinema-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  transition: border-color 0.18s ease, background-color 0.18s ease, transform 0.18s ease;
+}
+
+.cinema-card:hover {
+  border-color: var(--border-hover);
+  background: #161A23;
+}
+
+/* 顶部数据指标卡 */
+.cinema-stat {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  padding: 16px 18px;
+  transition: border-color 0.18s ease, background-color 0.18s ease;
+}
+
+.cinema-stat:hover {
+  border-color: var(--border-hover);
+}
+
+/* 统一工具/筛选条 */
+.cinema-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+
+/* 语义状态胶囊 */
+.cinema-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: var(--radius-xs);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: nowrap;
+  border: 1px solid var(--border-default);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-secondary);
+}
+
+.cinema-pill--primary {
+  background: var(--accent-primary-soft);
+  border-color: var(--accent-primary-border);
+  color: #93B4FF;
+}
+
+.cinema-pill--success {
+  background: var(--accent-green-soft);
+  border-color: var(--accent-green-border);
+  color: #6EE7B7;
+}
+
+.cinema-pill--warning {
+  background: var(--accent-yellow-soft);
+  border-color: var(--accent-yellow-border);
+  color: #FCD34D;
+}
+
+.cinema-pill--danger {
+  background: var(--accent-red-soft);
+  border-color: var(--accent-red-border);
+  color: #FCA5A5;
+}
+
+.cinema-pill--purple {
+  background: var(--accent-purple-soft);
+  border-color: var(--accent-purple-border);
+  color: #C4B5FD;
+}
+
+/* 统一按钮 */
+.cinema-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 13px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, opacity 0.16s ease;
+  white-space: nowrap;
+}
+
+.cinema-btn:hover:not(:disabled) {
+  background: var(--bg-active);
+  border-color: var(--border-hover);
+  color: #FFFFFF;
+}
+
+.cinema-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.cinema-btn--primary {
+  background: var(--accent-primary);
+  border-color: transparent;
+  color: #FFFFFF;
+}
+
+.cinema-btn--primary:hover:not(:disabled) {
+  background: var(--accent-primary-hover);
+  border-color: transparent;
+  color: #FFFFFF;
+}
+
+.cinema-btn--danger {
+  background: var(--accent-red-soft);
+  border-color: var(--accent-red-border);
+  color: #FCA5A5;
+}
+
+.cinema-btn--danger:hover:not(:disabled) {
+  background: #EF4444;
+  border-color: #EF4444;
+  color: #FFFFFF;
+}
+
+.cinema-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+  flex-shrink: 0;
+}
+
+.cinema-icon-btn:hover:not(:disabled) {
+  background: var(--bg-active);
+  border-color: var(--border-hover);
+  color: var(--text-primary);
+}
+
+.cinema-icon-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+@media (max-width: 768px) {
+  .cinema-header {
+    padding: 10px 14px;
+    min-height: 52px;
+  }
+
+  .cinema-title {
+    font-size: 16px;
+  }
+}

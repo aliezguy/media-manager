@@ -130,31 +130,23 @@ const currentTaskId = ref<number | null>(null)
 const skippedIncompleteSeasons = ref<SeasonInfo[]>([])
 const forceMovingSeason = ref<number | null>(null)  // 正在执行强制移动的 season number
 
-// ==================== 状态色 → Tailwind 令牌映射 ====================
+// ==================== 状态色 → Obsidian Cinema 令牌映射 ====================
 const cardTones = {
   blue: {
-    bar: 'bg-electric shadow-[0_0_12px_rgba(59,130,246,0.6)]',
-    num: 'text-electric [text-shadow:0_0_18px_rgba(59,130,246,0.30)]',
-    icon: 'text-electric',
-    glow: 'hover:border-electric/40 hover:shadow-[0_0_18px_rgba(59,130,246,0.18)]',
+    chip: 'stat-chip--primary',
+    num: 'stat-value--neutral',
   },
   green: {
-    bar: 'bg-neon shadow-[0_0_12px_rgba(16,185,129,0.6)]',
-    num: 'text-neon [text-shadow:0_0_18px_rgba(16,185,129,0.30)]',
-    icon: 'text-neon',
-    glow: 'hover:border-neon/40 hover:shadow-[0_0_18px_rgba(16,185,129,0.18)]',
+    chip: 'stat-chip--success',
+    num: 'stat-value--success',
   },
   yellow: {
-    bar: 'bg-warn shadow-[0_0_12px_rgba(245,158,11,0.6)]',
-    num: 'text-warn [text-shadow:0_0_18px_rgba(245,158,11,0.30)]',
-    icon: 'text-warn',
-    glow: 'hover:border-warn/40 hover:shadow-[0_0_18px_rgba(245,158,11,0.18)]',
+    chip: 'stat-chip--warning',
+    num: 'stat-value--warning',
   },
   red: {
-    bar: 'bg-danger shadow-[0_0_12px_rgba(239,68,68,0.6)]',
-    num: 'text-danger [text-shadow:0_0_18px_rgba(239,68,68,0.30)]',
-    icon: 'text-danger',
-    glow: 'hover:border-danger/40 hover:shadow-[0_0_18px_rgba(239,68,68,0.18)]',
+    chip: 'stat-chip--danger',
+    num: 'stat-value--danger',
   },
 }
 
@@ -325,7 +317,7 @@ const handleForceMove = async (seasonInfo: SeasonInfo) => {
   }
 }
 
-// ==================== 状态药丸（Tailwind 令牌） ====================
+// ==================== 状态药丸（Obsidian Cinema 令牌） ====================
 const getStatusLabel = (status: string) => {
   const map: Record<string, string> = {
     INIT: '初始化',
@@ -338,27 +330,27 @@ const getStatusLabel = (status: string) => {
 
 const getStatusClass = (status: string) => {
   const map: Record<string, string> = {
-    INIT: 'bg-electric/10 text-electric border-electric/25 shadow-[0_0_10px_rgba(59,130,246,0.12)]',
-    COMPLETED: 'bg-neon/10 text-neon border-neon/25 shadow-[0_0_10px_rgba(16,185,129,0.12)]',
-    WAITING_FOR_DELETE_WEBHOOK: 'bg-warn/10 text-warn border-warn/25 shadow-[0_0_10px_rgba(245,158,11,0.12)]',
-    FAILED: 'bg-danger/10 text-danger border-danger/25 shadow-[0_0_10px_rgba(239,68,68,0.12)]',
+    INIT: 'cinema-pill cinema-pill--primary',
+    COMPLETED: 'cinema-pill cinema-pill--success',
+    WAITING_FOR_DELETE_WEBHOOK: 'cinema-pill cinema-pill--warning',
+    FAILED: 'cinema-pill cinema-pill--danger',
   }
-  return map[status] || 'bg-slate-500/10 text-slate-400 border-slate-500/25'
+  return map[status] || 'cinema-pill'
 }
 
 // ==================== 时间线节点配置 ====================
 const getTimelineConfig = (actionType: string) => {
   const configs: Record<string, TimelineConfig> = {
-    DELETE_TORRENT:  { color: '#ef4444', label: '删除种子' },
-    DELETE_MEDIA:    { color: '#f97316', label: '清理媒体库' },
-    DELETE_ORGANIZED:{ color: '#f97316', label: '清理已完结' },
-    MOVE_FOLDER:     { color: '#3b82f6', label: '移入媒体库' },
-    SKIP_FOLDER:     { color: '#64748b', label: '跳过目录' },
-    KEEP_MEDIA:      { color: '#10b981', label: '保留媒体库' },
-    KEEP_ORGANIZED:  { color: '#14b8a6', label: '保留已完结' },
-    KEEP_TORRENT:    { color: '#eab308', label: '保留种子' },
+    DELETE_TORRENT:  { color: '#F87171', label: '删除种子' },
+    DELETE_MEDIA:    { color: '#FB923C', label: '清理媒体库' },
+    DELETE_ORGANIZED:{ color: '#FB923C', label: '清理已完结' },
+    MOVE_FOLDER:     { color: '#5E8BFF', label: '移入媒体库' },
+    SKIP_FOLDER:     { color: '#9CA3AF', label: '跳过目录' },
+    KEEP_MEDIA:      { color: '#34D399', label: '保留媒体库' },
+    KEEP_ORGANIZED:  { color: '#2DD4BF', label: '保留已完结' },
+    KEEP_TORRENT:    { color: '#FBBF24', label: '保留种子' },
   }
-  return configs[actionType] || { color: '#94a3b8', label: actionType }
+  return configs[actionType] || { color: '#9CA3AF', label: actionType }
 }
 
 const getTimelineIcon = (actionType: string) => {
@@ -375,7 +367,7 @@ const getTimelineIcon = (actionType: string) => {
   return icons[actionType] || Document
 }
 
-// hex (#3b82f6) → rgba(59,130,246,a)
+// hex (#5E8BFF) → rgba(94,139,255,a)
 const hexToRgba = (hex: string, alpha: number) => {
   const h = hex.replace('#', '')
   const full = h.length === 3 ? h.split('').map(c => c + c).join('') : h
@@ -383,17 +375,17 @@ const hexToRgba = (hex: string, alpha: number) => {
   return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${alpha})`
 }
 
-// 预计算时间线节点的全部发光变量
+// 预计算时间线节点的语义色变量
 const logCfg = (log: TaskLog) => {
   const cfg = getTimelineConfig(log.action_type)
   const color = cfg.color
   return {
     ...cfg,
     icon: getTimelineIcon(log.action_type),
-    bg: hexToRgba(color, 0.10),
-    ring: hexToRgba(color, 0.16),
-    glow: hexToRgba(color, 0.50),
-    badgeBorder: hexToRgba(color, 0.30),
+    bg: hexToRgba(color, 0.12),
+    ring: hexToRgba(color, 0.18),
+    glow: hexToRgba(color, 0.25),
+    badgeBorder: hexToRgba(color, 0.26),
   }
 }
 
@@ -449,274 +441,276 @@ const handleSizeChange = (size: number) => {
 </script>
 
 <template>
-  <div class="mx-auto max-w-[1200px] p-5">
-    <!-- ==================== 顶部标题栏 + 实时监控指示 ==================== -->
-    <div class="mb-5 flex items-center justify-between gap-3">
-      <div class="flex items-center gap-2.5">
-        <span class="flex h-[34px] w-[34px] items-center justify-center rounded-[10px] border border-electric/25 bg-electric/10 text-electric shadow-[0_0_14px_rgba(59,130,246,0.25)]">
-          <el-icon :size="18"><DataAnalysis /></el-icon>
-        </span>
-        <div>
-          <h1 class="text-xl font-bold tracking-wide text-white">自动化大盘</h1>
-          <p class="font-hud mt-0.5 text-[10px] uppercase tracking-[0.14em] text-slate-500">Automation · Operations Timeline</p>
+  <div class="dashboard-page">
+    <!-- ==================== 统一吸顶页头 ==================== -->
+    <header class="cinema-header">
+      <div class="cinema-header-title-group">
+        <div class="cinema-header-title-row">
+          <h1 class="cinema-title">自动化大盘</h1>
+          <span class="cinema-pill cinema-pill--success live-pill">
+            <span class="live-dot" aria-hidden="true"></span>
+            <span>Live</span>
+          </span>
         </div>
+        <p class="cinema-subtitle">洗版自动化任务状态与操作时间线</p>
       </div>
 
-      <div class="flex items-center gap-2.5">
-        <!-- 雷达式实时监控指示灯 -->
-        <div class="flex items-center gap-1.5 rounded-full border border-neon/25 bg-neon/10 px-2.5 py-1">
-          <span class="relative flex h-2 w-2">
-            <span class="absolute inline-flex h-full w-full animate-ping rounded-full bg-neon opacity-60"></span>
-            <span class="relative inline-flex h-2 w-2 rounded-full bg-neon shadow-[0_0_8px_rgba(52,211,153,0.9)]"></span>
-          </span>
-          <span class="font-hud text-[10px] font-bold uppercase tracking-[0.1em] text-neon">Live</span>
-        </div>
+      <div class="cinema-header-actions">
         <button
           type="button"
-          class="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-4 py-2 text-[13px] font-medium text-slate-400 backdrop-blur-md transition-all duration-200 hover:border-electric/50 hover:bg-electric/10 hover:text-electric hover:shadow-[0_0_14px_rgba(59,130,246,0.3)]"
+          class="cinema-btn"
+          :disabled="statsLoading || tableLoading"
           @click="() => { loadStats(); loadTasks(); }"
         >
           <el-icon :size="14"><RefreshLeft /></el-icon>
           <span>刷新</span>
         </button>
       </div>
-    </div>
+    </header>
 
-    <!-- ==================== 统计卡片（状态色发光） ==================== -->
-    <div class="mb-5 grid grid-cols-2 gap-4 lg:grid-cols-4">
-      <div
-        v-for="card in statCards"
-        :key="card.label"
-        class="relative overflow-hidden rounded-xl border border-white/10 bg-white/5 p-5 backdrop-blur-md transition-all duration-200"
-        :class="card.tone.glow"
-      >
-        <!-- 左侧状态色发光指示条 -->
-        <span class="absolute bottom-0 left-0 top-0 w-[3px]" :class="card.tone.bar"></span>
-        <!-- 低透明度背景 Icon -->
-        <el-icon
-          :size="92"
-          class="pointer-events-none absolute -bottom-3 -right-2 -rotate-6 opacity-[0.07]"
-          :class="card.tone.icon"
+    <div class="dashboard-body">
+      <!-- ==================== 顶部 KPI 指标卡 ==================== -->
+      <section class="stats-grid" aria-label="任务统计">
+        <div
+          v-for="card in statCards"
+          :key="card.label"
+          class="cinema-stat stat-card"
         >
-          <component :is="card.icon" />
-        </el-icon>
-        <div class="relative">
-          <div class="font-hud text-[34px] font-extrabold leading-none tracking-wide" :class="card.tone.num">
+          <div class="stat-top">
+            <span class="stat-label">{{ card.label }}</span>
+            <span class="stat-chip" :class="card.tone.chip" aria-hidden="true">
+              <el-icon :size="15">
+                <component :is="card.icon" />
+              </el-icon>
+            </span>
+          </div>
+          <div class="stat-value cinema-nums" :class="card.tone.num">
             {{ statsLoading ? '--' : card.value }}
           </div>
-          <div class="mt-2.5 text-[11px] font-medium uppercase tracking-[0.08em] text-slate-500">{{ card.label }}</div>
         </div>
-      </div>
-    </div>
+      </section>
 
-    <!-- ==================== 筛选 & 数据列表 ==================== -->
-    <div class="overflow-hidden rounded-2xl border border-white/10 bg-white/5 backdrop-blur-md">
-      <div class="flex flex-col items-start justify-between gap-3 border-b border-white/5 px-4 py-3.5 sm:flex-row sm:items-center">
-        <div class="flex items-center gap-2.5">
-          <el-select
-            v-model="statusFilter"
-            placeholder="筛选状态"
-            size="default"
-            style="width: 220px"
-            multiple
-            collapse-tags
-            collapse-tags-tooltip
-            clearable
-          >
-            <el-option
-              v-for="opt in statusOptions"
-              :key="opt.value"
-              :label="opt.label"
-              :value="opt.value"
-            />
-          </el-select>
-        </div>
-        <div class="flex items-center gap-3">
-          <button
-            v-if="selectedRows.length > 0"
-            type="button"
-            class="inline-flex items-center gap-1.5 rounded-full border border-danger/30 bg-danger/10 px-4 py-2 text-[13px] font-semibold text-danger transition-all duration-200 hover:bg-danger hover:text-white hover:shadow-[0_0_14px_rgba(239,68,68,0.4)]"
-            @click="handleBatchDelete"
-          >
-            <el-icon :size="14"><Delete /></el-icon>
-            <span>删除 ({{ selectedRows.length }})</span>
-          </button>
-          <span class="font-hud text-[13px] text-slate-500">共 {{ totalTasks }} 条记录</span>
-        </div>
-      </div>
-
-      <!-- 无竖向分割线数据列表 -->
-      <div class="data-table" v-loading="tableLoading">
-        <div class="dt-head grid items-center grid-cols-[45px_70px_85px_minmax(200px,1fr)_120px_140px_170px_180px] border-b border-white/5 bg-white/5">
-          <div class="px-3 py-3 text-center">
-            <label class="cb">
-              <input
-                type="checkbox"
-                class="cb-input"
-                :checked="isAllSelected"
-                :indeterminate.prop="isIndeterminate"
-                @change="toggleSelectAll"
+      <!-- ==================== 筛选 & 任务列表面板 ==================== -->
+      <section class="cinema-panel table-panel">
+        <div class="panel-toolbar">
+          <div class="toolbar-left">
+            <el-select
+              v-model="statusFilter"
+              placeholder="筛选任务状态"
+              size="default"
+              class="status-select"
+              multiple
+              collapse-tags
+              collapse-tags-tooltip
+              clearable
+            >
+              <el-option
+                v-for="opt in statusOptions"
+                :key="opt.value"
+                :label="opt.label"
+                :value="opt.value"
               />
-              <span class="cb-box" :class="{ indeterminate: isIndeterminate }"></span>
-            </label>
+            </el-select>
           </div>
-          <div class="dt-head-cell">ID</div>
-          <div class="dt-head-cell">TMDB</div>
-          <div class="dt-head-cell text-left">剧集名称</div>
-          <div class="dt-head-cell">类型</div>
-          <div class="dt-head-cell">状态</div>
-          <div class="dt-head-cell">更新时间</div>
-          <div class="dt-head-cell">操作</div>
+
+          <div class="toolbar-right">
+            <div v-if="selectedRows.length > 0" class="batch-bar">
+              <span class="batch-count cinema-nums">已选 {{ selectedRows.length }} 项</span>
+              <button
+                type="button"
+                class="cinema-btn cinema-btn--danger batch-del-btn"
+                @click="handleBatchDelete"
+              >
+                <el-icon :size="14"><Delete /></el-icon>
+                <span>批量删除</span>
+              </button>
+            </div>
+            <span class="record-count cinema-nums">共 {{ totalTasks }} 条记录</span>
+          </div>
         </div>
 
-        <div class="dt-body">
-          <div
-            v-for="row in tasks"
-            :key="row.id"
-            class="dt-row grid items-center grid-cols-[45px_70px_85px_minmax(200px,1fr)_120px_140px_170px_180px] transition-colors duration-150 even:bg-white/[0.02] hover:bg-white/5"
-          >
-            <div class="px-3 py-3 text-center">
+        <!-- 数据列表 -->
+        <div class="data-table" v-loading="tableLoading">
+          <div class="dt-head">
+            <div class="dt-check-cell">
               <label class="cb">
                 <input
                   type="checkbox"
                   class="cb-input"
-                  :checked="isSelected(row.id)"
-                  @change="toggleRowSelect(row)"
+                  :checked="isAllSelected"
+                  :indeterminate.prop="isIndeterminate"
+                  @change="toggleSelectAll"
                 />
-                <span class="cb-box"></span>
+                <span class="cb-box" :class="{ indeterminate: isIndeterminate }"></span>
               </label>
             </div>
-            <div class="px-3 py-3 text-center text-[13px] text-slate-400">{{ row.id }}</div>
-            <div class="px-3 py-3 text-center text-[13px] text-slate-400">{{ row.tmdb_id }}</div>
-            <div class="px-3 py-3 text-left text-[13px] font-medium text-slate-100">{{ row.title }}</div>
-            <div class="px-3 py-3 text-center text-xs tracking-wide text-slate-500">{{ row.task_type }}</div>
-            <div class="px-3 py-3 text-center">
-              <span
-                class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1 text-xs font-semibold"
-                :class="getStatusClass(row.status)"
-              >
-                <span class="h-1.5 w-1.5 rounded-full bg-current shadow-[0_0_6px_currentColor]"></span>
-                {{ getStatusLabel(row.status) }}
-              </span>
-            </div>
-            <div class="px-3 py-3 text-center">
-              <span class="font-hud whitespace-nowrap text-xs text-slate-500">{{ formatTime(row.updated_at) }}</span>
-            </div>
-            <div class="px-3 py-3 text-center">
-              <div class="flex items-center justify-center gap-2">
-                <button
-                  type="button"
-                  class="inline-flex items-center gap-1 rounded-full border border-slate-400/20 px-3 py-1.5 text-xs font-medium text-slate-400 transition-all duration-200 hover:border-electric/50 hover:bg-electric/10 hover:text-electric hover:shadow-[0_0_12px_rgba(59,130,246,0.35)]"
-                  @click="openTimeline(row)"
-                  aria-label="查看操作时间线"
-                >
-                  <el-icon :size="14"><View /></el-icon>
-                  <span>时间线</span>
-                </button>
-                <button
-                  type="button"
-                  class="flex h-[30px] w-[30px] items-center justify-center rounded-lg border border-slate-400/20 text-slate-400 transition-all duration-200 hover:border-danger/50 hover:bg-danger/10 hover:text-danger hover:shadow-[0_0_12px_rgba(239,68,68,0.35)]"
-                  @click="handleDelete(row)"
-                  aria-label="删除任务"
-                >
-                  <el-icon :size="14"><Delete /></el-icon>
-                </button>
+            <div class="dt-head-cell">ID</div>
+            <div class="dt-head-cell">TMDB</div>
+            <div class="dt-head-cell dt-head-cell--left">剧集名称</div>
+            <div class="dt-head-cell">类型</div>
+            <div class="dt-head-cell">状态</div>
+            <div class="dt-head-cell">更新时间</div>
+            <div class="dt-head-cell">操作</div>
+          </div>
+
+          <div class="dt-body">
+            <div
+              v-for="row in tasks"
+              :key="row.id"
+              class="dt-row"
+              :class="{ 'is-selected': isSelected(row.id) }"
+            >
+              <div class="dt-check-cell">
+                <label class="cb">
+                  <input
+                    type="checkbox"
+                    class="cb-input"
+                    :checked="isSelected(row.id)"
+                    @change="toggleRowSelect(row)"
+                  />
+                  <span class="cb-box"></span>
+                </label>
+              </div>
+              <div class="dt-cell dt-cell--mono">{{ row.id }}</div>
+              <div class="dt-cell dt-cell--mono">{{ row.tmdb_id }}</div>
+              <div class="dt-cell dt-cell--title" :title="row.title">{{ row.title }}</div>
+              <div class="dt-cell">
+                <span class="type-tag cinema-mono">{{ row.task_type }}</span>
+              </div>
+              <div class="dt-cell">
+                <span :class="getStatusClass(row.status)">
+                  <span class="status-dot" aria-hidden="true"></span>
+                  <span>{{ getStatusLabel(row.status) }}</span>
+                </span>
+              </div>
+              <div class="dt-cell dt-cell--time cinema-mono">
+                {{ formatTime(row.updated_at) }}
+              </div>
+              <div class="dt-cell">
+                <div class="row-actions">
+                  <button
+                    type="button"
+                    class="row-action-btn"
+                    @click="openTimeline(row)"
+                    aria-label="查看操作时间线"
+                  >
+                    <el-icon :size="13"><View /></el-icon>
+                    <span>时间线</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="row-icon-btn"
+                    @click="handleDelete(row)"
+                    aria-label="删除任务"
+                  >
+                    <el-icon :size="13"><Delete /></el-icon>
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
 
-          <div v-if="!tableLoading && tasks.length === 0" class="flex flex-col items-center justify-center gap-2 px-5 py-14 text-center">
-            <el-icon :size="40" class="text-slate-500"><Document /></el-icon>
-            <p class="text-[15px] font-medium text-slate-400">暂无任务数据</p>
-            <span class="text-[13px] text-slate-600">调整筛选条件或等待新的洗版任务</span>
+            <div v-if="!tableLoading && tasks.length === 0" class="empty-state">
+              <span class="empty-icon-wrap" aria-hidden="true">
+                <el-icon :size="24"><Document /></el-icon>
+              </span>
+              <p class="empty-title">暂无任务数据</p>
+              <span class="empty-desc">调整筛选条件或等待新的洗版任务</span>
+            </div>
           </div>
         </div>
-      </div>
 
-      <!-- 科技感分页器 -->
-      <div v-if="totalTasks > 0" class="flex justify-end border-t border-white/5 px-4 py-3.5">
-        <el-pagination
-          v-model:current-page="currentPage"
-          v-model:page-size="pageSize"
-          :page-sizes="[10, 20, 50, 100]"
-          :total="totalTasks"
-          layout="total, sizes, prev, pager, next, jumper"
-          background
-          @current-change="handlePageChange"
-          @size-change="handleSizeChange"
-        />
-      </div>
+        <!-- 分页器 -->
+        <div v-if="totalTasks > 0" class="panel-footer">
+          <el-pagination
+            v-model:current-page="currentPage"
+            v-model:page-size="pageSize"
+            :page-sizes="[10, 20, 50, 100]"
+            :total="totalTasks"
+            layout="total, sizes, prev, pager, next, jumper"
+            background
+            @current-change="handlePageChange"
+            @size-change="handleSizeChange"
+          />
+        </div>
+      </section>
     </div>
 
     <!-- ==================== 右侧时间线抽屉 ==================== -->
     <transition name="fade">
-      <div v-if="drawerVisible" class="drawer-mask fixed inset-0 z-[1000] bg-black/40 backdrop-blur-sm" @click.self="closeDrawer"></div>
+      <div v-if="drawerVisible" class="drawer-mask" @click.self="closeDrawer"></div>
     </transition>
 
     <transition name="slide">
       <aside
         v-if="drawerVisible"
-        class="fixed bottom-0 right-0 top-0 z-[1001] flex max-w-full w-[520px] flex-col border-l border-white/10 bg-[#0F172A]/80 backdrop-blur-xl shadow-[-24px_0_60px_rgba(0,0,0,0.5)]"
+        class="drawer-panel"
         role="dialog"
         aria-modal="true"
         aria-label="操作时间线"
       >
-        <header class="flex flex-shrink-0 items-center justify-between gap-3 border-b border-white/5 px-5 py-[18px]">
-          <div class="flex min-w-0 items-center gap-2.5">
-            <span class="flex h-[30px] w-[30px] flex-shrink-0 items-center justify-center rounded-lg border border-electric/25 bg-electric/10 text-electric shadow-[0_0_12px_rgba(59,130,246,0.25)]">
+        <header class="drawer-header">
+          <div class="drawer-title-group">
+            <span class="drawer-icon-chip" aria-hidden="true">
               <el-icon :size="15"><DataAnalysis /></el-icon>
             </span>
-            <span class="truncate text-[15px] font-bold text-white">{{ drawerTitle }}</span>
+            <span class="drawer-title" :title="drawerTitle">{{ drawerTitle }}</span>
           </div>
           <button
             type="button"
-            class="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-slate-400 transition-all duration-200 hover:border-danger/40 hover:bg-danger/10 hover:text-danger hover:shadow-[0_0_12px_rgba(239,68,68,0.25)]"
+            class="cinema-icon-btn drawer-close-btn"
             @click="closeDrawer"
             aria-label="关闭时间线"
           >
-            <el-icon :size="17"><Close /></el-icon>
+            <el-icon :size="16"><Close /></el-icon>
           </button>
         </header>
 
-        <div class="drawer-body flex-1 overflow-y-auto overflow-x-hidden p-5" v-loading="timelineLoading">
+        <div class="drawer-body" v-loading="timelineLoading">
           <!-- 跳过 Season 手动处理区 -->
-          <div v-if="!timelineLoading && skippedIncompleteSeasons.length > 0" class="mb-4 rounded-xl border border-warn/25 bg-gradient-to-br from-warn/10 to-warn/5 p-3.5 shadow-[0_0_16px_rgba(245,158,11,0.06)]">
-            <div class="mb-2.5 flex items-center gap-2 text-xs font-semibold text-warn">
-              <el-icon :size="15"><WarningFilled /></el-icon>
+          <div v-if="!timelineLoading && skippedIncompleteSeasons.length > 0" class="skipped-panel">
+            <div class="skipped-header">
+              <el-icon :size="14"><WarningFilled /></el-icon>
               <span>以下 Season 因已完结不完整被跳过，可手动强制移动</span>
             </div>
-            <div
-              v-for="s in skippedIncompleteSeasons"
-              :key="'skipped-' + s.season"
-              class="mt-2 flex items-center justify-between gap-3 rounded-[10px] border border-white/5 bg-black/20 p-2.5"
-            >
-              <div class="flex min-w-0 flex-col gap-0.5">
-                <span class="text-[13px] font-bold text-slate-100">Season {{ s.season }}</span>
-                <span class="font-hud text-[11px] text-slate-500">
-                  已完结 {{ s.organized_file_count }}/{{ s.expected_file_count }}
-                  &nbsp;|&nbsp;
-                  媒体库 {{ s.media_file_count }}/{{ s.expected_file_count }}
-                </span>
-              </div>
-              <button
-                type="button"
-                class="inline-flex flex-shrink-0 items-center gap-1.5 rounded-full border border-warn/40 bg-warn/15 px-3.5 py-1.5 text-xs font-semibold text-warn transition-all duration-200 hover:bg-warn hover:text-[#0B1120] hover:shadow-[0_0_14px_rgba(245,158,11,0.4)] disabled:cursor-not-allowed disabled:opacity-50"
-                :disabled="forceMovingSeason === s.season"
-                @click="handleForceMove(s)"
+            <div class="skipped-list">
+              <div
+                v-for="s in skippedIncompleteSeasons"
+                :key="'skipped-' + s.season"
+                class="skipped-row"
               >
-                <el-icon :size="13" v-if="forceMovingSeason === s.season"><Loading /></el-icon>
-                <span>{{ forceMovingSeason === s.season ? '移动中...' : '强制移动' }}</span>
-              </button>
+                <div class="skipped-meta">
+                  <span class="skipped-season">Season {{ s.season }}</span>
+                  <span class="skipped-counts cinema-mono">
+                    已完结 {{ s.organized_file_count }}/{{ s.expected_file_count }}
+                    <span class="skipped-sep">·</span>
+                    媒体库 {{ s.media_file_count }}/{{ s.expected_file_count }}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  class="force-move-btn"
+                  :disabled="forceMovingSeason === s.season"
+                  @click="handleForceMove(s)"
+                >
+                  <el-icon :size="13" v-if="forceMovingSeason === s.season"><Loading /></el-icon>
+                  <span>{{ forceMovingSeason === s.season ? '移动中...' : '强制移动' }}</span>
+                </button>
+              </div>
             </div>
           </div>
 
-          <div v-if="!timelineLoading && timelineLogs.length === 0 && skippedIncompleteSeasons.length === 0" class="flex flex-col items-center justify-center gap-2 px-5 py-16 text-center">
-            <el-icon :size="40" class="text-slate-500"><Document /></el-icon>
-            <p class="text-[15px] font-medium text-slate-400">暂无操作日志</p>
-            <span class="text-[13px] text-slate-600">该任务可能尚未产生任何自动化操作</span>
+          <div
+            v-if="!timelineLoading && timelineLogs.length === 0 && skippedIncompleteSeasons.length === 0"
+            class="empty-state empty-state--drawer"
+          >
+            <span class="empty-icon-wrap" aria-hidden="true">
+              <el-icon :size="24"><Document /></el-icon>
+            </span>
+            <p class="empty-title">暂无操作日志</p>
+            <span class="empty-desc">该任务可能尚未产生任何自动化操作</span>
           </div>
 
-          <!-- 发光时间线 -->
+          <!-- 时间线 -->
           <div v-if="timelineNodes.length > 0" class="timeline">
             <div
               v-for="{ log, cfg } in timelineNodes"
@@ -726,50 +720,56 @@ const handleSizeChange = (size: number) => {
                 '--node-color': cfg.color,
                 '--node-bg': cfg.bg,
                 '--node-ring': cfg.ring,
-                '--node-glow': cfg.glow,
               }"
             >
-              <!-- 发光圆点（ring 发光效果） -->
-              <span class="timeline-dot"></span>
+              <span class="timeline-dot" aria-hidden="true"></span>
 
-              <!-- 事件卡片 -->
               <div class="ev-card">
-                <div class="flex items-center justify-between gap-2.5">
-                  <span class="font-hud text-[11px] text-slate-500">{{ formatTime(log.created_at) }}</span>
+                <div class="ev-meta">
+                  <span class="ev-time cinema-mono">{{ formatTime(log.created_at) }}</span>
                   <span
-                    class="whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.06em]"
+                    class="ev-badge"
                     :style="{ color: cfg.color, background: cfg.bg, borderColor: cfg.badgeBorder }"
                   >
                     {{ cfg.label }}
                   </span>
                 </div>
 
-                <div class="mb-2 flex items-center gap-1.5">
-                  <el-icon :size="13" :color="cfg.color"><component :is="cfg.icon" /></el-icon>
-                  <span class="break-all text-[14px] font-semibold leading-snug text-slate-100">{{ log.target_name }}</span>
+                <div class="ev-target">
+                  <el-icon :size="14" :color="cfg.color" class="ev-target-icon">
+                    <component :is="cfg.icon" />
+                  </el-icon>
+                  <span class="ev-target-name">{{ log.target_name }}</span>
                 </div>
 
-                <div v-if="log.reason" class="mt-1.5 flex items-start gap-2 text-xs leading-relaxed">
-                  <span class="min-w-7 flex-shrink-0 text-slate-500">原因:</span>
-                  <span class="break-all text-slate-300">{{ log.reason }}</span>
+                <div v-if="log.reason" class="ev-kv">
+                  <span class="ev-k">原因</span>
+                  <span class="ev-v">{{ log.reason }}</span>
                 </div>
 
-                <div v-if="log.target_path" class="mt-1.5 flex items-start gap-2 text-xs leading-relaxed">
-                  <span class="min-w-7 flex-shrink-0 text-slate-500">路径:</span>
-                  <code class="break-all rounded border border-white/5 bg-white/5 px-1.5 py-0.5 font-hud text-[11px] text-slate-300">{{ log.target_path }}</code>
+                <div v-if="log.target_path" class="ev-kv">
+                  <span class="ev-k">路径</span>
+                  <code class="ev-code cinema-mono">{{ log.target_path }}</code>
                 </div>
 
                 <!-- 校验详情 (MOVE_FOLDER) -->
-                <div v-if="log.detail && (log.detail.source_stats || Object.keys(log.detail).length > 0)" class="mt-2.5 border-t border-white/5 pt-2">
-                  <div class="flex cursor-pointer items-center justify-between py-1 text-xs text-slate-500 transition-colors duration-200 hover:text-electric select-none" @click="toggleDetail(log.id)">
+                <div
+                  v-if="log.detail && (log.detail.source_stats || Object.keys(log.detail).length > 0)"
+                  class="ev-detail-wrap"
+                >
+                  <button
+                    type="button"
+                    class="detail-toggle"
+                    @click="toggleDetail(log.id)"
+                  >
                     <span>校验详情</span>
-                    <el-icon :size="13" :class="{ rotated: expandedDetails[log.id] }">
+                    <el-icon :size="13">
                       <ArrowDown v-if="!expandedDetails[log.id]" />
                       <ArrowUp v-else />
                     </el-icon>
-                  </div>
-                  <div v-show="expandedDetails[log.id]" class="mt-1.5">
-                    <pre class="overflow-x-auto whitespace-pre rounded-lg border border-white/5 bg-black/30 p-3 font-hud text-xs leading-relaxed text-slate-400">{{ formatDetailJson(log.detail) }}</pre>
+                  </button>
+                  <div v-show="expandedDetails[log.id]" class="ev-detail-body">
+                    <pre class="ev-pre cinema-mono">{{ formatDetailJson(log.detail) }}</pre>
                   </div>
                 </div>
               </div>
@@ -782,19 +782,376 @@ const handleSizeChange = (size: number) => {
 </template>
 
 <style scoped>
-/* ==================== 数据列表响应式（移动端水平滚动） ==================== */
-.data-table { width: 100%; }
+/* ==================== 页面容器 ==================== */
+.dashboard-page {
+  min-height: 100%;
+  background: var(--bg-canvas);
+}
 
-/* ==================== 表头单元格 ==================== */
-.dt-head-cell {
-  padding: 12px;
+.dashboard-body {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 20px 24px 36px;
+}
+
+.live-pill {
+  padding: 2px 8px;
   font-size: 11px;
+  letter-spacing: 0.02em;
+}
+
+.live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-green);
+}
+
+/* ==================== KPI 统计卡片 ==================== */
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.stat-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.stat-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.stat-label {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-tertiary);
+}
+
+.stat-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.stat-chip--primary {
+  background: var(--accent-primary-soft);
+  border-color: var(--accent-primary-border);
+  color: #93B4FF;
+}
+
+.stat-chip--success {
+  background: var(--accent-green-soft);
+  border-color: var(--accent-green-border);
+  color: #6EE7B7;
+}
+
+.stat-chip--warning {
+  background: var(--accent-yellow-soft);
+  border-color: var(--accent-yellow-border);
+  color: #FCD34D;
+}
+
+.stat-chip--danger {
+  background: var(--accent-red-soft);
+  border-color: var(--accent-red-border);
+  color: #FCA5A5;
+}
+
+.stat-value {
+  font-size: 28px;
   font-weight: 600;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
+  line-height: 1.1;
+  letter-spacing: -0.025em;
+}
+
+.stat-value--neutral {
+  color: var(--text-primary);
+}
+
+.stat-value--success {
+  color: var(--accent-green);
+}
+
+.stat-value--warning {
+  color: var(--accent-yellow);
+}
+
+.stat-value--danger {
+  color: var(--accent-red);
+}
+
+/* ==================== 列表面板与工具栏 ==================== */
+.table-panel {
+  overflow: hidden;
+}
+
+.panel-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.toolbar-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.status-select {
+  width: 240px;
+}
+
+.toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.batch-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 3px 4px 3px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background: var(--bg-subtle);
+}
+
+.batch-count {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.batch-del-btn {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.record-count {
+  font-size: 12.5px;
+  color: var(--text-tertiary);
+}
+
+/* ==================== 数据表格 ==================== */
+.data-table {
+  width: 100%;
+}
+
+.dt-head,
+.dt-row {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 44px 68px 88px minmax(200px, 1fr) 112px 128px 164px 146px;
+}
+
+.dt-head {
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.dt-check-cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 11px 8px;
+}
+
+.dt-head-cell {
+  padding: 10px 12px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
   color: var(--text-tertiary);
   text-align: center;
   white-space: nowrap;
+}
+
+.dt-head-cell--left {
+  text-align: left;
+}
+
+.dt-row {
+  border-bottom: 1px solid var(--border-subtle);
+  transition: background-color 0.14s ease;
+}
+
+.dt-row:last-child {
+  border-bottom: none;
+}
+
+.dt-row:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.dt-row.is-selected {
+  background: rgba(94, 139, 255, 0.06);
+}
+
+.dt-cell {
+  padding: 11px 12px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  text-align: center;
+  min-width: 0;
+}
+
+.dt-cell--mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12.5px;
+  color: var(--text-tertiary);
+}
+
+.dt-cell--title {
+  text-align: left;
+  font-weight: 500;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dt-cell--time {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+.type-tag {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  font-size: 11px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.row-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.row-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-default);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.row-action-btn:hover {
+  background: var(--bg-active);
+  border-color: var(--border-hover);
+  color: var(--text-primary);
+}
+
+.row-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-default);
+  background: var(--bg-elevated);
+  color: var(--text-tertiary);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.row-icon-btn:hover {
+  background: var(--accent-red-soft);
+  border-color: var(--accent-red-border);
+  color: #FCA5A5;
+}
+
+/* ==================== 空状态 & 分页 ==================== */
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 52px 20px;
+  text-align: center;
+}
+
+.empty-state--drawer {
+  padding: 64px 20px;
+}
+
+.empty-icon-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 4px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-tertiary);
+}
+
+.empty-title {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.empty-desc {
+  font-size: 12.5px;
+  color: var(--text-tertiary);
+}
+
+.panel-footer {
+  display: flex;
+  justify-content: flex-end;
+  padding: 12px 16px;
+  border-top: 1px solid var(--border-subtle);
 }
 
 /* ==================== 自定义复选框 ==================== */
@@ -803,139 +1160,482 @@ const handleSizeChange = (size: number) => {
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
+
 .cb-input {
   position: absolute;
   opacity: 0;
   width: 0;
   height: 0;
 }
+
 .cb-box {
-  width: 16px;
-  height: 16px;
-  border-radius: 5px;
-  border: 1px solid rgba(148, 163, 184, 0.3);
-  background: rgba(255, 255, 255, 0.02);
+  width: 15px;
+  height: 15px;
+  border-radius: 4px;
+  border: 1px solid var(--border-hover);
+  background: var(--bg-subtle);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   position: relative;
-  transition: all 0.15s ease;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
   flex-shrink: 0;
 }
-.cb-input:checked + .cb-box {
-  background: var(--accent-blue);
-  border-color: var(--accent-blue);
-  box-shadow: 0 0 8px rgba(59, 130, 246, 0.5);
+
+.cb:hover .cb-box {
+  border-color: var(--border-strong);
 }
+
+.cb-input:checked + .cb-box {
+  background: var(--accent-primary);
+  border-color: var(--accent-primary);
+}
+
 .cb-input:checked + .cb-box::after {
   content: '';
   width: 7px;
   height: 4px;
-  border-left: 2px solid #fff;
-  border-bottom: 2px solid #fff;
+  border-left: 1.8px solid #fff;
+  border-bottom: 1.8px solid #fff;
   transform: rotate(-45deg) translateY(-1px);
 }
+
 .cb-box.indeterminate {
-  background: var(--accent-blue);
-  border-color: var(--accent-blue);
-  box-shadow: 0 0 8px rgba(59, 130, 246, 0.5);
+  background: var(--accent-primary);
+  border-color: var(--accent-primary);
 }
+
 .cb-box.indeterminate::after {
   content: '';
-  width: 8px;
-  height: 2px;
+  width: 7px;
+  height: 1.8px;
   border-radius: 1px;
   background: #fff;
 }
+
 .cb-input:focus-visible + .cb-box {
-  outline: 2px solid var(--accent-blue);
+  outline: 2px solid var(--accent-primary);
   outline-offset: 2px;
 }
 
-/* ==================== 抽屉过渡动画 ==================== */
+/* ==================== 抽屉容器与过渡动画 ==================== */
+.drawer-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: rgba(10, 11, 14, 0.72);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.drawer-panel {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 1001;
+  width: 520px;
+  max-width: 100vw;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-surface);
+  border-left: 1px solid var(--border-default);
+  box-shadow: -16px 0 48px rgba(0, 0, 0, 0.65);
+}
+
+.drawer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 15px 20px;
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.drawer-title-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.drawer-icon-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--accent-primary-border);
+  background: var(--accent-primary-soft);
+  color: #93B4FF;
+  flex-shrink: 0;
+}
+
+.drawer-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  letter-spacing: -0.01em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drawer-close-btn {
+  width: 32px;
+  height: 32px;
+}
+
+.drawer-body {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 18px 20px 24px;
+}
+
 .fade-enter-active,
 .fade-leave-active {
-  transition: opacity 0.25s ease;
+  transition: opacity 0.22s ease;
 }
+
 .fade-enter-from,
 .fade-leave-to {
   opacity: 0;
 }
+
 .slide-enter-active,
 .slide-leave-active {
-  transition: transform 0.32s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1);
 }
+
 .slide-enter-from,
 .slide-leave-to {
   transform: translateX(100%);
+}
+
+/* ==================== 跳过 Season 强制移动区 ==================== */
+.skipped-panel {
+  margin-bottom: 18px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--accent-yellow-border);
+  background: rgba(251, 191, 36, 0.06);
+}
+
+.skipped-header {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #FCD34D;
+}
+
+.skipped-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.skipped-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+}
+
+.skipped-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.skipped-season {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.skipped-counts {
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+
+.skipped-sep {
+  margin: 0 5px;
+  color: var(--text-faint);
+}
+
+.force-move-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--accent-yellow-border);
+  background: var(--accent-yellow-soft);
+  color: #FCD34D;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.force-move-btn:hover:not(:disabled) {
+  background: var(--accent-yellow);
+  border-color: var(--accent-yellow);
+  color: var(--text-inverse);
+}
+
+.force-move-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 /* ==================== 时间线 ==================== */
 .timeline {
   position: relative;
 }
+
 .timeline::before {
   content: '';
   position: absolute;
-  left: 15px;
-  top: 6px;
-  bottom: 6px;
+  left: 10px;
+  top: 12px;
+  bottom: 12px;
   width: 1px;
-  background: linear-gradient(to bottom, rgba(148, 163, 184, 0.30), rgba(148, 163, 184, 0.06));
+  background: var(--border-default);
 }
+
 .timeline-item {
   position: relative;
-  padding-left: 44px;
-  padding-bottom: 18px;
+  padding-left: 30px;
+  padding-bottom: 14px;
 }
+
 .timeline-item:last-child {
   padding-bottom: 0;
 }
 
-/* 发光圆点：ring 发光效果 = 4px 柔光圈 + 弥散光晕 */
 .timeline-dot {
   position: absolute;
-  left: 9px;
-  top: 18px;
-  width: 12px;
-  height: 12px;
+  left: 5.5px;
+  top: 16px;
+  width: 10px;
+  height: 10px;
   border-radius: 50%;
   background: var(--node-color);
   box-shadow:
-    0 0 0 4px var(--node-ring),
-    0 0 14px var(--node-glow);
+    0 0 0 3px var(--bg-surface),
+    0 0 0 5px var(--node-ring);
 }
 
 /* ==================== 事件卡片 ==================== */
 .ev-card {
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid rgba(255, 255, 255, 0.07);
-  border-radius: 12px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
   padding: 12px 14px;
-  transition: border-color 0.18s ease, background 0.18s ease;
-}
-.ev-card:hover {
-  border-color: rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.05);
+  box-shadow: var(--specular-top);
+  transition: border-color 0.16s ease, background-color 0.16s ease;
 }
 
-.detail-toggle .el-icon.rotated {
-  transform: rotate(180deg);
-  transition: transform 0.2s ease;
+.ev-card:hover {
+  border-color: var(--border-hover);
+}
+
+.ev-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.ev-time {
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+
+.ev-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: var(--radius-xs);
+  border: 1px solid transparent;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.ev-target {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin-bottom: 6px;
+}
+
+.ev-target-icon {
+  margin-top: 3px;
+  flex-shrink: 0;
+}
+
+.ev-target-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--text-primary);
+  word-break: break-all;
+}
+
+.ev-kv {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.ev-k {
+  min-width: 28px;
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+}
+
+.ev-v {
+  color: var(--text-secondary);
+  word-break: break-all;
+}
+
+.ev-code {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  word-break: break-all;
+}
+
+.ev-detail-wrap {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.detail-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 2px 0;
+  border: none;
+  background: transparent;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  user-select: none;
+  transition: color 0.15s ease;
+}
+
+.detail-toggle:hover {
+  color: var(--text-primary);
+}
+
+.ev-detail-body {
+  margin-top: 8px;
+}
+
+.ev-pre {
+  overflow-x: auto;
+  white-space: pre;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--text-secondary);
 }
 
 /* ==================== 响应式 ==================== */
+@media (max-width: 1024px) {
+  .stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 @media (max-width: 768px) {
+  .dashboard-body {
+    padding: 14px 14px 28px;
+  }
+
+  .stats-grid {
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+
+  .stat-value {
+    font-size: 24px;
+  }
+
+  .panel-toolbar {
+    padding: 10px 12px;
+  }
+
+  .status-select {
+    width: 100%;
+    min-width: 180px;
+  }
+
+  .toolbar-left {
+    width: 100%;
+  }
+
+  .toolbar-right {
+    width: 100%;
+    justify-content: space-between;
+  }
+
   .data-table {
     overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
   }
+
   .dt-head,
   .dt-row {
-    min-width: 980px;
+    min-width: 920px;
   }
+
+  .panel-footer {
+    justify-content: center;
+    padding: 10px 12px;
+    overflow-x: auto;
+  }
+
   .drawer-panel {
     width: 100vw;
   }
+
+  .drawer-header {
+    padding: 12px 14px;
+  }
+
   .drawer-body {
     padding: 14px;
   }

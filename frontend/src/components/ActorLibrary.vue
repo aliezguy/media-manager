@@ -310,508 +310,831 @@ onUnmounted(() => {
 
 <template>
   <div class="actor-library">
-    <!-- ========== 顶部操作栏 ========== -->
-    <div class="top-bar">
-      <div class="bar-left">
-        <el-input
-          v-model="searchQuery"
-          placeholder="搜索演员名..."
-          clearable
-          class="search-input"
-        >
-          <template #prefix>
-            <el-icon><Search /></el-icon>
-          </template>
-        </el-input>
-
-        <el-select
-          v-model="filterStatus"
-          placeholder="筛选状态"
-          class="filter-select"
-        >
-          <el-option
-            v-for="opt in filterOptions"
-            :key="opt.value"
-            :label="opt.label"
-            :value="opt.value"
-          />
-        </el-select>
+    <!-- ========== 吸顶页头 ========== -->
+    <header class="cinema-header">
+      <div class="cinema-header-title-group">
+        <div class="cinema-header-title-row">
+          <h1 class="cinema-title">演员库</h1>
+          <span class="cinema-pill cinema-nums">
+            共 {{ total }} 位
+          </span>
+        </div>
+        <p class="cinema-subtitle">管理演职员肖像与元数据，支持本地头像校验与缺失补全</p>
       </div>
 
-      <div class="bar-right">
-        <!-- 校验/清理无效头像 — 危险警示色幽灵按钮 -->
+      <div class="cinema-header-actions">
         <button
-          class="cleanup-btn"
+          type="button"
+          class="cinema-btn actor-action-warn"
           :disabled="cleanupLoading"
           @click="handleCleanupImages"
         >
           <el-icon :class="{ 'is-spinning': cleanupLoading }">
             <Brush />
           </el-icon>
-          {{ cleanupLoading ? '清洗中...' : '校验/清理无效头像' }}
+          <span>{{ cleanupLoading ? '清洗中...' : '校验/清理无效头像' }}</span>
         </button>
 
         <button
-          class="repair-btn"
+          type="button"
+          class="cinema-btn cinema-btn--primary"
           :disabled="repairing"
           @click="handleRepairMissing"
         >
           <el-icon :class="{ 'is-spinning': repairing }">
             <MagicStick />
           </el-icon>
-          {{ repairing ? '修复中...' : '一键修复空数据' }}
+          <span>{{ repairing ? '修复中...' : '一键修复空数据' }}</span>
         </button>
-        <span class="total-hint">
-          共 <strong>{{ total }}</strong> 位演员
-        </span>
       </div>
-    </div>
+    </header>
 
-    <!-- ========== 卡片网格 ========== -->
-    <div v-loading="loading" class="card-grid-wrapper">
-      <template v-if="actors.length > 0">
-        <div class="card-grid">
-          <div
-            v-for="actor in actors"
-            :key="actor.name"
-            class="actor-card"
+    <!-- ========== 主内容区 ========== -->
+    <div class="actor-content">
+      <!-- 筛选工具条 -->
+      <div class="cinema-toolbar actor-toolbar">
+        <div class="toolbar-filters">
+          <el-input
+            v-model="searchQuery"
+            placeholder="搜索演员名..."
+            clearable
+            class="search-input"
           >
-            <!-- 头像区：完美 2:3 肖像比例 -->
-            <div class="avatar-area">
-              <!-- 刷新按钮（右上角悬浮） -->
-              <el-tooltip content="强制刷新演员信息" placement="top">
-                <button
-                  class="refresh-btn"
-                  :disabled="refreshingActor === actor.name"
-                  @click.stop="refreshActor(actor.name)"
-                >
-                  <el-icon :class="{ 'is-spinning': refreshingActor === actor.name }">
-                    <Refresh />
-                  </el-icon>
-                </button>
-              </el-tooltip>
+            <template #prefix>
+              <el-icon><Search /></el-icon>
+            </template>
+          </el-input>
 
-              <!-- 状态药丸（左上角发光）：三态联动
-                   has    → 图片来源有效 + 加载成功 + 本地文件真实存在 → 「本地已存」(绿)
-                   broken → 图片加载失败 (404/跨域/超时) → 「缺头像」(黄·警示)
-                   no     → 无任何图片来源 → 「需更新」(红) -->
-              <span
-                class="status-pill"
-                :class="`status-${pillState(actor)}`"
-              >
-                <span class="status-dot"></span>
-                {{ pillLabel(actor) }}
-              </span>
-
-              <!-- 有图：真实头像 -->
-              <img
-                v-if="hasAvatar(actor)"
-                :src="getAvatarUrl(actor)"
-                :alt="actor.name"
-                class="avatar-img"
-                loading="lazy"
-                referrerpolicy="no-referrer"
-                @error="handleImageError(actor.name)"
-              />
-
-              <!-- 无图 / 加载失败：科技缺省图 -->
-              <div v-else class="avatar-fallback">
-                <el-icon :size="48" class="fallback-icon">
-                  <User />
-                </el-icon>
-                <span class="fallback-text">NO IMAGE DATA</span>
-              </div>
-
-              <!-- 底部融合遮罩：图片平滑过渡到文字区 -->
-              <div class="avatar-mask"></div>
-            </div>
-
-            <!-- 信息区：微排版四层结构，所有卡片高度绝对一致 -->
-            <div class="info-section">
-              <!-- 第一层：演员名 -->
-              <div class="actor-name" :title="actor.name">{{ actor.name }}</div>
-
-              <!-- 第二层：元数据 Meta（生日 & 出生地，v-if 条件拼接） -->
-              <p
-                v-if="actor.birth_date || actor.birth_place"
-                class="actor-meta"
-                :title="[actor.birth_date, actor.birth_place].filter(Boolean).join(' · ')"
-              >
-                <template v-if="actor.birth_date">{{ actor.birth_date }}</template>
-                <template v-if="actor.birth_date && actor.birth_place"> · </template>
-                <template v-if="actor.birth_place">{{ actor.birth_place }}</template>
-              </p>
-
-              <!-- 第三层：人物简介（无数据直接留空，绝不显示刺眼占位文案） -->
-              <p
-                v-if="actor.overview"
-                class="actor-bio"
-                :title="actor.overview"
-              >
-                {{ actor.overview }}
-              </p>
-
-              <!-- 尾部沉底：ID + 来源（mt-auto 永远贴底） -->
-              <div class="meta-row">
-                <span v-if="idLabel(actor)" class="meta-id" :title="idLabel(actor)">{{ idLabel(actor) }}</span>
-                <span v-if="actor.source" class="source-tag">{{ actor.source }}</span>
-              </div>
-            </div>
-          </div>
+          <el-select
+            v-model="filterStatus"
+            placeholder="筛选状态"
+            class="filter-select"
+          >
+            <el-option
+              v-for="opt in filterOptions"
+              :key="opt.value"
+              :label="opt.label"
+              :value="opt.value"
+            />
+          </el-select>
         </div>
-      </template>
 
-      <!-- 空状态 -->
-      <div v-else-if="!loading" class="empty-state">
-        <el-icon :size="56"><PictureFilled /></el-icon>
-        <p v-if="hasActiveSearch">
-          没有找到匹配 "<strong>{{ searchQuery }}</strong>" 的演员
-        </p>
-        <p v-else>暂无演员数据，请先在汉化管理中同步数据</p>
+        <div class="toolbar-summary cinema-nums">
+          <span>当前列表</span>
+          <strong class="summary-count">{{ total }}</strong>
+          <span>位演员</span>
+        </div>
       </div>
-    </div>
 
-    <!-- ========== 底部分页 ========== -->
-    <div class="pagination-bar" v-if="total > pageSize">
-      <el-pagination
-        v-model:current-page="currentPage"
-        :page-size="pageSize"
-        :total="total"
-        layout="prev, pager, next, total"
-        background
-      />
+      <!-- 肖像卡片画廊 -->
+      <div v-loading="loading" class="card-grid-wrapper">
+        <template v-if="actors.length > 0">
+          <div class="card-grid">
+            <article
+              v-for="actor in actors"
+              :key="actor.name"
+              class="actor-card"
+            >
+              <!-- 肖像区：2:3 影院海报比例 -->
+              <div class="avatar-area">
+                <!-- 顶部柔暗渐变，确保悬浮控件在亮色背景照片上清晰可读 -->
+                <div class="avatar-top-scrim" aria-hidden="true"></div>
+
+                <!-- 状态药丸（左上角） -->
+                <span
+                  class="status-pill"
+                  :class="`status-${pillState(actor)}`"
+                >
+                  <span class="status-dot"></span>
+                  {{ pillLabel(actor) }}
+                </span>
+
+                <!-- 刷新按钮（右上角悬浮） -->
+                <el-tooltip content="强制刷新演员信息" placement="top">
+                  <button
+                    type="button"
+                    class="refresh-btn"
+                    :disabled="refreshingActor === actor.name"
+                    aria-label="强制刷新演员信息"
+                    @click.stop="refreshActor(actor.name)"
+                  >
+                    <el-icon :class="{ 'is-spinning': refreshingActor === actor.name }">
+                      <Refresh />
+                    </el-icon>
+                  </button>
+                </el-tooltip>
+
+                <!-- 有图：真实肖像 -->
+                <img
+                  v-if="hasAvatar(actor)"
+                  :src="getAvatarUrl(actor)"
+                  :alt="actor.name"
+                  class="avatar-img"
+                  loading="lazy"
+                  referrerpolicy="no-referrer"
+                  @error="handleImageError(actor.name)"
+                />
+
+                <!-- 无图 / 加载失败：沉静黑曜石肖像占位 -->
+                <div v-else class="avatar-fallback">
+                  <div class="fallback-emblem">
+                    <el-icon :size="36" class="fallback-icon">
+                      <User />
+                    </el-icon>
+                  </div>
+                  <span class="fallback-caption">暂无肖像</span>
+                </div>
+
+                <!-- 底部影院暗部过渡遮罩：肖像平滑融入卡片信息区 -->
+                <div class="avatar-scrim" aria-hidden="true"></div>
+              </div>
+
+              <!-- 信息区：四层排版，所有卡片底部对齐 -->
+              <div class="info-section">
+                <!-- 第一层：演员名 -->
+                <h2 class="actor-name" :title="actor.name">{{ actor.name }}</h2>
+
+                <!-- 第二层：生日 & 出生地 -->
+                <p
+                  v-if="actor.birth_date || actor.birth_place"
+                  class="actor-meta cinema-nums"
+                  :title="[actor.birth_date, actor.birth_place].filter(Boolean).join(' · ')"
+                >
+                  <template v-if="actor.birth_date">{{ actor.birth_date }}</template>
+                  <template v-if="actor.birth_date && actor.birth_place"> · </template>
+                  <template v-if="actor.birth_place">{{ actor.birth_place }}</template>
+                </p>
+
+                <!-- 第三层：人物简介 -->
+                <p
+                  v-if="actor.overview"
+                  class="actor-bio"
+                  :title="actor.overview"
+                >
+                  {{ actor.overview }}
+                </p>
+
+                <!-- 尾部沉底：ID + 数据源 -->
+                <div class="meta-row">
+                  <span
+                    v-if="idLabel(actor)"
+                    class="meta-id cinema-mono"
+                    :title="idLabel(actor)"
+                  >
+                    {{ idLabel(actor) }}
+                  </span>
+                  <span v-if="actor.source" class="source-tag cinema-mono">
+                    {{ actor.source }}
+                  </span>
+                </div>
+              </div>
+            </article>
+          </div>
+        </template>
+
+        <!-- 空状态 -->
+        <div v-else-if="!loading" class="empty-state cinema-panel">
+          <div class="empty-icon-wrap">
+            <el-icon :size="28"><PictureFilled /></el-icon>
+          </div>
+          <p v-if="hasActiveSearch" class="empty-title">
+            没有找到匹配 “<strong>{{ searchQuery }}</strong>” 的演员
+          </p>
+          <p v-else class="empty-title">暂无演员数据</p>
+          <p v-if="!hasActiveSearch" class="empty-desc">
+            请先在「媒体信息汉化」中同步演职员数据
+          </p>
+        </div>
+      </div>
+
+      <!-- ========== 底部分页 ========== -->
+      <footer v-if="total > pageSize" class="pagination-bar">
+        <el-pagination
+          v-model:current-page="currentPage"
+          :page-size="pageSize"
+          :total="total"
+          layout="prev, pager, next, total"
+        />
+      </footer>
     </div>
 
     <!-- ========== 批量修复进度对话框 ========== -->
     <el-dialog
       v-model="repairDialogVisible"
       title="一键批量修复元数据"
-      width="500px"
+      width="480px"
       :close-on-click-modal="false"
       :close-on-press-escape="false"
       :show-close="true"
       @close="closeRepairDialog"
     >
       <div class="repair-dialog-body">
-        <div class="repair-message">{{ repairTaskMessage }}</div>
+        <div class="repair-status-header">
+          <span class="repair-status-label">
+            {{ repairTaskDone ? (repairTaskPercent === 100 ? '修复完成' : '任务已结束') : '正在执行修复任务' }}
+          </span>
+          <span class="repair-percent cinema-mono">{{ repairTaskPercent }}%</span>
+        </div>
+
         <el-progress
           :percentage="repairTaskPercent"
-          :text-inside="true"
-          :stroke-width="20"
+          :show-text="false"
+          :stroke-width="8"
           :status="repairTaskDone ? (repairTaskPercent === 100 ? 'success' : 'exception') : ''"
-          color="#e6a23c"
+          class="repair-progress"
         />
+
+        <div class="repair-message">
+          {{ repairTaskMessage || '正在初始化批量修复任务...' }}
+        </div>
       </div>
+
       <template #footer>
-        <el-button
-          type="primary"
-          @click="closeRepairDialog"
-        >
-          {{ repairTaskDone ? '关闭' : '后台运行 / 关闭' }}
-        </el-button>
+        <div class="repair-dialog-footer">
+          <button
+            type="button"
+            class="cinema-btn cinema-btn--primary"
+            @click="closeRepairDialog"
+          >
+            {{ repairTaskDone ? '关闭' : '后台运行 / 关闭' }}
+          </button>
+        </div>
       </template>
     </el-dialog>
   </div>
 </template>
 
-<style scoped lang="postcss">
-/* ==================== 容器 ==================== */
+<style scoped>
+/* ==================== 页面容器 ==================== */
 .actor-library {
-  padding: 20px;
   min-height: 100%;
-  background-color: var(--bg-primary);
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
 }
 
-/* ==================== 顶部操作栏 — 毛玻璃 ==================== */
-.top-bar {
-  @apply flex items-center justify-between flex-wrap gap-3 mb-6 p-4
-    rounded-2xl bg-[#0F172A]/40 border border-white/5 backdrop-blur-xl;
+.actor-content {
+  padding: 18px 24px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
 }
 
-.bar-left {
-  @apply flex items-center gap-3 flex-wrap flex-1;
+/* ==================== 页头警示操作按钮 ==================== */
+.actor-action-warn {
+  background: var(--accent-yellow-soft);
+  border-color: var(--accent-yellow-border);
+  color: #FCD34D;
 }
 
-.bar-right {
-  @apply flex items-center gap-3 flex-wrap;
+.actor-action-warn:hover:not(:disabled) {
+  background: rgba(251, 191, 36, 0.18);
+  border-color: rgba(251, 191, 36, 0.38);
+  color: #FDE68A;
 }
 
-/* 搜索框 — 电光蓝发光 Input */
+/* ==================== 筛选工具条 ==================== */
+.actor-toolbar {
+  justify-content: space-between;
+  gap: 12px 16px;
+}
+
+.toolbar-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+}
+
 .search-input {
-  width: 260px;
-}
-.search-input :deep(.el-input__wrapper) {
-  box-shadow: 0 0 0 1px var(--border-color) !important;
-  transition: box-shadow 0.2s ease;
-}
-.search-input :deep(.el-input__wrapper:hover) {
-  box-shadow: 0 0 0 1px var(--text-tertiary) !important;
-}
-.search-input :deep(.el-input__wrapper.is-focus) {
-  box-shadow: 0 0 0 1px var(--accent-blue), 0 0 12px rgba(59, 130, 246, 0.35) !important;
+  width: 280px;
 }
 
 .filter-select {
-  width: 132px;
+  width: 140px;
 }
 
-/* 「校验/清理无效头像」— 危险警示感高科技幽灵按钮 */
-.cleanup-btn {
-  @apply inline-flex items-center gap-2 px-4 py-2 rounded-lg
-    bg-yellow-500/10 text-yellow-500 border border-yellow-500/30
-    hover:bg-yellow-500/20 hover:shadow-[0_0_15px_rgba(234,179,8,0.2)]
-    transition-all font-medium text-sm cursor-pointer;
-}
-.cleanup-btn:disabled {
-  @apply opacity-60 cursor-not-allowed;
-}
-
-/* 「一键修复空数据」— 高级警示色幽灵按钮 */
-.repair-btn {
-  @apply inline-flex items-center gap-2 px-4 py-2 rounded-lg
-    bg-yellow-500/10 text-yellow-500 border border-yellow-500/30
-    hover:bg-yellow-500/20 hover:shadow-[0_0_10px_rgba(234,179,8,0.2)]
-    transition-all cursor-pointer;
-}
-.repair-btn:disabled {
-  @apply opacity-60 cursor-not-allowed;
+.toolbar-summary {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  font-size: 12.5px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  padding-right: 2px;
 }
 
-.total-hint {
-  @apply text-slate-500 text-[13px] whitespace-nowrap;
-}
-.total-hint strong {
-  @apply text-blue-400 font-bold;
+.summary-count {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
 }
 
-/* ==================== 卡片网格 — 呼吸感响应式 ==================== */
+/* ==================== 肖像卡片画廊 ==================== */
 .card-grid-wrapper {
-  min-height: 400px;
+  min-height: 420px;
 }
 
 .card-grid {
-  @apply grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 2xl:grid-cols-6 gap-6;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
 }
 
-/* ==================== 单张卡片 — 毛玻璃全息 ==================== */
+@media (min-width: 640px) {
+  .card-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 768px) {
+  .card-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 20px;
+  }
+}
+
+@media (min-width: 1024px) {
+  .card-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1536px) {
+  .card-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+
+/* ==================== 单张演员肖像卡片 ==================== */
 .actor-card {
-  @apply flex flex-col bg-[#0F172A]/60 border border-white/5 backdrop-blur-xl rounded-2xl
-    overflow-hidden shadow-lg hover:shadow-blue-900/20 hover:-translate-y-1
-    hover:border-blue-500/30 transition-all duration-300 cursor-pointer;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--specular-top), 0 4px 16px -6px rgba(0, 0, 0, 0.48);
+  overflow: hidden;
+  transition:
+    transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.2s ease,
+    box-shadow 0.24s ease;
+  will-change: transform;
 }
 
-/* ---- 刷新按钮（右上角悬浮毛玻璃） ---- */
-.refresh-btn {
-  @apply absolute top-2 right-2 z-10 inline-flex items-center justify-center
-    w-8 h-8 rounded-full bg-slate-900/60 border border-white/10 text-slate-300
-    backdrop-blur-md opacity-0 -translate-y-1 transition-all duration-200 cursor-pointer;
-}
-.actor-card:hover .refresh-btn {
-  @apply opacity-100 translate-y-0;
-}
-.refresh-btn:hover {
-  @apply bg-blue-500/20 border-blue-500/40 text-blue-300;
-}
-.refresh-btn:disabled {
-  @apply opacity-100 translate-y-0 cursor-wait;
+.actor-card:hover {
+  transform: scale(1.02);
+  border-color: var(--border-hover);
+  box-shadow: var(--specular-top), 0 16px 32px -12px rgba(0, 0, 0, 0.7);
 }
 
-/* ---- 状态药丸（左上角发光） ---- */
-.status-pill {
-  @apply absolute top-2 left-2 z-10 inline-flex items-center gap-1.5
-    px-2 py-0.5 rounded-full text-[10px] font-medium backdrop-blur-md;
-}
-.status-has {
-  @apply bg-emerald-500/10 text-emerald-400 border border-emerald-500/20;
-  box-shadow: 0 0 12px rgba(16, 185, 129, 0.12);
-}
-.status-no {
-  @apply bg-red-500/10 text-red-400 border border-red-500/20;
-  box-shadow: 0 0 12px rgba(239, 68, 68, 0.14);
-}
-/* 缺头像 — 图片加载失败 (警告黄) */
-.status-broken {
-  @apply bg-amber-500/10 text-amber-400 border border-amber-500/25;
-  box-shadow: 0 0 12px rgba(245, 158, 11, 0.16);
-}
-.status-dot {
-  @apply w-1 h-1 rounded-full;
-}
-.status-has .status-dot {
-  @apply bg-emerald-400;
-  box-shadow: 0 0 6px rgba(52, 211, 153, 0.8);
-}
-.status-no .status-dot {
-  @apply bg-red-400;
-  box-shadow: 0 0 6px rgba(248, 113, 113, 0.8);
-}
-.status-broken .status-dot {
-  @apply bg-amber-400;
-  box-shadow: 0 0 6px rgba(251, 191, 36, 0.8);
-}
-
-/* ---- 头像区：完美 2:3 肖像比例 ---- */
+/* ---- 2:3 肖像画框 ---- */
 .avatar-area {
-  @apply relative w-full overflow-hidden
-    bg-gradient-to-b from-[#1E293B] to-[#0B1120];
+  position: relative;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  overflow: hidden;
+  background: var(--bg-subtle);
 }
 
 .avatar-img {
-  @apply w-full aspect-[2/3] object-cover object-center;
   display: block;
-  transition: transform 0.45s cubic-bezier(0.4, 0, 0.2, 1);
-}
-.actor-card:hover .avatar-img {
-  transform: scale(1.05);
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 20%;
 }
 
-/* 高科技缺省图 — 微弱呼吸 User 图标 + 极客字体 */
+/* 顶部柔暗遮罩，提升状态胶囊与刷新按钮对比度 */
+.avatar-top-scrim {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 54px;
+  background: linear-gradient(to bottom, rgba(10, 11, 14, 0.56) 0%, transparent 100%);
+  pointer-events: none;
+  z-index: 1;
+}
+
+/* 底部暗部过渡遮罩：肖像平滑衔接至卡片信息区 */
+.avatar-scrim {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 44%;
+  background: linear-gradient(
+    to top,
+    var(--bg-surface) 0%,
+    rgba(19, 22, 29, 0.78) 26%,
+    rgba(19, 22, 29, 0.28) 58%,
+    transparent 100%
+  );
+  pointer-events: none;
+  z-index: 1;
+}
+
+/* 沉静黑曜石缺省肖像占位 */
 .avatar-fallback {
-  @apply w-full aspect-[2/3] flex flex-col items-center justify-center
-    bg-gradient-to-b from-[#1E293B] to-[#0B1120];
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding-bottom: 18px;
+  background:
+    radial-gradient(circle at 50% 38%, rgba(255, 255, 255, 0.04) 0%, transparent 62%),
+    linear-gradient(165deg, #1B1F29 0%, #13161D 58%, #0E1015 100%);
 }
+
+.fallback-emblem {
+  width: 68px;
+  height: 68px;
+  border-radius: var(--radius-full);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--specular-top);
+}
+
 .fallback-icon {
-  @apply text-slate-600 animate-pulse;
-}
-.fallback-text {
-  @apply text-slate-600 font-hud text-[9px] tracking-[0.3em] mt-3 select-none;
+  color: var(--text-faint);
 }
 
-/* 底部融合遮罩：图片平滑过渡到下方文字区 */
-.avatar-mask {
-  @apply absolute bottom-0 inset-x-0 h-1/3
-    bg-gradient-to-t from-[#0F172A]/60 to-transparent pointer-events-none;
+.fallback-caption {
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  color: var(--text-tertiary);
+  user-select: none;
 }
 
-/* ---- 信息区 — Flex 弹性重组，绝对等高 ---- */
+/* ---- 左上角状态胶囊（克制半透明黑曜石，去霓虹光晕） ---- */
+.status-pill {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: var(--radius-xs);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.5;
+  background: rgba(10, 11, 14, 0.72);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid var(--border-default);
+}
+
+.status-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: var(--radius-full);
+  flex-shrink: 0;
+}
+
+.status-has {
+  border-color: var(--accent-green-border);
+  color: #A7F3D0;
+}
+
+.status-has .status-dot {
+  background-color: var(--accent-green);
+}
+
+.status-broken {
+  border-color: var(--accent-yellow-border);
+  color: #FDE68A;
+}
+
+.status-broken .status-dot {
+  background-color: var(--accent-yellow);
+}
+
+.status-no {
+  border-color: var(--accent-red-border);
+  color: #FECACA;
+}
+
+.status-no .status-dot {
+  background-color: var(--accent-red);
+}
+
+/* ---- 右上角悬浮刷新按钮 ---- */
+.refresh-btn {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background: rgba(10, 11, 14, 0.72);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: var(--text-primary);
+  cursor: pointer;
+  opacity: 0;
+  transform: translateY(-3px);
+  transition:
+    opacity 0.18s ease,
+    transform 0.18s ease,
+    background-color 0.16s ease,
+    border-color 0.16s ease,
+    color 0.16s ease;
+}
+
+.actor-card:hover .refresh-btn,
+.actor-card:focus-within .refresh-btn {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.refresh-btn:hover:not(:disabled) {
+  background: var(--bg-active);
+  border-color: var(--border-hover);
+  color: #93B4FF;
+}
+
+.refresh-btn:disabled {
+  opacity: 1;
+  transform: translateY(0);
+  cursor: wait;
+  color: #93B4FF;
+}
+
+/* ---- 卡片信息区 ---- */
 .info-section {
-  @apply flex flex-col p-3 flex-1 overflow-hidden;
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  padding: 2px 13px 12px;
+  margin-top: -18px;
+  min-width: 0;
 }
 
-/* 第一层：演员名 */
 .actor-name {
-  @apply text-white text-[15px] font-bold tracking-wide truncate;
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-/* 第二层：元数据 Meta（生日 & 出生地）— 极致收敛 */
 .actor-meta {
-  @apply text-slate-500 text-[10px] font-mono truncate mt-0.5;
+  margin-top: 3px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-/* 第三层：人物简介 — 6 行扩容 + 呼吸感（行高拉距/字号压低/对比度减弱，消解文本压迫） */
 .actor-bio {
-  @apply text-slate-400/80 text-[11px] leading-relaxed mt-2.5 mb-1 line-clamp-[6];
+  margin-top: 8px;
+  margin-bottom: 6px;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
-/* 尾部沉底：mt-auto 自动推开上方空间 → 即使无简介也死死钉在卡片最底部 */
 .meta-row {
-  @apply mt-auto pt-2.5 pb-0.5 flex items-center justify-between gap-2 border-t border-white/5;
+  margin-top: auto;
+  padding-top: 9px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-top: 1px solid var(--border-subtle);
 }
 
-/* 底部左侧：ID */
 .meta-id {
-  @apply text-slate-600 text-[9px] font-mono truncate;
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-/* 底部右侧：来源 — 微型发光药丸 */
 .source-tag {
-  @apply text-blue-400 text-[8px] font-mono uppercase px-1.5 py-0.5 rounded
-    border border-blue-500/20 bg-blue-500/10 shrink-0;
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 9.5px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  background: var(--accent-primary-soft);
+  border: 1px solid var(--accent-primary-border);
+  color: #93B4FF;
 }
 
 /* ==================== 空状态 ==================== */
 .empty-state {
-  @apply flex flex-col items-center justify-center gap-3 py-20 text-slate-500;
-}
-.empty-state p {
-  @apply text-[15px] text-center leading-6;
-}
-.empty-state strong {
-  @apply text-slate-200;
-}
-
-/* ==================== 批量修复进度对话框 ==================== */
-.repair-dialog-body {
-  @apply py-2;
-}
-.repair-message {
-  @apply text-slate-300 text-sm mb-4 leading-relaxed min-h-[42px];
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 64px 24px;
+  text-align: center;
 }
 
-/* ==================== 清洗确认弹窗 — 深色科技风 ====================
-   ElMessageBox teleport 到 body，scoped 样式需 :global 穿透 */
-:global(.cleanup-confirm) {
-  @apply rounded-xl border border-white/10;
-  background: rgba(15, 23, 42, 0.97) !important;
-  box-shadow: 0 0 30px rgba(234, 179, 8, 0.08);
-}
-:global(.cleanup-confirm .el-message-box__title) {
-  @apply text-amber-400 font-bold;
-}
-:global(.cleanup-confirm .el-message-box__content) {
-  @apply text-slate-300 text-sm leading-relaxed;
-}
-:global(.cleanup-confirm .el-message-box__btns .el-button--cancel) {
-  @apply text-slate-400 bg-white/5 border border-white/10 hover:bg-white/10;
+.empty-icon-wrap {
+  width: 56px;
+  height: 56px;
+  border-radius: var(--radius-lg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-tertiary);
+  margin-bottom: 4px;
 }
 
-/* ==================== 分页栏 ==================== */
+.empty-title {
+  font-size: 14px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.empty-title strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.empty-desc {
+  font-size: 12.5px;
+  color: var(--text-tertiary);
+}
+
+/* ==================== 底部分页 ==================== */
 .pagination-bar {
-  @apply flex justify-center mt-7 pt-4;
+  display: flex;
+  justify-content: center;
+  padding-top: 20px;
+  margin-top: 4px;
+  border-top: 1px solid var(--border-subtle);
 }
 
-/* ---- 分页器黑化 — 融入暗黑科技风 ---- */
-.pagination-bar :deep(.el-pagination button),
-.pagination-bar :deep(.el-pagination .el-pager li) {
-  @apply bg-transparent text-slate-400 rounded-md transition-colors;
-}
-.pagination-bar :deep(.el-pagination .el-pager li.is-active) {
-  @apply bg-blue-600 text-white shadow-[0_0_8px_rgba(59,130,246,0.5)];
-}
-.pagination-bar :deep(.el-pagination .el-pager li:hover:not(.is-active)),
-.pagination-bar :deep(.el-pagination button:hover:not(:disabled)) {
-  @apply bg-blue-500/10 text-blue-400;
-}
-.pagination-bar :deep(.el-pagination button:disabled) {
-  @apply bg-transparent text-slate-600;
+.pagination-bar :deep(.el-pagination) {
+  gap: 4px;
 }
 
-/* ==================== 图标旋转 ==================== */
+.pagination-bar :deep(.el-pagination__total) {
+  margin-left: 10px;
+  font-size: 12.5px;
+  color: var(--text-tertiary);
+}
+
+/* ==================== 批量修复进度弹窗 ==================== */
+.repair-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.repair-status-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.repair-status-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.repair-percent {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent-primary);
+}
+
+.repair-progress :deep(.el-progress-bar__outer) {
+  background-color: var(--bg-active);
+  border-radius: var(--radius-full);
+}
+
+.repair-progress :deep(.el-progress-bar__inner) {
+  border-radius: var(--radius-full);
+}
+
+.repair-message {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+  min-height: 44px;
+}
+
+.repair-dialog-footer {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* ==================== 清洗确认弹窗（ElMessageBox 挂载于 body） ==================== */
+:global(.cleanup-confirm) {
+  background: var(--bg-surface) !important;
+  border: 1px solid var(--border-default) !important;
+  border-radius: var(--radius-xl) !important;
+  box-shadow: var(--shadow-lg) !important;
+}
+
+:global(.cleanup-confirm .el-message-box__title) {
+  color: var(--text-primary);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+:global(.cleanup-confirm .el-message-box__content) {
+  color: var(--text-secondary);
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+
+/* ==================== 图标旋转动画 ==================== */
 .is-spinning {
   animation: spin 0.8s linear infinite;
 }
+
 @keyframes spin {
-  to { transform: rotate(360deg); }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
-/* ==================== 响应式 ==================== */
-@media screen and (max-width: 768px) {
-  .actor-library {
-    padding: 12px;
+/* ==================== 移动端响应式 ==================== */
+@media (max-width: 768px) {
+  .actor-content {
+    padding: 14px 14px 24px;
+    gap: 14px;
   }
 
-  .top-bar {
-    @apply p-3 flex-col items-stretch;
+  .actor-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 10px 12px;
   }
 
-  .bar-left {
-    @apply flex-col w-full;
-  }
-
-  .search-input {
+  .toolbar-filters {
     width: 100%;
   }
 
+  .search-input,
   .filter-select {
     width: 100%;
   }
 
-  .bar-right {
-    @apply justify-center;
+  .toolbar-summary {
+    justify-content: flex-end;
+  }
+
+  .card-grid {
+    gap: 12px;
+  }
+
+  .refresh-btn {
+    opacity: 1;
+    transform: none;
+  }
+
+  .info-section {
+    padding: 2px 10px 10px;
   }
 
   .actor-name {
-    @apply text-sm;
+    font-size: 13.5px;
   }
 }
 </style>

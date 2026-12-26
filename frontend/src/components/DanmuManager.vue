@@ -485,47 +485,69 @@ onUnmounted(() => {
 
 <template>
   <div class="danmu-root">
-    <!-- ==================== 沉浸感背景光效 ==================== -->
-    <div class="ambient ambient-a"></div>
-    <div class="ambient ambient-b"></div>
-    <div class="grid-overlay"></div>
-
-    <!-- ==================== 未配置横幅 ==================== -->
-    <div v-if="!configured" class="warn-banner fade-up">
-      <CircleAlert :size="18" />
-      <span>尚未配置弹幕服务。请到「基础配置 → 弹幕服务」填写服务地址与 API 密钥。</span>
-      <span v-if="baseUrl" class="text-white/40">{{ baseUrl }}</span>
-    </div>
-
-    <!-- ==================== 吸顶操作栏 ==================== -->
-    <div class="sticky-bar">
-      <div class="min-w-0">
-        <h1 class="page-title">媒体弹幕管理</h1>
-        <p class="mt-0.5 text-xs tracking-widest text-slate-500">搜索 → 过滤分集 → 重整序号 → 导入弹幕库 · 按本项目媒体信息汉化展示</p>
+    <!-- ==================== 吸顶页头 ==================== -->
+    <header class="cinema-header">
+      <div class="cinema-header-title-group">
+        <div class="cinema-header-title-row">
+          <h1 class="cinema-title">媒体弹幕管理</h1>
+          <span v-if="configured" class="cinema-pill cinema-nums">
+            弹幕库 {{ libraryItems.length }}
+          </span>
+          <span v-if="activeTaskCount > 0" class="cinema-pill cinema-pill--primary cinema-nums">
+            {{ activeTaskCount }} 个任务进行中
+          </span>
+        </div>
+        <p class="cinema-subtitle">搜索 → 过滤分集 → 重整序号 → 导入弹幕库 · 按本项目媒体信息汉化展示</p>
       </div>
-      <div class="flex gap-3">
-        <button type="button" class="btn btn-primary" :disabled="!configured" @click="loadLibrary()">
-          <RefreshCw :size="16" :class="{ 'animate-spin': libraryLoading }" />
+      <div class="cinema-header-actions">
+        <button
+          type="button"
+          class="cinema-btn cinema-btn--primary"
+          :disabled="!configured"
+          @click="loadLibrary()"
+        >
+          <RefreshCw :size="15" :class="{ 'animate-spin': libraryLoading }" />
           <span>刷新</span>
         </button>
       </div>
-    </div>
+    </header>
 
-    <div class="content">
+    <div class="danmu-content">
+      <!-- ==================== 未配置横幅 ==================== -->
+      <div v-if="!configured" class="warn-banner">
+        <CircleAlert :size="17" class="warn-icon" />
+        <span class="warn-text">尚未配置弹幕服务。请到「基础配置 → 弹幕服务」填写服务地址与 API 密钥。</span>
+        <span v-if="baseUrl" class="warn-url cinema-mono">{{ baseUrl }}</span>
+      </div>
+
       <!-- ==================== 双 Tab ==================== -->
-      <div class="tabs-wrap fade-up">
-        <button
-          type="button" class="tab-btn" :class="{ active: activeTab === 'library' }"
-          @click="activeTab = 'library'"
-        >
-          <MessageSquare :size="15" />弹幕库
-        </button>
-        <button
-          type="button" class="tab-btn" :class="{ active: activeTab === 'import' }"
-          @click="activeTab = 'import'"
-        >
-          <Download :size="15" />搜索导入
-        </button>
+      <div class="tabs-bar">
+        <div class="tabs-wrap" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="activeTab === 'library'"
+            class="tab-btn"
+            :class="{ active: activeTab === 'library' }"
+            @click="activeTab = 'library'"
+          >
+            <MessageSquare :size="15" />
+            <span>弹幕库</span>
+            <span v-if="libraryItems.length" class="tab-count cinema-nums">{{ libraryItems.length }}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="activeTab === 'import'"
+            class="tab-btn"
+            :class="{ active: activeTab === 'import' }"
+            @click="activeTab = 'import'"
+          >
+            <Download :size="15" />
+            <span>搜索导入</span>
+            <span v-if="activeTaskCount > 0" class="tab-count tab-count--accent cinema-nums">{{ activeTaskCount }}</span>
+          </button>
+        </div>
       </div>
 
       <!-- ================================================================
@@ -533,33 +555,55 @@ onUnmounted(() => {
       ================================================================= -->
       <template v-if="activeTab === 'library'">
         <!-- 过滤条 -->
-        <div class="glass-card fade-up" style="--d: 60ms">
-          <div class="filter-row">
-            <div class="filter-item grow">
-              <span class="filter-label">关键词</span>
-              <el-input v-model="filterKeyword" placeholder="按标题搜索弹幕库" clearable />
-            </div>
-            <span class="filter-count">{{ filteredItems.length }} / {{ libraryItems.length }}</span>
+        <div class="cinema-toolbar filter-toolbar">
+          <div class="filter-item grow">
+            <span class="filter-label">关键词</span>
+            <el-input
+              v-model="filterKeyword"
+              placeholder="按标题搜索弹幕库"
+              clearable
+            />
           </div>
+          <span class="cinema-pill cinema-nums filter-count">
+            {{ filteredItems.length }} / {{ libraryItems.length }}
+          </span>
         </div>
 
         <!-- 主表 -->
-        <div class="glass-card fade-up" style="--d: 120ms">
+        <div class="cinema-panel table-panel">
           <el-table
             v-loading="libraryLoading"
             :data="filteredItems"
             row-key="anime_id"
-            class="danmu-table"
+            class="danmu-table cinema-nums"
             empty-text="弹幕库暂无数据"
           >
-            <el-table-column prop="danmu_title" label="标题" min-width="260" show-overflow-tooltip />
-            <el-table-column prop="year" label="年份" width="80" />
-            <el-table-column label="类型" width="90">
-              <template #default="{ row }">{{ typeLabel(row.type) }}</template>
+            <el-table-column prop="danmu_title" label="标题" min-width="260" show-overflow-tooltip>
+              <template #default="{ row }">
+                <span class="title-cell">{{ row.danmu_title }}</span>
+              </template>
             </el-table-column>
-            <el-table-column prop="episode_count" label="集数" width="70" />
-            <el-table-column prop="source_count" label="源" width="60" />
-            <el-table-column label="操作" width="140" fixed="right">
+            <el-table-column prop="year" label="年份" width="84">
+              <template #default="{ row }">
+                <span class="num-cell">{{ row.year ?? '—' }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="类型" width="96">
+              <template #default="{ row }">
+                <span class="cinema-pill">{{ typeLabel(row.type) }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column prop="episode_count" label="集数" width="76">
+              <template #default="{ row }">
+                <span class="num-cell">{{ row.episode_count ?? '—' }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column prop="source_count" label="源" width="66">
+              <template #default="{ row }">
+                <span class="num-cell">{{ row.source_count ?? '—' }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="136" fixed="right">
               <template #default="{ row }">
                 <el-button link type="primary" size="small" @click="openDetail(row)">详情</el-button>
                 <el-button link type="danger" size="small" @click="deleteAnime(row)">删除</el-button>
@@ -574,90 +618,157 @@ onUnmounted(() => {
       ================================================================= -->
       <template v-else>
         <!-- 导入任务列表面板（显示所有任务，活动任务置顶，轮询刷新） -->
-        <div class="glass-card task-banner fade-up">
-          <div class="flex items-center gap-3">
-            <ListOrdered :size="18" class="text-cyan-400" />
-            <span class="text-sm font-semibold text-white">导入任务</span>
-            <span class="text-xs text-slate-500">{{ activeTaskCount }} 个进行中</span>
-            <span class="grow"></span>
-            <button type="button" class="btn btn-primary btn-sm" :disabled="tasksLoading" @click="loadTasks()">
+        <div class="cinema-panel task-panel">
+          <div class="panel-head">
+            <div class="panel-head-left">
+              <ListOrdered :size="16" class="panel-icon" />
+              <h2 class="panel-title">导入任务</h2>
+              <span
+                class="cinema-pill cinema-nums"
+                :class="{ 'cinema-pill--primary': activeTaskCount > 0 }"
+              >
+                {{ activeTaskCount }} 个进行中
+              </span>
+            </div>
+            <button
+              type="button"
+              class="cinema-btn cinema-btn--sm"
+              :disabled="tasksLoading"
+              @click="loadTasks()"
+            >
               <RefreshCw :size="14" :class="{ 'animate-spin': tasksLoading }" />
               <span>刷新</span>
             </button>
           </div>
-          <el-table
-            v-loading="tasksLoading" :data="taskList" row-key="task_id"
-            class="danmu-table mt-3" max-height="300" empty-text="暂无任务"
-          >
-            <el-table-column prop="title" label="标题" min-width="240" show-overflow-tooltip />
-            <el-table-column label="状态" width="90">
-              <template #default="{ row }">
-                <el-tag :type="statusMeta(row.status).type" size="small" effect="light" round>
-                  {{ statusMeta(row.status).label }}
-                </el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column label="进度" width="140">
-              <template #default="{ row }">
-                <el-progress v-if="isRunning(row)" :percentage="row.progress ?? 0" :stroke-width="6" color="#06b6d4" />
-                <span v-else-if="isWaiting(row)" class="text-xs text-amber-400">等待中…</span>
-                <span v-else-if="row.progress != null" class="text-xs text-slate-400">{{ row.progress }}%</span>
-                <span v-else class="text-slate-600">—</span>
-              </template>
-            </el-table-column>
-            <el-table-column prop="description" label="描述" min-width="220" show-overflow-tooltip />
-            <el-table-column label="时间" width="150">
-              <template #default="{ row }">{{ row.created_at || '—' }}</template>
-            </el-table-column>
-          </el-table>
+          <div class="table-wrap">
+            <el-table
+              v-loading="tasksLoading"
+              :data="taskList"
+              row-key="task_id"
+              class="danmu-table cinema-nums"
+              max-height="300"
+              empty-text="暂无任务"
+            >
+              <el-table-column prop="title" label="标题" min-width="240" show-overflow-tooltip>
+                <template #default="{ row }">
+                  <span class="title-cell">{{ row.title }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column label="状态" width="94">
+                <template #default="{ row }">
+                  <el-tag :type="statusMeta(row.status).type" size="small">
+                    {{ statusMeta(row.status).label }}
+                  </el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column label="进度" width="148">
+                <template #default="{ row }">
+                  <el-progress
+                    v-if="isRunning(row)"
+                    :percentage="row.progress ?? 0"
+                    :stroke-width="6"
+                    color="#5E8BFF"
+                  />
+                  <span v-else-if="isWaiting(row)" class="status-waiting">等待中…</span>
+                  <span v-else-if="row.progress != null" class="num-cell">{{ row.progress }}%</span>
+                  <span v-else class="text-faint">—</span>
+                </template>
+              </el-table-column>
+              <el-table-column prop="description" label="描述" min-width="220" show-overflow-tooltip />
+              <el-table-column label="时间" width="156">
+                <template #default="{ row }">
+                  <span class="cinema-mono time-cell">{{ row.created_at || '—' }}</span>
+                </template>
+              </el-table-column>
+            </el-table>
+          </div>
         </div>
 
         <!-- 搜索条 -->
-        <div class="glass-card fade-up" style="--d: 60ms">
+        <div class="cinema-panel search-panel">
           <div class="search-row">
             <el-input
-              v-model="searchKeyword" placeholder="输入关键词，如：天才厨人" class="grow"
+              v-model="searchKeyword"
+              placeholder="输入关键词，如：天才厨人"
+              class="search-input"
               @keyup.enter="doSearch"
             />
-            <div class="w-28">
-              <el-input-number v-model="searchSeason" :min="1" :max="30" placeholder="季" controls-position="right" class="w-full" />
+            <div class="season-input">
+              <el-input-number
+                v-model="searchSeason"
+                :min="1"
+                :max="30"
+                placeholder="季"
+                controls-position="right"
+                class="w-full cinema-nums"
+              />
             </div>
-            <button type="button" class="btn btn-primary" :disabled="searching" @click="doSearch">
-              <Search :size="16" :class="{ 'animate-spin': searching }" />
+            <button
+              type="button"
+              class="cinema-btn cinema-btn--primary search-submit"
+              :disabled="searching"
+              @click="doSearch"
+            >
+              <Search :size="15" :class="{ 'animate-spin': searching }" />
               <span>{{ searching ? '搜索中…' : '搜索' }}</span>
             </button>
           </div>
-          <div v-if="searchId" class="search-hint">
-            <span :class="searchExpired ? 'text-red-400' : 'text-slate-400'">
+          <div v-if="searchId" class="search-hint cinema-nums">
+            <span :class="searchExpired ? 'hint-danger' : 'hint-muted'">
               searchId 有效期 {{ searchExpireText }}
             </span>
-            <span v-if="searchExpired" class="ml-2 text-red-400">已过期，请重新搜索</span>
+            <span v-if="searchExpired" class="hint-danger hint-extra">已过期，请重新搜索</span>
           </div>
         </div>
 
         <!-- 搜索结果 -->
-        <div class="glass-card fade-up" style="--d: 120ms">
-          <div class="card-head2">
-            <h2 class="text-[15px] font-bold tracking-wide text-white">搜索结果</h2>
-            <span v-if="searchResults.length" class="text-xs text-slate-500">{{ searchResults.length }} 个数据源</span>
+        <div class="cinema-panel table-panel">
+          <div class="panel-head">
+            <div class="panel-head-left">
+              <h2 class="panel-title">搜索结果</h2>
+              <span v-if="searchResults.length" class="cinema-pill cinema-nums">
+                {{ searchResults.length }} 个数据源
+              </span>
+            </div>
           </div>
           <el-table
-            v-loading="searching" :data="searchResults" row-key="result_index"
-            class="danmu-table" empty-text="请先搜索"
+            v-loading="searching"
+            :data="searchResults"
+            row-key="result_index"
+            class="danmu-table cinema-nums"
+            empty-text="请先搜索"
           >
-            <el-table-column label="数据源" width="120">
+            <el-table-column label="数据源" width="124">
               <template #default="{ row }">
-                <el-tag size="small" effect="plain">{{ row.provider }}</el-tag>
+                <el-tag size="small" type="info">{{ row.provider }}</el-tag>
               </template>
             </el-table-column>
-            <el-table-column prop="title" label="标题" min-width="180" />
-            <el-table-column label="类型" width="90">
-              <template #default="{ row }">{{ typeLabel(row.type) }}</template>
+            <el-table-column prop="title" label="标题" min-width="180" show-overflow-tooltip>
+              <template #default="{ row }">
+                <span class="title-cell">{{ row.title }}</span>
+              </template>
             </el-table-column>
-            <el-table-column prop="season" label="季" width="60" />
-            <el-table-column prop="year" label="年份" width="80" />
-            <el-table-column prop="episodeCount" label="集数" width="80" />
-            <el-table-column label="操作" width="160" fixed="right">
+            <el-table-column label="类型" width="96">
+              <template #default="{ row }">
+                <span class="cinema-pill">{{ typeLabel(row.type) }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column prop="season" label="季" width="64">
+              <template #default="{ row }">
+                <span class="num-cell">{{ row.season ?? '—' }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column prop="year" label="年份" width="84">
+              <template #default="{ row }">
+                <span class="num-cell">{{ row.year ?? '—' }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column prop="episodeCount" label="集数" width="80">
+              <template #default="{ row }">
+                <span class="num-cell">{{ row.episodeCount ?? '—' }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="156" fixed="right">
               <template #default="{ row }">
                 <el-button link type="primary" size="small" @click="openEdit(row)">选择并编辑分集</el-button>
               </template>
@@ -669,58 +780,81 @@ onUnmounted(() => {
 
     <!-- ==================== 详情抽屉（三级） ==================== -->
     <el-drawer
-      v-model="detailVisible" :title="detail?.danmu_title || '详情'"
-      size="560px" :with-header="true"
+      v-model="detailVisible"
+      :title="detail?.danmu_title || '详情'"
+      size="560px"
+      :with-header="true"
+      class="danmu-drawer"
     >
       <div v-loading="detailLoading" class="drawer-body">
         <!-- 作品信息卡 -->
         <div v-if="detail" class="anime-card">
-          <div class="flex items-start justify-between gap-2">
-            <div class="min-w-0">
-              <h3 class="text-base font-bold text-white">{{ detail.danmu_title }}</h3>
+          <div class="anime-card-inner">
+            <h3 class="anime-title">{{ detail.danmu_title }}</h3>
 
-              <!-- 备选名字（名字1/2/3） -->
-              <div v-if="cnAliases.length" class="mt-2 flex flex-wrap items-center gap-2">
-                <span class="alias-label">备选名字</span>
-                <el-tag v-for="a in cnAliases" :key="a" size="small" effect="plain" type="info">{{ a }}</el-tag>
-              </div>
-              <!-- 原名（英文/日文/罗马音） -->
-              <div v-if="origNames.length" class="mt-1.5 flex flex-wrap items-center gap-2">
-                <span class="alias-label">原名</span>
-                <el-tag v-for="a in origNames" :key="a" size="small" effect="plain">{{ a }}</el-tag>
-              </div>
+            <!-- 备选名字（名字1/2/3） -->
+            <div v-if="cnAliases.length" class="alias-row">
+              <span class="alias-label">备选名字</span>
+              <el-tag v-for="a in cnAliases" :key="a" size="small" type="info">{{ a }}</el-tag>
+            </div>
+            <!-- 原名（英文/日文/罗马音） -->
+            <div v-if="origNames.length" class="alias-row">
+              <span class="alias-label">原名</span>
+              <el-tag v-for="a in origNames" :key="a" size="small" type="primary">{{ a }}</el-tag>
+            </div>
 
-              <div class="mt-2 flex flex-wrap gap-4 text-xs text-slate-400">
-                <span>类型 {{ typeLabel(detail.type) }}</span>
-                <span>年份 {{ detail.year ?? '—' }}</span>
-                <span>集数 {{ detail.episode_count ?? '—' }}</span>
-                <span>数据源 {{ detail.source_count ?? '—' }}</span>
-                <span v-if="detail.tmdb_id">TMDB {{ detail.tmdb_id }}</span>
-              </div>
+            <div class="anime-meta cinema-nums">
+              <span class="meta-chip">
+                <span class="meta-key">类型</span>
+                <span class="meta-val">{{ typeLabel(detail.type) }}</span>
+              </span>
+              <span class="meta-chip">
+                <span class="meta-key">年份</span>
+                <span class="meta-val">{{ detail.year ?? '—' }}</span>
+              </span>
+              <span class="meta-chip">
+                <span class="meta-key">集数</span>
+                <span class="meta-val">{{ detail.episode_count ?? '—' }}</span>
+              </span>
+              <span class="meta-chip">
+                <span class="meta-key">数据源</span>
+                <span class="meta-val">{{ detail.source_count ?? '—' }}</span>
+              </span>
+              <span v-if="detail.tmdb_id" class="meta-chip">
+                <span class="meta-key">TMDB</span>
+                <span class="meta-val cinema-mono">{{ detail.tmdb_id }}</span>
+              </span>
             </div>
           </div>
         </div>
 
         <!-- 数据源列表（点击展开分集，懒加载） -->
-        <div class="mt-5">
-          <div class="section-title">数据源 ({{ detailSources.length }})</div>
-          <div v-loading="sourcesLoading" class="space-y-3">
+        <div class="sources-section">
+          <div class="section-head">
+            <span class="section-title">数据源</span>
+            <span class="cinema-pill cinema-nums">{{ detailSources.length }}</span>
+          </div>
+          <div v-loading="sourcesLoading" class="sources-list">
             <div v-for="src in detailSources" :key="src.source_id" class="source-card">
-              <div class="flex items-center justify-between">
-                <div class="flex items-center gap-2">
-                  <el-tag size="small" effect="plain">{{ src.provider_name }}</el-tag>
-                  <span v-if="src.is_finished" class="text-[10px] text-emerald-400">已完结</span>
-                  <span class="text-[11px] text-slate-500">{{ episodesBySource[src.source_id]?.length ?? '' }}</span>
+              <div class="source-head">
+                <div class="source-meta">
+                  <el-tag size="small" type="info">{{ src.provider_name }}</el-tag>
+                  <span v-if="src.is_finished" class="cinema-pill cinema-pill--success">已完结</span>
+                  <span v-if="episodesBySource[src.source_id]" class="source-ep-count cinema-nums">
+                    {{ episodesBySource[src.source_id].length }} 集
+                  </span>
                 </div>
-                <div class="flex items-center gap-1">
+                <div class="source-actions">
                   <el-button
-                    link type="primary" size="small"
+                    link
+                    type="primary"
+                    size="small"
                     @click="toggleSourceEpisodes(src)"
                   >
                     {{ episodesBySource[src.source_id] ? '折叠' : '展开分集' }}
                   </el-button>
                   <el-button link type="danger" size="small" @click="deleteSource(src)">
-                    <Trash2 :size="13" />删源
+                    <Trash2 :size="13" class="inline-icon" />删源
                   </el-button>
                 </div>
               </div>
@@ -729,17 +863,24 @@ onUnmounted(() => {
               <div v-if="episodesBySource[src.source_id] || episodesLoading[src.source_id]" class="episodes-panel">
                 <el-table
                   v-loading="episodesLoading[src.source_id]"
-                  :data="episodesBySource[src.source_id] || []" size="small" max-height="320"
-                  class="danmu-table" empty-text="该源暂无分集"
+                  :data="episodesBySource[src.source_id] || []"
+                  size="small"
+                  max-height="320"
+                  class="danmu-table cinema-nums"
+                  empty-text="该源暂无分集"
                 >
-                  <el-table-column prop="episode_index" label="集" width="60" />
-                  <el-table-column prop="title" label="标题" min-width="160" show-overflow-tooltip />
-                  <el-table-column label="弹幕" width="80">
+                  <el-table-column prop="episode_index" label="集" width="60">
                     <template #default="{ row }">
-                      <span class="text-slate-400">{{ row.comment_count ?? '—' }}</span>
+                      <span class="cinema-mono num-cell">{{ row.episode_index }}</span>
                     </template>
                   </el-table-column>
-                  <el-table-column label="" width="56" align="right">
+                  <el-table-column prop="title" label="标题" min-width="160" show-overflow-tooltip />
+                  <el-table-column label="弹幕" width="84">
+                    <template #default="{ row }">
+                      <span class="num-cell">{{ row.comment_count ?? '—' }}</span>
+                    </template>
+                  </el-table-column>
+                  <el-table-column label="" width="52" align="right">
                     <template #default="{ row }">
                       <el-button link type="danger" size="small" @click="deleteEpisode(row, src)">
                         <Trash2 :size="13" />
@@ -756,357 +897,706 @@ onUnmounted(() => {
 
     <!-- ==================== 编辑分集对话框 ==================== -->
     <el-dialog
-      v-model="editVisible" width="820px" :title="`编辑分集 — ${editResult?.title || ''}（${editResult?.provider || ''}）`"
+      v-model="editVisible"
+      width="820px"
+      :title="`编辑分集 — ${editResult?.title || ''}（${editResult?.provider || ''}）`"
       :close-on-click-modal="false"
     >
-      <div class="mb-3 flex items-center justify-between">
-        <span class="text-sm text-slate-400">
-          已勾选 <b class="text-cyan-400">{{ editCheckedCount }}</b> / {{ editEpisodes.length }} 集
+      <div class="edit-toolbar">
+        <span class="edit-summary cinema-nums">
+          已勾选 <strong class="accent-count">{{ editCheckedCount }}</strong> / {{ editEpisodes.length }} 集
         </span>
-        <div class="flex gap-2">
+        <div class="edit-toolbar-actions">
           <el-checkbox :model-value="editCheckedCount === editEpisodes.length" @change="toggleAll">
             全选
           </el-checkbox>
-          <button type="button" class="btn btn-ghost btn-sm" @click="autoRenumber">
-            <ListOrdered :size="13" />一键重排序号
+          <button type="button" class="cinema-btn cinema-btn--sm" @click="autoRenumber">
+            <ListOrdered :size="13" />
+            <span>一键重排序号</span>
           </button>
         </div>
       </div>
 
       <div v-loading="editLoading" class="edit-table-wrap">
         <el-table
-          :data="editEpisodes" size="small" row-key="episodeId" max-height="420"
-          class="danmu-table" empty-text="加载分集列表…"
+          :data="editEpisodes"
+          size="small"
+          row-key="episodeId"
+          max-height="420"
+          class="danmu-table cinema-nums"
+          empty-text="加载分集列表…"
         >
           <el-table-column width="44" align="center">
             <template #default="{ row }">
               <el-checkbox v-model="row.checked" />
             </template>
           </el-table-column>
-          <el-table-column label="排序" width="92" align="center">
+          <el-table-column label="排序" width="88" align="center">
             <template #default="{ $index }">
-              <div class="flex items-center justify-center gap-0.5">
-                <button type="button" class="icon-btn" :disabled="$index === 0" @click="moveUp($index)"><ChevronUp :size="13" /></button>
-                <button type="button" class="icon-btn" :disabled="$index === editEpisodes.length - 1" @click="moveDown($index)"><ChevronDown :size="13" /></button>
+              <div class="order-controls">
+                <button
+                  type="button"
+                  class="order-btn"
+                  :disabled="$index === 0"
+                  @click="moveUp($index)"
+                >
+                  <ChevronUp :size="13" />
+                </button>
+                <button
+                  type="button"
+                  class="order-btn"
+                  :disabled="$index === editEpisodes.length - 1"
+                  @click="moveDown($index)"
+                >
+                  <ChevronDown :size="13" />
+                </button>
               </div>
             </template>
           </el-table-column>
-          <el-table-column label="集数" width="96" align="center">
+          <el-table-column label="集数" width="104" align="center">
             <template #default="{ row }">
-              <el-input-number v-model="row.episodeIndex" :min="1" :max="999" size="small" controls-position="right" class="w-20" />
+              <el-input-number
+                v-model="row.episodeIndex"
+                :min="1"
+                :max="999"
+                size="small"
+                controls-position="right"
+                class="ep-index-input cinema-nums"
+              />
             </template>
           </el-table-column>
           <el-table-column prop="title" label="标题" min-width="200" show-overflow-tooltip />
-          <el-table-column label="数据源" width="90">
+          <el-table-column label="数据源" width="96">
             <template #default="{ row }">
-              <el-tag size="small" effect="plain">{{ row.provider }}</el-tag>
+              <el-tag size="small" type="info">{{ row.provider }}</el-tag>
             </template>
           </el-table-column>
         </el-table>
       </div>
 
       <template #footer>
-        <span v-if="editVisible" class="float-left text-xs text-slate-600">
-          导入前 {{ searchExpireText }} 内有效，过期请重新搜索
-        </span>
-        <button type="button" class="btn btn-ghost btn-sm" @click="editVisible = false">
-          <X :size="14" />取消
-        </button>
-        <button type="button" class="btn btn-primary btn-sm" :disabled="importing || editLoading || !editCheckedCount" @click="submitImport">
-          <Download :size="14" />{{ importing ? '提交中…' : `导入 ${editCheckedCount} 集` }}
-        </button>
+        <div class="edit-footer">
+          <span v-if="editVisible" class="footer-hint cinema-nums">
+            导入前 {{ searchExpireText }} 内有效，过期请重新搜索
+          </span>
+          <div class="footer-actions">
+            <button type="button" class="cinema-btn cinema-btn--sm" @click="editVisible = false">
+              <X :size="14" />
+              <span>取消</span>
+            </button>
+            <button
+              type="button"
+              class="cinema-btn cinema-btn--primary cinema-btn--sm cinema-nums"
+              :disabled="importing || editLoading || !editCheckedCount"
+              @click="submitImport"
+            >
+              <Download :size="14" />
+              <span>{{ importing ? '提交中…' : `导入 ${editCheckedCount} 集` }}</span>
+            </button>
+          </div>
+        </div>
       </template>
     </el-dialog>
   </div>
 </template>
 
-<style scoped lang="postcss">
+<style scoped>
 /* ==================== 根容器 ==================== */
 .danmu-root {
-  position: relative;
-  z-index: 1;
-  max-width: 1180px;
-  margin: 0 auto;
-  padding: 16px 24px 40px;
+  min-height: 100%;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
 }
 
-.ambient {
-  position: fixed;
-  border-radius: 50%;
-  pointer-events: none;
-  z-index: 0;
-}
-.ambient-a {
-  width: 560px; height: 560px;
-  top: -180px; right: -140px;
-  background: radial-gradient(circle, rgba(6, 182, 212, 0.12), transparent 70%);
-}
-.ambient-b {
-  width: 480px; height: 480px;
-  bottom: -160px; left: -120px;
-  background: radial-gradient(circle, rgba(59, 130, 246, 0.1), transparent 70%);
-}
-.grid-overlay {
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 0;
-  background-image:
-    linear-gradient(rgba(148, 163, 184, 0.045) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(148, 163, 184, 0.045) 1px, transparent 1px);
-  background-size: 46px 46px;
-  -webkit-mask-image: radial-gradient(ellipse 85% 65% at 50% 0%, #000 30%, transparent 78%);
-          mask-image: radial-gradient(ellipse 85% 65% at 50% 0%, #000 30%, transparent 78%);
+.danmu-content {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 20px 24px 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
 
 /* ==================== 未配置横幅 ==================== */
 .warn-banner {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
   padding: 12px 16px;
-  margin-bottom: 10px;
-  border-radius: 12px;
-  border: 1px solid rgba(245, 158, 11, 0.35);
-  background: linear-gradient(135deg, rgba(245, 158, 11, 0.12), rgba(245, 158, 11, 0.04));
-  color: #fcd34d;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--accent-yellow-border);
+  background: var(--accent-yellow-soft);
+  box-shadow: var(--specular-top);
+  color: #FCD34D;
   font-size: 13px;
-  backdrop-filter: blur(14px);
+  line-height: 1.45;
 }
 
-/* ==================== 吸顶操作栏 ==================== */
-.sticky-bar {
-  position: sticky;
-  top: 0;
-  z-index: 50;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
-  padding: 16px 4px;
-  margin-bottom: 10px;
-  background: rgba(11, 17, 32, 0.62);
-  backdrop-filter: blur(20px) saturate(160%);
-  -webkit-backdrop-filter: blur(20px) saturate(160%);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+.warn-icon {
+  flex-shrink: 0;
+  color: var(--accent-yellow);
 }
-.page-title {
-  font-size: 20px;
-  font-weight: 800;
-  letter-spacing: 0.3px;
-  color: #fff;
-  background: linear-gradient(90deg, #fff 20%, #67e8f9 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
+
+.warn-text {
+  flex: 1;
+  min-width: 200px;
+}
+
+.warn-url {
+  font-size: 12px;
+  color: var(--text-tertiary);
 }
 
 /* ==================== 双 Tab ==================== */
+.tabs-bar {
+  display: flex;
+  align-items: center;
+}
+
 .tabs-wrap {
   display: inline-flex;
+  align-items: center;
   gap: 4px;
   padding: 4px;
-  margin-bottom: 14px;
-  border-radius: 14px;
-  background: rgba(15, 23, 42, 0.6);
-  border: 1px solid rgba(255, 255, 255, 0.07);
-  backdrop-filter: blur(12px);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  box-shadow: var(--shadow-sm);
 }
+
 .tab-btn {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  padding: 8px 18px;
-  border-radius: 10px;
-  border: none;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
   background: transparent;
-  color: #94a3b8;
-  font-size: 13.5px;
-  font-weight: 600;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 500;
   font-family: inherit;
   cursor: pointer;
-  transition: all 0.2s;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
 }
-.tab-btn:hover { color: #e2e8f0; }
+
+.tab-btn:hover {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.04);
+}
+
 .tab-btn.active {
-  color: #fff;
-  background: linear-gradient(135deg, rgba(6, 182, 212, 0.25), rgba(59, 130, 246, 0.25));
-  box-shadow: inset 0 0 0 1px rgba(34, 211, 238, 0.35);
+  color: #93B4FF;
+  background: var(--accent-primary-soft);
+  border-color: var(--accent-primary-border);
+  box-shadow: var(--specular-top);
+  font-weight: 600;
 }
 
-/* ==================== 内容区 ==================== */
-.content {
-  @apply relative z-[1] grid grid-cols-1 gap-5;
+.tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--radius-xs);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-tertiary);
+  font-size: 11px;
+  font-weight: 600;
 }
 
-.glass-card {
-  @apply relative z-[1] overflow-hidden rounded-[22px] border border-white/10;
-  background: linear-gradient(160deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0.02));
-  backdrop-filter: blur(18px) saturate(140%);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
-  box-shadow: 0 24px 60px -24px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+.tab-btn.active .tab-count {
+  background: rgba(94, 139, 255, 0.18);
+  color: #93B4FF;
 }
 
-/* 过滤条 / 搜索条 */
-.filter-row, .search-row {
+.tab-count--accent {
+  background: var(--accent-primary-soft);
+  color: #93B4FF;
+}
+
+/* ==================== 工具栏 / 过滤 / 搜索 ==================== */
+.filter-toolbar {
+  justify-content: space-between;
+  padding: 12px 16px;
+}
+
+.filter-item {
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 16px 18px;
+  gap: 10px;
+}
+
+.filter-item.grow {
+  flex: 1;
+  min-width: 220px;
+}
+
+.filter-label {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+.filter-count {
+  flex-shrink: 0;
+}
+
+.search-panel {
+  overflow: hidden;
+}
+
+.search-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px;
   flex-wrap: wrap;
 }
-.filter-item { display: flex; align-items: center; gap: 8px; }
-.filter-item.grow { flex: 1; min-width: 220px; }
-.filter-label { font-size: 12.5px; color: #64748b; font-weight: 600; white-space: nowrap; }
-.filter-count { font-size: 12px; color: #64748b; white-space: nowrap; }
-.search-hint { padding: 0 18px 12px; font-size: 12px; }
 
-.task-banner { padding: 16px 18px; border: 1px solid rgba(6, 182, 212, 0.25); }
+.search-input {
+  flex: 1;
+  min-width: 220px;
+}
 
-.card-head2 {
+.season-input {
+  width: 112px;
+  flex-shrink: 0;
+}
+
+.search-hint {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 16px 12px;
+  font-size: 12px;
+}
+
+.hint-muted {
+  color: var(--text-tertiary);
+}
+
+.hint-danger {
+  color: var(--accent-red);
+}
+
+.hint-extra {
+  font-weight: 500;
+}
+
+/* ==================== 面板与表格 ==================== */
+.table-panel,
+.task-panel {
+  overflow: hidden;
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.panel-head-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.panel-icon {
+  color: var(--accent-primary);
+  flex-shrink: 0;
+}
+
+.panel-title {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+}
+
+.table-wrap {
+  width: 100%;
+}
+
+.danmu-table {
+  width: 100%;
+  --el-table-bg-color: transparent;
+  --el-table-tr-bg-color: transparent;
+  --el-table-header-bg-color: var(--bg-subtle);
+  --el-table-border-color: var(--border-subtle);
+  --el-table-text-color: var(--text-primary);
+  --el-table-header-text-color: var(--text-tertiary);
+  --el-table-row-hover-bg-color: rgba(255, 255, 255, 0.035);
+  background: transparent;
+}
+
+.danmu-table :deep(.el-table__inner-wrapper::before) {
+  display: none;
+}
+
+.danmu-table :deep(.el-table__empty-text) {
+  color: var(--text-tertiary);
+  font-size: 13px;
+}
+
+.title-cell {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.num-cell {
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.time-cell {
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.status-waiting {
+  font-size: 12px;
+  color: var(--accent-yellow);
+}
+
+.text-faint {
+  color: var(--text-faint);
+}
+
+/* ==================== 按钮补充尺寸 ==================== */
+.cinema-btn--sm {
+  height: 30px;
+  padding: 0 11px;
+  font-size: 12.5px;
+  border-radius: var(--radius-xs);
+}
+
+.inline-icon {
+  margin-right: 3px;
+}
+
+/* ==================== 详情抽屉 ==================== */
+.drawer-body {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.anime-card {
+  padding: 16px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-default);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-sm);
+}
+
+.anime-card-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.anime-title {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.015em;
+  color: var(--text-primary);
+}
+
+.alias-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.alias-label {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  margin-right: 2px;
+}
+
+.anime-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.meta-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: var(--radius-xs);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  font-size: 12px;
+}
+
+.meta-key {
+  color: var(--text-tertiary);
+}
+
+.meta-val {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.sources-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.section-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.section-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.sources-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.source-card {
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-default);
+  background: var(--bg-subtle);
+  box-shadow: var(--specular-top);
+  transition: border-color 0.16s ease;
+}
+
+.source-card:hover {
+  border-color: var(--border-hover);
+}
+
+.source-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 14px 18px 6px;
+  flex-wrap: wrap;
 }
 
-/* ==================== 表格 ==================== */
-.danmu-table {
-  --el-table-border-color: rgba(255, 255, 255, 0.06);
-  --el-table-header-bg-color: rgba(255, 255, 255, 0.03);
-  --el-table-tr-bg-color: transparent;
-  --el-table-row-hover-bg-color: rgba(6, 182, 212, 0.06);
-  --el-table-bg-color: transparent;
-  --el-table-text-color: #cbd5e1;
-  --el-table-header-text-color: #94a3b8;
-  background: transparent;
+.source-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
-.danmu-table :deep(.el-table__inner-wrapper::before) { display: none; }
-.danmu-table :deep(.el-table__empty-text) { color: #475569; }
 
-/* ==================== 按钮 ==================== */
-.btn {
+.source-ep-count {
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.source-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.episodes-panel {
+  margin-top: 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--bg-surface);
+}
+
+/* ==================== 编辑分集对话框 ==================== */
+.edit-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.edit-summary {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.accent-count {
+  color: var(--accent-primary);
+  font-weight: 600;
+}
+
+.edit-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.edit-table-wrap {
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-default);
+  background: var(--bg-subtle);
+  overflow: hidden;
+}
+
+.order-controls {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  padding: 10px 22px;
-  border-radius: 12px;
-  border: 1px solid transparent;
-  font-size: 14px;
-  font-weight: 600;
-  font-family: inherit;
-  color: #fff;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
-}
-.btn:disabled { opacity: 0.5; cursor: not-allowed; }
-.btn-sm { padding: 6px 12px; font-size: 12.5px; border-radius: 9px; }
-.btn-primary {
-  background: linear-gradient(135deg, #06b6d4 0%, #3b82f6 100%);
-  box-shadow: 0 4px 20px rgba(6, 182, 212, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.2);
-}
-.btn-primary:hover:not(:disabled) {
-  transform: translateY(-1px) scale(1.03);
-  box-shadow: 0 8px 30px rgba(6, 182, 212, 0.45), 0 0 26px rgba(59, 130, 246, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.2);
-}
-.btn-primary:active:not(:disabled) { transform: scale(0.98); }
-.btn-ghost {
-  border-color: rgba(148, 163, 184, 0.25);
-  background: rgba(255, 255, 255, 0.04);
-  color: #cbd5e1;
-}
-.btn-ghost:hover:not(:disabled) {
-  border-color: rgba(34, 211, 238, 0.5);
-  color: #e2e8f0;
-  transform: translateY(-1px);
+  gap: 4px;
 }
 
-.icon-btn {
-  width: 22px; height: 22px;
-  display: inline-flex; align-items: center; justify-content: center;
-  border-radius: 6px;
-  border: 1px solid rgba(148, 163, 184, 0.2);
-  background: rgba(255, 255, 255, 0.04);
-  color: #94a3b8;
+.order-btn {
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-default);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
   cursor: pointer;
-  transition: all 0.15s;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
-.icon-btn:hover:not(:disabled) { color: #22d3ee; border-color: rgba(34, 211, 238, 0.5); }
-.icon-btn:disabled { opacity: 0.3; cursor: not-allowed; }
 
-/* ==================== 详情抽屉 ==================== */
-.drawer-body { padding: 4px 2px; }
-.anime-card {
-  padding: 14px 16px;
-  border-radius: 14px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(255, 255, 255, 0.03);
+.order-btn:hover:not(:disabled) {
+  background: var(--bg-active);
+  border-color: var(--border-hover);
+  color: var(--text-primary);
 }
-.section-title {
-  margin-bottom: 10px;
-  font-size: 12.5px;
-  font-weight: 700;
-  letter-spacing: 1px;
-  color: #64748b;
+
+.order-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
 }
-.alias-label {
+
+.ep-index-input {
+  width: 82px;
+}
+
+.edit-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.footer-hint {
   font-size: 12px;
-  color: #64748b;
-  white-space: nowrap;
-}
-.source-card {
-  padding: 12px 14px;
-  border-radius: 12px;
-  border: 1px solid rgba(255, 255, 255, 0.07);
-  background: rgba(255, 255, 255, 0.025);
-}
-.episodes-panel { margin-top: 10px; }
-
-/* ==================== 编辑分集 ==================== */
-.edit-table-wrap { border-radius: 12px; overflow: hidden; }
-
-/* ==================== Element Plus 深度定制 ==================== */
-:deep(.el-input__wrapper), :deep(.el-textarea__inner) {
-  @apply rounded-xl bg-black/20 transition-shadow duration-200;
-  box-shadow: 0 0 0 1px rgba(148, 163, 184, 0.10);
-}
-:deep(.el-input__wrapper:hover) { box-shadow: 0 0 0 1px rgba(148, 163, 184, 0.28); }
-:deep(.el-input__wrapper.is-focus) {
-  background: rgba(6, 182, 212, 0.06);
-  box-shadow: 0 0 0 1px #22d3ee, 0 0 8px rgba(6, 182, 212, 0.5);
-}
-:deep(.el-input__inner) { color: #f1f5f9; }
-:deep(.el-input__inner::placeholder) { color: #475569; }
-
-:deep(.el-drawer), :deep(.el-dialog) { background: #0f172a; }
-:deep(.el-drawer__header), :deep(.el-dialog__header) { color: #fff; border-bottom: 1px solid rgba(255, 255, 255, 0.07); }
-:deep(.el-dialog__title) { color: #fff; font-weight: 700; }
-:deep(.el-drawer__body) { color: #cbd5e1; }
-
-/* ==================== 动画 ==================== */
-.fade-up {
-  opacity: 0;
-  animation: fadeUp 0.6s cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
-  animation-delay: var(--d, 0ms);
-}
-@keyframes fadeUp {
-  from { opacity: 0; transform: translateY(14px); }
-  to { opacity: 1; transform: translateY(0); }
+  color: var(--text-tertiary);
 }
 
+.footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+/* ==================== Element Plus 细节对齐 ==================== */
+:deep(.el-input-number .el-input__inner) {
+  font-variant-numeric: tabular-nums;
+}
+
+:deep(.el-progress__text) {
+  font-variant-numeric: tabular-nums;
+  font-size: 12px !important;
+  color: var(--text-secondary);
+}
+
+:deep(.el-checkbox__label) {
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+/* ==================== 响应式 ==================== */
 @media (max-width: 768px) {
-  .danmu-root { padding: 10px 12px 32px; }
-  .sticky-bar { padding: 12px 2px; }
-  .page-title { font-size: 17px; }
-  .btn { flex: 1; }
+  .danmu-content {
+    padding: 14px 14px 32px;
+    gap: 12px;
+  }
+
+  .tabs-wrap {
+    width: 100%;
+  }
+
+  .tab-btn {
+    flex: 1;
+    justify-content: center;
+  }
+
+  .filter-toolbar {
+    padding: 10px 12px;
+  }
+
+  .search-row {
+    padding: 12px;
+  }
+
+  .search-input {
+    flex-basis: 100%;
+  }
+
+  .season-input {
+    flex: 1;
+    width: auto;
+  }
+
+  .search-submit {
+    flex: 1;
+  }
+
+  .panel-head {
+    padding: 12px;
+  }
+
+  .edit-footer {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .footer-actions {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .footer-actions .cinema-btn {
+    flex: 1;
+  }
+
+  :deep(.el-drawer) {
+    width: 100% !important;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .fade-up, .btn { animation: none !important; transition: none !important; }
-  .fade-up { opacity: 1; }
+  .tab-btn,
+  .source-card,
+  .order-btn {
+    transition: none !important;
+  }
 }
 </style>

@@ -7,31 +7,67 @@ export default {
   theme: {
     extend: {
       colors: {
-        // 星际战舰控制台 — 设计令牌（与 style.css CSS 变量一致）
-        space: {
-          950: '#0B1120',
-          900: '#0F172A',
-          800: '#121212',
-          700: '#1E293B',
+        // Obsidian Cinema — 中性黑曜石表面色阶
+        cinema: {
+          canvas: '#0A0B0E',
+          subtle: '#0E1015',
+          surface: '#13161D',
+          elevated: '#1A1E28',
+          active: '#222836',
         },
-        // 核心状态色
-        electric: '#3B82F6',   // 电光蓝 Primary
-        neon: '#10B981',       // 霓虹绿 Success
-        warn: '#F59E0B',       // 警示黄 Warning
-        danger: '#EF4444',     // 霓虹红 Danger
+        // 兼容既有 space.* 类名，平滑收敛到中性黑曜石色阶
+        space: {
+          950: '#0A0B0E',
+          900: '#0E1015',
+          800: '#13161D',
+          700: '#1A1E28',
+        },
+        // 克制强调色与语义色
+        electric: '#5E8BFF',
+        neon: '#34D399',
+        warn: '#FBBF24',
+        danger: '#F87171',
       },
       fontFamily: {
-        hud: ['JetBrains Mono', 'SF Mono', 'Menlo', 'Consolas', 'monospace'],
+        sans: [
+          '-apple-system',
+          'BlinkMacSystemFont',
+          '"SF Pro Text"',
+          '"PingFang SC"',
+          '"Hiragino Sans GB"',
+          '"Segoe UI"',
+          '"Microsoft YaHei"',
+          'sans-serif',
+        ],
+        hud: [
+          '"JetBrains Mono"',
+          '"SF Mono"',
+          '"Cascadia Code"',
+          'ui-monospace',
+          'Menlo',
+          'Consolas',
+          'monospace',
+        ],
+        mono: [
+          '"JetBrains Mono"',
+          '"SF Mono"',
+          '"Cascadia Code"',
+          'ui-monospace',
+          'Menlo',
+          'Consolas',
+          'monospace',
+        ],
       },
       boxShadow: {
-        'glow-blue': '0 0 15px rgba(59,130,246,0.25)',
-        'glow-green': '0 0 15px rgba(16,185,129,0.25)',
-        'glow-yellow': '0 0 15px rgba(245,158,11,0.25)',
-        'glow-red': '0 0 15px rgba(239,68,68,0.25)',
+        'cinema-card': 'inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 1px 2px rgba(0, 0, 0, 0.35)',
+        'cinema-elevated': 'inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 8px 24px -8px rgba(0, 0, 0, 0.6)',
+        'glow-blue': 'inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 0 0 1px rgba(94, 139, 255, 0.28)',
+        'glow-green': 'inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 0 0 1px rgba(52, 211, 153, 0.26)',
+        'glow-yellow': 'inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 0 0 1px rgba(251, 191, 36, 0.26)',
+        'glow-red': 'inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 0 0 1px rgba(248, 113, 113, 0.26)',
       },
       dropShadow: {
-        // 电光蓝箭头 / 文字发光
-        glow: '0 0 5px rgba(59, 130, 246, 0.5)',
+        glow: '0 0 0 transparent',
       },
     },
   },

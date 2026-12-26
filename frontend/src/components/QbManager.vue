@@ -1,96 +1,149 @@
 <template>
   <div class="qb-manager">
+    <!-- ==================== Sticky Obsidian Cinema Header ==================== -->
+    <header class="cinema-header">
+      <div class="cinema-header-title-group">
+        <div class="cinema-header-title-row">
+          <h1 class="cinema-title">下载管理</h1>
+          <span v-if="selectedQb" class="cinema-pill cinema-pill--primary">
+            {{ qbConfigs.find(c => c.id === selectedQb)?.name || '已连接实例' }}
+          </span>
+        </div>
+        <p class="cinema-subtitle">
+          <template v-if="selectedQb">
+            <span class="cinema-nums">共 {{ torrentTotal }} 个种子</span>
+            <template v-if="selectedHashes.length">
+              <span class="header-sep">·</span>
+              <span class="cinema-nums header-selected-hint">已选 {{ selectedHashes.length }} 项</span>
+            </template>
+          </template>
+          <template v-else>
+            请选择 qBittorrent 实例查看与管理下载任务
+          </template>
+        </p>
+      </div>
+
+      <div class="cinema-header-actions">
+        <button
+          type="button"
+          class="cinema-btn"
+          :disabled="loading || !selectedQb"
+          title="刷新种子列表"
+          @click="fetchTorrents"
+        >
+          <el-icon :size="15" :class="{ 'is-spinning': loading }"><Refresh /></el-icon>
+          <span>刷新</span>
+        </button>
+      </div>
+    </header>
+
     <!-- ================================================================== -->
     <!--                         种子管理                                    -->
     <!-- ================================================================== -->
     <div class="torrent-tab">
-      <!-- Filter Bar — 胶囊形过滤器 -->
-      <div class="filter-bar">
-        <el-select
-          v-model="selectedQb"
-          placeholder="选择实例"
-          class="filter-select"
-          @change="fetchQbData"
-        >
-          <el-option
-            v-for="item in qbConfigs"
-            :key="item.id"
-            :label="item.name"
-            :value="item.id"
-          />
-        </el-select>
+      <!-- Filter Toolbar -->
+      <div class="cinema-toolbar qb-toolbar">
+        <div class="toolbar-filters">
+          <el-select
+            v-model="selectedQb"
+            placeholder="选择实例"
+            class="filter-select"
+            @change="fetchQbData"
+          >
+            <el-option
+              v-for="item in qbConfigs"
+              :key="item.id"
+              :label="item.name"
+              :value="item.id"
+            />
+          </el-select>
 
-        <div class="search-box">
-          <el-icon :size="16" class="search-icon"><Search /></el-icon>
-          <input
-            v-model="filterName"
-            type="text"
-            placeholder="搜索种子名称..."
-            class="search-input"
-            @keyup.enter="fetchTorrents"
-          />
-          <el-icon
-            v-if="filterName"
-            :size="14"
-            class="search-clear"
-            @click="filterName = ''; fetchTorrents()"
-          ><Close /></el-icon>
+          <div class="search-box">
+            <el-icon :size="15" class="search-icon"><Search /></el-icon>
+            <input
+              v-model="filterName"
+              type="text"
+              placeholder="搜索种子名称..."
+              class="search-input"
+              @keyup.enter="fetchTorrents"
+            />
+            <button
+              v-if="filterName"
+              type="button"
+              class="search-clear"
+              aria-label="清空搜索"
+              @click="filterName = ''; fetchTorrents()"
+            >
+              <el-icon :size="13"><Close /></el-icon>
+            </button>
+          </div>
+
+          <el-select
+            v-model="filterTag"
+            placeholder="标签"
+            class="filter-select filter-select-sm"
+            clearable
+            @change="fetchTorrents"
+          >
+            <el-option v-for="tag in currentTags" :key="tag" :label="tag" :value="tag" />
+          </el-select>
+
+          <el-select
+            v-model="filterCategory"
+            placeholder="分类"
+            class="filter-select filter-select-sm"
+            clearable
+            @change="fetchTorrents"
+          >
+            <el-option
+              v-for="cat in currentCategories"
+              :key="cat"
+              :label="cat"
+              :value="cat"
+            />
+          </el-select>
         </div>
 
-        <el-select
-          v-model="filterTag"
-          placeholder="标签"
-          class="filter-select filter-select-sm"
-          clearable
-          @change="fetchTorrents"
-        >
-          <el-option v-for="tag in currentTags" :key="tag" :label="tag" :value="tag" />
-        </el-select>
-
-        <el-select
-          v-model="filterCategory"
-          placeholder="分类"
-          class="filter-select filter-select-sm"
-          clearable
-          @change="fetchTorrents"
-        >
-          <el-option
-            v-for="cat in currentCategories"
-            :key="cat"
-            :label="cat"
-            :value="cat"
-          />
-        </el-select>
-
-        <button class="btn-icon" @click="fetchTorrents" :disabled="loading" title="刷新">
-          <el-icon :size="18"><Refresh /></el-icon>
-        </button>
-
-        <!-- Selection Actions -->
-        <template v-if="selectedHashes.length">
-          <span class="select-count">已选 {{ selectedHashes.length }} 项</span>
-          <button class="btn-pill btn-pill-all" @click="selectAll">全选</button>
-          <button class="btn-pill btn-pill-clear" @click="clearSelect">取消</button>
-          <button class="btn-pill btn-pill-danger" @click="batchDelete(false)">批量删除</button>
-          <button class="btn-pill btn-pill-danger" @click="batchDelete(true)">删除+文件</button>
-        </template>
+        <!-- Batch Selection Bar -->
+        <div v-if="selectedHashes.length" class="selection-bar">
+          <div class="selection-info">
+            <span class="selection-dot" aria-hidden="true"></span>
+            <span class="select-count cinema-nums">
+              已选 <strong>{{ selectedHashes.length }}</strong> / {{ torrents.length }} 项
+            </span>
+          </div>
+          <div class="selection-actions">
+            <button type="button" class="cinema-btn selection-btn" @click="selectAll">全选本页</button>
+            <button type="button" class="cinema-btn selection-btn" @click="clearSelect">取消</button>
+            <button type="button" class="cinema-btn cinema-btn--danger selection-btn" @click="batchDelete(false)">
+              批量删除
+            </button>
+            <button type="button" class="cinema-btn cinema-btn--danger selection-btn" @click="batchDelete(true)">
+              删除+文件
+            </button>
+          </div>
+        </div>
       </div>
 
-      <!-- ==================== Card Grid ==================== -->
-      <div v-loading="loading" class="card-list" :class="{ 'is-empty': !loading && !torrents.length }">
+      <!-- ==================== Card List ==================== -->
+      <div
+        v-if="selectedQb && (loading || torrents.length)"
+        v-loading="loading"
+        class="card-list"
+      >
         <div
           v-for="row in torrents"
           :key="row.hash"
           class="torrent-card"
           :class="{ selected: selectedHashes.includes(row.hash) }"
         >
-          <!-- Left: state icon circle -->
+          <!-- Left: state icon -->
           <div class="card-icon-col">
             <div
-              class="card-icon-circle"
+              class="card-icon-box"
               :style="{ background: getStateBg(row.state) }"
             >
-              <el-icon :size="20" :color="getStateColor(row.state)">
+              <el-icon :size="18" :color="getStateColor(row.state)">
                 <component :is="getStateIcon(row.state)" />
               </el-icon>
             </div>
@@ -101,25 +154,45 @@
             <div class="card-name" :title="row.name">{{ row.name }}</div>
 
             <div class="card-meta-row">
-              <span class="meta-size">{{ formatBytes(row.size) }}</span>
+              <span class="meta-size cinema-mono">{{ formatBytes(row.size) }}</span>
               <span class="meta-sep">·</span>
-              <span class="meta-progress-text">{{ Math.round(row.progress * 100) }}%</span>
+              <span
+                class="meta-progress-text cinema-mono"
+                :class="{
+                  'is-complete': row.progress >= 1,
+                  'is-error': ['error', 'missingFiles'].includes(row.state)
+                }"
+              >
+                {{ Math.round(row.progress * 100) }}%
+              </span>
               <span class="meta-sep">·</span>
-              <span class="meta-ratio">↑{{ row.ratio.toFixed(2) }}</span>
+              <span class="meta-ratio cinema-mono">↑ {{ row.ratio.toFixed(2) }}</span>
+              <template v-if="row.dlspeed > 0">
+                <span class="meta-sep">·</span>
+                <span class="meta-speed meta-speed--dl cinema-mono">↓ {{ formatBytes(row.dlspeed) }}/s</span>
+              </template>
+              <template v-if="row.upspeed > 0">
+                <span class="meta-sep">·</span>
+                <span class="meta-speed meta-speed--ul cinema-mono">↑ {{ formatBytes(row.upspeed) }}/s</span>
+              </template>
             </div>
 
             <div class="card-progress">
-              <div class="progress-track h-1.5">
+              <div class="progress-track">
                 <div
-                  class="progress-fill bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.8)]"
-                  :style="{ width: (row.progress * 100) + '%' }"
+                  class="progress-fill"
+                  :class="{
+                    'is-complete': row.progress >= 1,
+                    'is-error': ['error', 'missingFiles'].includes(row.state)
+                  }"
+                  :style="{ width: Math.min(100, Math.max(0, row.progress * 100)) + '%' }"
                 ></div>
               </div>
             </div>
 
             <div class="card-tag-row">
               <span
-                class="tag-chip tag-state"
+                class="cinema-pill tag-state"
                 :style="{
                   background: getStateBg(row.state),
                   color: getStateColor(row.state)
@@ -127,36 +200,39 @@
               >
                 {{ formatState(row.state) }}
               </span>
-              <span v-if="row.category" class="tag-chip tag-category">
-                <el-icon :size="12"><Folder /></el-icon>
+              <span v-if="row.category" class="cinema-pill cinema-pill--primary">
+                <el-icon :size="11"><Folder /></el-icon>
                 {{ row.category }}
               </span>
               <span
                 v-for="tag in parseTags(row.tags)"
                 :key="tag"
-                class="tag-chip tag-hash"
+                class="cinema-pill cinema-pill--purple"
               >#{{ tag }}</span>
             </div>
           </div>
 
           <!-- Right: checkbox + actions -->
           <div class="card-actions-col">
-            <div
+            <button
+              type="button"
               class="card-checkbox"
               :class="{ checked: selectedHashes.includes(row.hash) }"
+              :aria-pressed="selectedHashes.includes(row.hash)"
+              aria-label="选择种子"
               @click.stop="toggleSelect(row.hash)"
             >
-              <el-icon v-if="selectedHashes.includes(row.hash)" :size="14"><Check /></el-icon>
-            </div>
+              <el-icon v-if="selectedHashes.includes(row.hash)" :size="13"><Check /></el-icon>
+            </button>
             <div class="card-action-btns">
-              <button class="ac-btn" @click.stop="viewFiles(row)" title="查看文件">
-                <el-icon :size="16"><View /></el-icon>
+              <button type="button" class="ac-btn" @click.stop="viewFiles(row)" title="查看文件">
+                <el-icon :size="15"><View /></el-icon>
               </button>
-              <button class="ac-btn" @click.stop="deleteOne(row, false)" title="删除种子">
-                <el-icon :size="16"><Delete /></el-icon>
+              <button type="button" class="ac-btn" @click.stop="deleteOne(row, false)" title="删除种子">
+                <el-icon :size="15"><Delete /></el-icon>
               </button>
-              <button class="ac-btn ac-btn-warn" @click.stop="deleteOne(row, true)" title="删除种子及文件">
-                <el-icon :size="16"><DeleteFilled /></el-icon>
+              <button type="button" class="ac-btn ac-btn-warn" @click.stop="deleteOne(row, true)" title="删除种子及文件">
+                <el-icon :size="15"><DeleteFilled /></el-icon>
               </button>
             </div>
           </div>
@@ -165,20 +241,20 @@
 
       <!-- Empty state: no instance selected -->
       <div v-if="!selectedQb" class="empty-state">
-        <div class="empty-icon-circle">
-          <el-icon :size="36"><Monitor /></el-icon>
+        <div class="empty-icon-box">
+          <el-icon :size="28"><Monitor /></el-icon>
         </div>
         <p class="empty-title">未选择实例</p>
-        <p class="empty-desc">请在上方选择一个 qBittorrent 实例</p>
+        <p class="empty-desc">请在上方工具栏中选择一个 qBittorrent 实例</p>
       </div>
 
       <!-- Empty state: no torrents -->
       <div v-if="selectedQb && !loading && !torrents.length" class="empty-state">
-        <div class="empty-icon-circle">
-          <el-icon :size="36"><FolderOpened /></el-icon>
+        <div class="empty-icon-box">
+          <el-icon :size="28"><FolderOpened /></el-icon>
         </div>
         <p class="empty-title">暂无种子</p>
-        <p class="empty-desc">当前实例没有符合条件的种子任务</p>
+        <p class="empty-desc">当前实例没有符合筛选条件的种子任务</p>
       </div>
 
       <!-- Pagination -->
@@ -200,8 +276,8 @@
     <!-- ================================================================== -->
     <!--                         文件列表弹窗                                -->
     <!-- ================================================================== -->
-    <el-dialog v-model="fileDialogVisible" title="文件列表" width="800px" class="file-dialog">
-      <el-table :data="fileList" v-loading="filesLoading" height="500px" class="file-table">
+    <el-dialog v-model="fileDialogVisible" title="文件列表" width="820px" class="file-dialog">
+      <el-table :data="fileList" v-loading="filesLoading" height="480px" class="file-table">
         <el-table-column prop="name" label="文件名" min-width="360">
           <template #default="{ row }">
             <el-tooltip
@@ -217,24 +293,34 @@
         </el-table-column>
         <el-table-column prop="size" label="大小" width="120">
           <template #default="{ row }">
-            <span class="cell-size">{{ formatBytes(row.size) }}</span>
+            <span class="cell-size cinema-mono">{{ formatBytes(row.size) }}</span>
           </template>
         </el-table-column>
         <el-table-column prop="progress" label="进度" width="180">
           <template #default="{ row }">
             <div class="cell-progress">
-              <el-progress
-                :percentage="Math.round(row.progress * 100)"
-                :stroke-width="6"
-                :show-text="false"
-              />
-              <span class="cell-pct">{{ Math.round(row.progress * 100) }}%</span>
+              <div class="file-progress-track">
+                <div
+                  class="file-progress-fill"
+                  :class="{ 'is-complete': row.progress >= 1 }"
+                  :style="{ width: Math.min(100, Math.max(0, Math.round(row.progress * 100))) + '%' }"
+                ></div>
+              </div>
+              <span class="cell-pct cinema-mono">{{ Math.round(row.progress * 100) }}%</span>
             </div>
           </template>
         </el-table-column>
-        <el-table-column prop="priority" label="优先级" width="100">
+        <el-table-column prop="priority" label="优先级" width="96">
           <template #default="{ row }">
-            <span class="cell-priority">{{ row.priority === 0 ? '忽略' : (row.priority === 6 ? '高' : '正常') }}</span>
+            <span
+              class="cinema-pill cell-priority-pill"
+              :class="{
+                'cinema-pill--warning': row.priority === 6,
+                'cell-priority-muted': row.priority === 0
+              }"
+            >
+              {{ row.priority === 0 ? '忽略' : (row.priority === 6 ? '高' : '正常') }}
+            </span>
           </template>
         </el-table-column>
       </el-table>
@@ -242,7 +328,6 @@
         <el-button @click="fileDialogVisible = false">关闭</el-button>
       </template>
     </el-dialog>
-
   </div>
 </template>
 
@@ -358,24 +443,23 @@ const getStateIcon = (state: string) => {
 
 // State → accent color
 const getStateColor = (state: string) => {
-  if (['stalledUP', 'uploading'].includes(state)) return '#10b981'
-  if (['downloading', 'metaDL'].includes(state)) return '#3b82f6'
-  if (['error', 'missingFiles'].includes(state)) return '#ef4444'
-  if (['pausedDL', 'pausedUP'].includes(state)) return '#f59e0b'
-  if (['queuedDL', 'queuedUP'].includes(state)) return '#f97316'
-  if (['checkingUP', 'checkingDL'].includes(state)) return '#8b5cf6'
-  if (state === 'moving') return '#06b6d4'
-  return '#64748b'
+  if (['stalledUP', 'uploading'].includes(state)) return '#34D399'
+  if (['downloading', 'metaDL'].includes(state)) return '#5E8BFF'
+  if (['error', 'missingFiles'].includes(state)) return '#F87171'
+  if (['pausedDL', 'pausedUP'].includes(state)) return '#FBBF24'
+  if (['queuedDL', 'queuedUP'].includes(state)) return '#FB923C'
+  if (['checkingUP', 'checkingDL'].includes(state)) return '#A78BFA'
+  if (state === 'moving') return '#67E8F9'
+  return '#9CA3AF'
 }
 
 // State → icon circle background (with alpha)
 const getStateBg = (state: string) => {
   const color = getStateColor(state)
-  // Convert hex to rgba with 0.15 alpha
   const r = parseInt(color.slice(1, 3), 16)
   const g = parseInt(color.slice(3, 5), 16)
   const b = parseInt(color.slice(5, 7), 16)
-  return `rgba(${r}, ${g}, ${b}, 0.18)`
+  return `rgba(${r}, ${g}, ${b}, 0.12)`
 }
 
 // Parse tags string to array
@@ -534,30 +618,60 @@ onMounted(() => {
 })
 </script>
 
-<style scoped lang="postcss">
+<style scoped>
 /* ==================== 页面根容器 ==================== */
 .qb-manager {
-  padding: 20px 24px;
   height: 100%;
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  background: radial-gradient(ellipse 70% 45% at 90% -5%, rgba(59, 130, 246, 0.08), transparent 65%),
-              radial-gradient(ellipse 55% 40% at 0% 100%, rgba(16, 185, 129, 0.06), transparent 60%),
-              var(--bg-primary);
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  overflow: hidden;
 }
 
-/* ==================== 种子管理 ==================== */
+.header-sep {
+  margin: 0 6px;
+  color: var(--text-faint);
+}
+
+.header-selected-hint {
+  color: var(--accent-primary);
+  font-weight: 500;
+}
+
+.is-spinning {
+  animation: qb-spin 0.9s linear infinite;
+}
+
+@keyframes qb-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ==================== 种子管理主区域 ==================== */
 .torrent-tab {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 14px;
+  padding: 18px 24px 20px;
 }
 
-/* 过滤器 */
-.filter-bar {
+/* ==================== 工具筛选条 ==================== */
+.qb-toolbar {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding: 12px 14px;
+  flex-shrink: 0;
+}
+
+.toolbar-filters {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -565,116 +679,126 @@ onMounted(() => {
 }
 
 .filter-select {
-  width: 190px;
+  width: 188px;
 }
-.filter-select-sm { width: 140px; }
+
+.filter-select-sm {
+  width: 144px;
+}
 
 .search-box {
   display: flex;
   align-items: center;
   gap: 8px;
   flex: 1;
-  min-width: 180px;
-  padding: 8px 14px;
-  background: rgba(2, 6, 23, 0.45);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 999px;
-  transition: border-color 0.2s, box-shadow 0.2s;
+  min-width: 200px;
+  height: 32px;
+  padding: 0 11px;
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease;
 }
+
+.search-box:hover {
+  border-color: var(--border-hover);
+}
+
 .search-box:focus-within {
-  border-color: rgba(59, 130, 246, 0.4);
-  box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.25), 0 0 14px rgba(59, 130, 246, 0.2);
+  background-color: var(--bg-active);
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 3px var(--accent-primary-soft);
 }
-.search-icon { color: #64748b; }
+
+.search-icon {
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+}
+
 .search-input {
   flex: 1;
   min-width: 0;
   border: none;
   outline: none;
   background: transparent;
-  color: #f1f5f9;
+  color: var(--text-primary);
   font-size: 13px;
   font-family: inherit;
 }
-.search-input::placeholder { color: #475569; }
-.search-clear {
-  color: #64748b;
-  cursor: pointer;
-}
-.search-clear:hover { color: #f87171; }
 
-.btn-icon {
+.search-input::placeholder {
+  color: var(--text-tertiary);
+}
+
+.search-clear {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 38px;
-  height: 38px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  background: rgba(255, 255, 255, 0.05);
-  color: #94a3b8;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-.btn-icon:hover:not(:disabled) {
-  color: #93c5fd;
-  background: rgba(59, 130, 246, 0.12);
-  box-shadow: 0 0 12px rgba(59, 130, 246, 0.3);
-}
-.btn-icon:disabled { opacity: 0.4; cursor: not-allowed; }
-
-/* 批量操作药丸按钮 */
-.select-count {
-  font-size: 12px;
-  color: #93c5fd;
-  font-weight: 600;
-}
-.btn-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 7px 15px;
-  border-radius: 999px;
-  border: 1px solid;
-  font-size: 12px;
-  font-weight: 600;
-  font-family: inherit;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-.btn-pill-all {
-  color: #93c5fd;
-  border-color: rgba(59, 130, 246, 0.35);
-  background: rgba(59, 130, 246, 0.12);
-}
-.btn-pill-all:hover {
-  box-shadow: 0 0 12px rgba(59, 130, 246, 0.35);
-}
-.btn-pill-clear {
-  color: #94a3b8;
-  border-color: rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.05);
-}
-.btn-pill-clear:hover { color: #e2e8f0; background: rgba(255, 255, 255, 0.1); }
-.btn-pill-danger {
-  color: #f87171;
-  border-color: rgba(239, 68, 68, 0.35);
-  background: rgba(239, 68, 68, 0.1);
-}
-.btn-pill-danger:hover {
-  box-shadow: 0 0 12px rgba(239, 68, 68, 0.35);
-}
-.btn-pill-primary {
-  color: #fff;
+  width: 20px;
+  height: 20px;
   border: none;
-  background: linear-gradient(135deg, #3b82f6, #8b5cf6);
-  box-shadow: 0 4px 16px rgba(59, 130, 246, 0.35);
-}
-.btn-pill-primary:hover {
-  box-shadow: 0 8px 24px rgba(99, 102, 241, 0.55);
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: color 0.15s ease, background-color 0.15s ease;
 }
 
-/* ==================== 种子卡片 ==================== */
+.search-clear:hover {
+  color: var(--text-primary);
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+/* 批量选择操作条 */
+.selection-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.selection-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.selection-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background-color: var(--accent-primary);
+}
+
+.select-count {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.select-count strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.selection-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.selection-btn {
+  height: 30px;
+  padding: 0 11px;
+  font-size: 12px;
+}
+
+/* ==================== 种子卡片列表 ==================== */
 .card-list {
   flex: 1;
   min-height: 0;
@@ -682,8 +806,8 @@ onMounted(() => {
   overflow-x: hidden;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 4px 2px;
+  gap: 8px;
+  padding-right: 2px;
 }
 
 .torrent-card {
@@ -691,32 +815,36 @@ onMounted(() => {
   align-items: center;
   gap: 14px;
   padding: 13px 16px;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 16px;
-  backdrop-filter: blur(14px) saturate(140%);
-  -webkit-backdrop-filter: blur(14px) saturate(140%);
-  transition: border-color 0.22s ease, box-shadow 0.22s ease, background 0.22s ease;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  transition: border-color 0.18s ease, background-color 0.18s ease, box-shadow 0.18s ease;
 }
+
 .torrent-card:hover {
-  background: rgba(255, 255, 255, 0.07);
-  border-color: rgba(255, 255, 255, 0.16);
+  border-color: var(--border-hover);
+  background-color: var(--bg-elevated);
 }
+
 .torrent-card.selected {
-  border-color: rgba(59, 130, 246, 0.5);
-  box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.2), 0 8px 26px -14px rgba(59, 130, 246, 0.4);
-  background: rgba(59, 130, 246, 0.05);
+  border-color: var(--accent-primary-border);
+  background: linear-gradient(0deg, var(--accent-primary-soft), var(--accent-primary-soft)), var(--bg-surface);
+  box-shadow: var(--specular-top), 0 0 0 1px var(--accent-primary-soft);
 }
 
-.card-icon-col { flex-shrink: 0; }
+.card-icon-col {
+  flex-shrink: 0;
+}
 
-.card-icon-circle {
+.card-icon-box {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 46px;
-  height: 46px;
-  border-radius: 14px;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
 }
 
 .card-body {
@@ -724,14 +852,14 @@ onMounted(() => {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 7px;
 }
 
-/* 资源名称 — 主标题纯白 */
 .card-name {
-  font-size: 14.5px;
-  font-weight: 700;
-  color: #ffffff;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+  letter-spacing: -0.01em;
   line-height: 1.35;
   white-space: nowrap;
   overflow: hidden;
@@ -741,30 +869,72 @@ onMounted(() => {
 .card-meta-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px;
   font-size: 12px;
-  color: #64748b;
+  color: var(--text-tertiary);
 }
-.meta-size { color: #94a3b8; font-weight: 500; }
-.meta-progress-text { color: #34d399; font-weight: 600; font-family: 'JetBrains Mono', monospace; }
-.meta-ratio { color: #64748b; }
-.meta-sep { color: #334155; }
 
-/* 细长霓虹绿进度条 */
-.card-progress { width: 100%; }
+.meta-size {
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.meta-progress-text {
+  color: var(--accent-primary);
+  font-weight: 600;
+}
+
+.meta-progress-text.is-complete {
+  color: var(--accent-green);
+}
+
+.meta-progress-text.is-error {
+  color: var(--accent-red);
+}
+
+.meta-ratio {
+  color: var(--text-tertiary);
+}
+
+.meta-speed--dl {
+  color: var(--accent-primary);
+}
+
+.meta-speed--ul {
+  color: var(--accent-green);
+}
+
+.meta-sep {
+  color: var(--text-faint);
+}
+
+/* 4px 精致进度条（去霓虹光晕） */
+.card-progress {
+  width: 100%;
+}
 
 .progress-track {
   width: 100%;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.07);
+  height: 4px;
+  border-radius: var(--radius-full);
+  background-color: rgba(255, 255, 255, 0.07);
   overflow: hidden;
 }
 
 .progress-fill {
   height: 100%;
-  border-radius: 999px;
-  background: linear-gradient(90deg, #34d399, #10b981);
-  transition: width 0.4s ease;
+  border-radius: var(--radius-full);
+  background-color: var(--accent-primary);
+  transition: width 0.35s ease;
+}
+
+.progress-fill.is-complete {
+  background-color: var(--accent-green);
+}
+
+.progress-fill.is-error {
+  background-color: var(--accent-red);
 }
 
 .card-tag-row {
@@ -774,119 +944,115 @@ onMounted(() => {
   gap: 6px;
 }
 
-/* 状态标签 — 带边框低透明度发光药丸 */
-.tag-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 10px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.3px;
-  background: rgba(255, 255, 255, 0.05);
-}
 .tag-state {
-  border-color: transparent;
-  box-shadow: 0 0 10px rgba(59, 130, 246, 0.18);
-}
-.tag-category {
-  color: #93c5fd;
-  border-color: rgba(59, 130, 246, 0.28);
-  background: rgba(59, 130, 246, 0.09);
-  box-shadow: 0 0 10px rgba(59, 130, 246, 0.15);
-}
-.tag-hash {
-  color: #a78bfa;
-  border-color: rgba(139, 92, 246, 0.28);
-  background: rgba(139, 92, 246, 0.09);
-  box-shadow: 0 0 10px rgba(139, 92, 246, 0.15);
+  border-color: var(--border-subtle);
 }
 
+/* 右侧勾选 + 操作区 */
 .card-actions-col {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 8px;
+  align-items: flex-end;
+  gap: 10px;
   flex-shrink: 0;
 }
 
 .card-checkbox {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 7px;
-  border: 1.5px solid rgba(148, 163, 184, 0.35);
-  color: #fff;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-xs);
+  border: 1.5px solid var(--border-hover);
+  background-color: transparent;
+  color: #FFFFFF;
   cursor: pointer;
-  transition: all 0.2s;
+  transition: background-color 0.16s ease, border-color 0.16s ease;
 }
+
+.card-checkbox:hover {
+  border-color: var(--accent-primary);
+}
+
 .card-checkbox.checked {
-  background: #3b82f6;
-  border-color: #3b82f6;
-  box-shadow: 0 0 10px rgba(59, 130, 246, 0.5);
+  background-color: var(--accent-primary);
+  border-color: var(--accent-primary);
 }
 
 .card-action-btns {
   display: flex;
-  gap: 6px;
+  align-items: center;
+  gap: 4px;
 }
 
-/* 通用小图标按钮 */
 .ac-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 30px;
   height: 30px;
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
   border: 1px solid transparent;
-  background: transparent;
-  color: #64748b;
+  background-color: transparent;
+  color: var(--text-tertiary);
   cursor: pointer;
-  transition: all 0.2s;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
 }
+
 .ac-btn:hover {
-  color: #93c5fd;
-  background: rgba(59, 130, 246, 0.12);
-  box-shadow: 0 0 10px rgba(59, 130, 246, 0.25);
+  color: var(--text-primary);
+  background-color: var(--bg-active);
+  border-color: var(--border-hover);
 }
+
 .ac-btn-warn:hover {
-  color: #f87171;
-  background: rgba(239, 68, 68, 0.12);
-  box-shadow: 0 0 10px rgba(239, 68, 68, 0.25);
+  color: var(--accent-red);
+  background-color: var(--accent-red-soft);
+  border-color: var(--accent-red-border);
 }
 
 /* ==================== 空状态 ==================== */
 .empty-state {
+  flex: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 60px 0;
+  padding: 56px 20px;
   gap: 8px;
-  border: 1px dashed rgba(255, 255, 255, 0.08);
-  border-radius: 16px;
-  background: rgba(255, 255, 255, 0.02);
+  border: 1px dashed var(--border-default);
+  border-radius: var(--radius-lg);
+  background-color: var(--bg-surface);
 }
-.empty-icon-circle {
+
+.empty-icon-box {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 64px;
-  height: 64px;
-  border-radius: 20px;
-  margin-bottom: 6px;
-  color: #60a5fa;
-  background: rgba(59, 130, 246, 0.1);
-  border: 1px solid rgba(59, 130, 246, 0.2);
-  box-shadow: 0 0 20px rgba(59, 130, 246, 0.15);
+  width: 52px;
+  height: 52px;
+  border-radius: var(--radius-lg);
+  margin-bottom: 4px;
+  color: var(--text-secondary);
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  box-shadow: var(--shadow-sm);
 }
-.empty-title { font-size: 15px; font-weight: 600; color: #cbd5e1; margin: 0; }
-.empty-desc { font-size: 12.5px; color: #64748b; margin: 0; }
+
+.empty-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin: 0;
+}
+
+.empty-desc {
+  font-size: 12.5px;
+  color: var(--text-tertiary);
+  margin: 0;
+  text-align: center;
+}
 
 /* ==================== 分页 ==================== */
 .pagination-bar {
@@ -895,194 +1061,157 @@ onMounted(() => {
   padding: 6px 0 2px;
   flex-shrink: 0;
 }
-.pagination-bar :deep(.el-pagination) {
-  --el-pagination-bg-color: rgba(255, 255, 255, 0.05);
-  --el-pagination-button-bg-color: rgba(255, 255, 255, 0.05);
-  --el-pagination-hover-color: #60a5fa;
-  --el-pagination-text-color: #94a3b8;
-}
-.pagination-bar :deep(.el-pager li) {
-  color: #94a3b8;
-  background: rgba(255, 255, 255, 0.05);
-  border-radius: 8px;
-  margin: 0 2px;
-}
-.pagination-bar :deep(.el-pager li.is-active) {
-  background: #3b82f6;
-  color: #fff;
-  box-shadow: 0 0 12px rgba(59, 130, 246, 0.5);
-}
 
-/* ==================== Element Plus overrides ==================== */
-:deep(.el-switch) {
-  --el-switch-on-color: #3b82f6;
-  --el-switch-off-color: rgba(148, 163, 184, 0.25);
-  --el-switch-border-color: transparent;
-}
-:deep(.el-switch.is-checked .el-switch__core) {
-  box-shadow: 0 0 10px rgba(59, 130, 246, 0.5);
-}
-
-:deep(.el-select__wrapper) {
-  background: rgba(2, 6, 23, 0.5);
-  border-radius: 999px;
-  box-shadow: 0 0 0 1px rgba(148, 163, 184, 0.14) !important;
-  transition: box-shadow 0.2s;
-}
-:deep(.el-select__wrapper.is-focused) {
-  box-shadow: 0 0 0 1px #3b82f6, 0 0 10px rgba(59, 130, 246, 0.4) !important;
-}
-:deep(.el-select__selected-item) { color: #f1f5f9; }
-:deep(.el-select-dropdown) {
-  --el-select-dropdown-bg-color: #0f172a;
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  border-radius: 12px;
-  overflow: hidden; /* 强制裁切，防直角元素溢出圆角 */
-}
-:deep(.el-select-dropdown__item) { color: #94a3b8; }
-:deep(.el-select-dropdown__item.hover),
-:deep(.el-select-dropdown__item:hover) { background: rgba(59, 130, 246, 0.12); color: #93c5fd; }
-:deep(.el-select-dropdown__item.is-selected) { color: #60a5fa; font-weight: 600; }
-
-/* 弹窗 — 全息毛玻璃（文件列表 / 新增编辑实例） */
-:deep(.el-overlay) {
-  @apply bg-black/60 backdrop-blur-sm;
-}
-:deep(.el-dialog) {
-  --el-dialog-bg-color: transparent;
-  @apply bg-[#0B1120]/80 backdrop-blur-2xl border border-white/10 rounded-2xl;
-  box-shadow: 0 0 30px rgba(59, 130, 246, 0.15), inset 0 1px 0 rgba(255, 255, 255, 0.06);
-}
-:deep(.el-dialog__header) {
-  background: transparent;
-  border-bottom: none;
-  padding-bottom: 14px;
-}
-:deep(.el-dialog__title) {
-  color: #ffffff;
-  font-weight: 700;
-  letter-spacing: 0.3px;
-}
-:deep(.el-dialog__body) {
-  color: #cbd5e1;
-}
-:deep(.el-dialog__footer) {
-  background: transparent;
-  border-top: none;
-  padding-top: 8px;
-}
-:deep(.el-dialog__headerbtn) {
-  color: #64748b;
-  transition: color 0.25s ease, transform 0.25s ease, text-shadow 0.25s ease;
-}
-:deep(.el-dialog__headerbtn:hover) {
-  color: #3b82f6;
-  transform: rotate(90deg);
-  text-shadow: 0 0 8px rgba(59, 130, 246, 0.6);
-}
-:deep(.el-form-item__label) { color: #94a3b8; }
-:deep(.el-input__wrapper) {
-  background: rgba(0, 0, 0, 0.25);
-  border-radius: 10px;
-  box-shadow: 0 0 0 1px rgba(148, 163, 184, 0.12) !important;
-}
-:deep(.el-input__wrapper.is-focus) {
-  background: rgba(59, 130, 246, 0.06);
-  box-shadow: 0 0 0 1px #3b82f6, 0 0 10px rgba(59, 130, 246, 0.4) !important;
-}
-:deep(.el-input__inner) { color: #f1f5f9; }
-:deep(.el-input__inner::placeholder) { color: #475569; }
-
-/* ==================== 文件列表 — 隐形排版表格 ==================== */
-/* 注意：class="file-table" 直接加在 el-table 根节点上（同一个元素同时持有
-   .el-table 与 .file-table）。因此穿透选择器里不能再写 .el-table 作为中间
-   祖先（`.file-table .el-table` 要求 .el-table 是 .file-table 的后代，永不命中），
-   一律以 .file-table 为根，只写其后代选择器。 */
+/* ==================== 文件列表弹窗表格 ==================== */
 .file-table {
   --el-table-bg-color: transparent;
   --el-table-tr-bg-color: transparent;
-  --el-table-header-bg-color: transparent;
-  --el-table-row-hover-bg-color: transparent;
-  --el-table-border-color: transparent;
+  --el-table-header-bg-color: var(--bg-subtle);
+  --el-table-border-color: var(--border-subtle);
 }
-/* 剥离所有默认背景 */
-.file-table :deep(tr),
-.file-table :deep(th.el-table__cell),
+
 .file-table :deep(td.el-table__cell) {
-  background-color: transparent !important;
-}
-/* 去除纵向边框，底边替换为极细半透明线 */
-.file-table :deep(th.el-table__cell),
-.file-table :deep(td.el-table__cell) {
-  border-bottom: 1px solid rgba(255, 255, 255, 0.05) !important;
-}
-/* 隐藏表格底部默认灰线 */
-.file-table :deep(.el-table__inner-wrapper::before) { display: none; }
-/* Hover 提亮 */
-.file-table :deep(tbody tr:hover > td.el-table__cell) {
-  background-color: rgba(255, 255, 255, 0.03) !important;
-}
-/* 单元格固定高度 + 垂直居中（修复错位的关键） */
-.file-table :deep(td.el-table__cell) {
-  height: 48px !important;
-  padding: 0 8px !important;
+  height: 44px;
+  padding: 0 10px;
   vertical-align: middle;
 }
-/* 单元格内容统一：去 EP 默认 12px 内边距 + 单行 nowrap + 省略号。
-   .cell 自身渲染省略号，保证列表始终单行紧凑，不会多行撑高行高；
-   全名改为「点击触发」展示。 */
+
 .file-table :deep(td.el-table__cell .cell) {
-  padding: 0 !important;
-  line-height: 1;
+  padding: 0;
+  line-height: 1.4;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* 单元格内容 flex 容器：垂直居中（进度条 + 百分比） */
-.cell-progress {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-}
-/* 文件名 — 行内文本，不自身裁剪；点击查看全名（cursor 提示可点） */
+
 .cell-name-text {
-  color: #e2e8f0;
+  color: var(--text-primary);
   font-size: 13px;
   cursor: pointer;
 }
-/* 大小 / 进度百分比 — 等宽极客字体 */
+
+.cell-name-text:hover {
+  color: var(--accent-primary-hover);
+}
+
 .cell-size {
-  @apply font-mono text-slate-300;
+  color: var(--text-secondary);
   font-size: 12px;
 }
+
+.cell-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.file-progress-track {
+  flex: 1;
+  min-width: 0;
+  height: 4px;
+  border-radius: var(--radius-full);
+  background-color: rgba(255, 255, 255, 0.07);
+  overflow: hidden;
+}
+
+.file-progress-fill {
+  height: 100%;
+  border-radius: var(--radius-full);
+  background-color: var(--accent-primary);
+  transition: width 0.3s ease;
+}
+
+.file-progress-fill.is-complete {
+  background-color: var(--accent-green);
+}
+
 .cell-pct {
-  @apply font-mono text-slate-300;
+  color: var(--text-secondary);
   font-size: 12px;
-  min-width: 34px;
+  min-width: 36px;
   text-align: right;
 }
-.cell-priority {
-  font-size: 12px;
-  color: #94a3b8;
+
+.cell-priority-pill {
+  font-size: 11px;
 }
-/* 高科技进度条 — 电光蓝细条 + 发光 */
-.file-dialog :deep(.el-progress) { flex: 1; min-width: 0; }
-.file-dialog :deep(.el-progress-bar__outer) { background-color: rgba(255, 255, 255, 0.08); }
-.file-dialog :deep(.el-progress-bar__inner) {
-  background: linear-gradient(90deg, #2563eb, #3b82f6);
-  box-shadow: 0 0 8px rgba(59, 130, 246, 0.6);
+
+.cell-priority-muted {
+  color: var(--text-tertiary);
 }
 
 /* ==================== 移动端响应式 ==================== */
 @media (max-width: 768px) {
   .qb-manager {
-    padding: 10px 12px 32px;
+    height: auto;
+    min-height: 100%;
+    overflow: visible;
   }
-  .filter-bar { gap: 8px; }
-  .filter-select { width: 100%; }
-  .filter-select-sm { width: calc(50% - 4px); }
-  .search-box { min-width: 100%; }
-  .torrent-card { flex-wrap: wrap; }
-  .card-actions-col { flex-direction: row; justify-content: flex-end; width: 100%; }
+
+  .torrent-tab {
+    padding: 12px 14px 28px;
+    gap: 12px;
+  }
+
+  .qb-toolbar {
+    padding: 10px 12px;
+  }
+
+  .toolbar-filters {
+    gap: 8px;
+  }
+
+  .filter-select {
+    width: 100%;
+  }
+
+  .filter-select-sm {
+    width: calc(50% - 4px);
+  }
+
+  .search-box {
+    min-width: 100%;
+  }
+
+  .selection-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .selection-actions {
+    justify-content: flex-start;
+  }
+
+  .card-list {
+    min-height: 180px;
+    overflow: visible;
+    padding-right: 0;
+  }
+
+  .torrent-card {
+    flex-wrap: wrap;
+    padding: 12px 13px;
+    gap: 10px 12px;
+  }
+
+  .card-icon-box {
+    width: 36px;
+    height: 36px;
+  }
+
+  .card-actions-col {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    padding-top: 8px;
+    border-top: 1px solid var(--border-subtle);
+  }
+
+  .pagination-bar {
+    overflow-x: auto;
+    padding-bottom: 6px;
+  }
 }
 </style>

@@ -1,9 +1,8 @@
 <script setup lang="ts">
-import { PanelLeftClose, PanelLeftOpen, Boxes } from 'lucide-vue-next'
+import { PanelLeftClose, PanelLeftOpen, Clapperboard } from 'lucide-vue-next'
 import type { MenuGroup } from '../config/menu'
 
-// 纯展示组件 (Dumb Component)：菜单数据由父组件 App.vue 通过 menuGroups prop 注入，
-// 本组件不再持有任何写死的菜单 label / icon / index。
+// 纯展示组件 (Dumb Component)：菜单数据由父组件 App.vue 通过 menuGroups prop 注入
 withDefaults(defineProps<{
   collapsed?: boolean
   activeMenu?: string
@@ -20,132 +19,290 @@ const VERSION = 'v1.0.0'
 
 <template>
   <aside
-    class="flex h-full flex-shrink-0 flex-col overflow-hidden border-r border-white/5 bg-space-950/80 backdrop-blur-xl transition-all duration-300"
-    :class="collapsed ? 'w-16' : 'w-[216px]'"
+    class="cinema-sidebar"
+    :class="collapsed ? 'is-collapsed' : 'is-expanded'"
   >
-    <!-- ==================== Logo ==================== -->
-    <div
-      class="flex h-[54px] flex-shrink-0 items-center gap-2.5 border-b border-white/5 px-3.5"
-      :class="collapsed ? 'justify-center px-0' : ''"
-    >
-      <div
-        class="flex h-[30px] w-[30px] flex-shrink-0 items-center justify-center rounded-lg border border-electric/40 bg-gradient-to-br from-blue-500/40 to-violet-500/40 text-blue-300 shadow-[0_0_16px_rgba(59,130,246,0.35),inset_0_0_10px_rgba(59,130,246,0.15)]"
-      >
-        <Boxes :size="16" />
+    <!-- ==================== 品牌区 ==================== -->
+    <div class="sidebar-brand" :class="{ centered: collapsed }">
+      <div class="brand-mark" aria-hidden="true">
+        <Clapperboard :size="15" />
       </div>
-      <span
-        v-if="!collapsed"
-        class="bg-gradient-to-r from-slate-50 via-blue-300 to-violet-300 bg-clip-text text-[16px] font-extrabold tracking-[0.4px] text-transparent drop-shadow-[0_0_12px_rgba(59,130,246,0.25)]"
-      >
-        Media Manager
-      </span>
+      <div v-if="!collapsed" class="brand-text">
+        <span class="brand-title">Media Manager</span>
+      </div>
     </div>
 
     <!-- ==================== 分组导航 ==================== -->
-    <nav class="sidebar-nav flex-1 overflow-y-auto overflow-x-hidden px-2.5 py-3.5" aria-label="主导航">
-      <div v-for="group in menuGroups" :key="group.title" class="mb-5 last:mb-1">
-        <!-- 分组标题：小号 / 大写 / 极浅 -->
-        <div
-          v-if="!collapsed"
-          class="px-2.5 pb-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500"
-        >
+    <nav class="sidebar-nav" aria-label="主导航">
+      <div v-for="group in menuGroups" :key="group.title" class="nav-group">
+        <div v-if="!collapsed" class="nav-group-title">
           {{ group.title }}
         </div>
-        <div v-else class="mx-3 mb-2.5 mt-1 h-px bg-white/5"></div>
+        <div v-else class="nav-group-divider"></div>
 
         <button
           v-for="item in group.items"
           :key="item.index"
           type="button"
-          class="menu-item relative my-0.5 flex w-full items-center gap-2.5 rounded-[10px] border border-transparent px-2.5 py-2.5 text-left text-[13px] font-medium text-slate-400 transition-all duration-300 hover:bg-white/5 hover:text-slate-200"
+          class="nav-item"
           :class="[
-            collapsed ? 'justify-center px-0' : '',
-            { active: item.index === activeMenu }
+            { active: item.index === activeMenu },
+            { centered: collapsed }
           ]"
           :title="collapsed ? item.label : undefined"
           :aria-current="item.index === activeMenu ? 'page' : undefined"
           @click="$emit('select', item.index)"
         >
-          <!-- 选中态：左侧 3px 电光蓝发光指示线 -->
-          <span
-            v-if="item.index === activeMenu"
-            class="absolute left-0 top-1/2 h-[58%] w-[3px] -translate-y-1/2 rounded-r bg-gradient-to-b from-blue-400 to-violet-400 shadow-[0_0_10px_rgba(59,130,246,0.9)]"
-          ></span>
+          <span v-if="item.index === activeMenu" class="active-rail" aria-hidden="true"></span>
           <component
             :is="item.icon"
-            class="item-icon flex-shrink-0 transition-colors duration-300"
-            :class="item.index === activeMenu ? 'text-blue-400 drop-shadow-[0_0_6px_rgba(59,130,246,0.8)]' : 'text-slate-500'"
-            :size="18"
+            class="nav-icon"
+            :size="17"
           />
-          <span v-if="!collapsed" class="truncate">{{ item.label }}</span>
+          <span v-if="!collapsed" class="nav-label">{{ item.label }}</span>
         </button>
       </div>
     </nav>
 
-    <!-- ==================== 底部悬浮区 ==================== -->
-    <div class="flex flex-shrink-0 flex-col gap-1.5 border-t border-white/5 p-2.5">
+    <!-- ==================== 底部操作与版本 ==================== -->
+    <div class="sidebar-footer">
       <button
         type="button"
-        class="flex w-full items-center gap-2.5 rounded-[10px] border border-transparent px-2.5 py-2.5 text-left text-[12.5px] font-medium text-slate-500 transition-all duration-300 hover:bg-white/5 hover:text-slate-300"
-        :class="collapsed ? 'justify-center px-0' : ''"
+        class="collapse-btn"
+        :class="{ centered: collapsed }"
         :title="collapsed ? '展开侧边栏' : '折叠侧边栏'"
         @click="$emit('toggle-collapse')"
       >
         <component :is="collapsed ? PanelLeftOpen : PanelLeftClose" :size="16" />
-        <span v-if="!collapsed">折叠侧边栏</span>
+        <span v-if="!collapsed">收起侧边栏</span>
       </button>
-      <div
-        class="flex items-center gap-2 px-2.5"
-        :class="collapsed ? 'justify-center px-0' : ''"
-      >
-        <span class="version-dot h-1.5 w-1.5 flex-shrink-0 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)]"></span>
-        <span v-if="!collapsed" class="font-hud text-[10.5px] tracking-[0.06em] text-slate-600">{{ VERSION }} · SYSTEM ONLINE</span>
+      <div class="sidebar-version" :class="{ centered: collapsed }">
+        <span class="cinema-mono">{{ VERSION }}</span>
       </div>
     </div>
   </aside>
 </template>
 
 <style scoped>
-/* ==================== 选中态：低透明度电光蓝 + 发光 ==================== */
-.menu-item.active {
-  background: rgba(59, 130, 246, 0.1);
-  border-color: rgba(59, 130, 246, 0.25);
-  color: #ffffff;
-  box-shadow:
-    inset 0 0 20px rgba(59, 130, 246, 0.06),
-    0 0 18px rgba(59, 130, 246, 0.1);
+.cinema-sidebar {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  flex-shrink: 0;
+  overflow: hidden;
+  background: var(--bg-subtle);
+  border-right: 1px solid var(--border-subtle);
+  transition: width 0.22s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* ==================== 导航区自定义滚动条（4px） ==================== */
-.sidebar-nav::-webkit-scrollbar {
-  width: 4px;
+.cinema-sidebar.is-expanded {
+  width: 224px;
 }
-.sidebar-nav::-webkit-scrollbar-track {
+
+.cinema-sidebar.is-collapsed {
+  width: 64px;
+}
+
+/* ==================== 品牌区 ==================== */
+.sidebar-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 54px;
+  padding: 0 14px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.sidebar-brand.centered {
+  justify-content: center;
+  padding: 0;
+}
+
+.brand-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-hover);
+  box-shadow: var(--specular-top);
+  color: var(--accent-primary);
+}
+
+.brand-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.brand-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ==================== 导航列表 ==================== */
+.sidebar-nav {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 12px 10px;
+}
+
+.nav-group {
+  margin-bottom: 16px;
+}
+
+.nav-group:last-child {
+  margin-bottom: 4px;
+}
+
+.nav-group-title {
+  padding: 0 10px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--text-faint);
+  user-select: none;
+}
+
+.nav-group-divider {
+  height: 1px;
+  margin: 4px 10px 10px;
+  background: var(--border-subtle);
+}
+
+.nav-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 36px;
+  margin: 2px 0;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
   background: transparent;
-}
-.sidebar-nav::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.15);
-  border-radius: 2px;
-}
-
-/* ==================== 版本指示灯呼吸动画 ==================== */
-.version-dot {
-  animation: pulse 2.4s ease-in-out infinite;
-}
-@keyframes pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.35; }
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 
-/* ==================== 尊重系统减弱动效偏好 ==================== */
+.nav-item.centered {
+  justify-content: center;
+  padding: 0;
+}
+
+.nav-item:hover {
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-primary);
+}
+
+.nav-item:hover .nav-icon {
+  color: var(--text-primary);
+}
+
+.nav-item.active {
+  background: var(--bg-active);
+  border-color: var(--border-default);
+  box-shadow: var(--specular-top);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.nav-item.active .nav-icon {
+  color: var(--accent-primary);
+}
+
+.active-rail {
+  position: absolute;
+  left: -1px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 2.5px;
+  height: 18px;
+  border-radius: 0 2px 2px 0;
+  background: var(--accent-primary);
+}
+
+.nav-icon {
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+  transition: color 0.15s ease;
+}
+
+.nav-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ==================== 底部区 ==================== */
+.sidebar-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  flex-shrink: 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.collapse-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.collapse-btn.centered {
+  justify-content: center;
+  padding: 0;
+}
+
+.collapse-btn:hover {
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-secondary);
+}
+
+.sidebar-version {
+  padding: 0 10px 2px;
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.sidebar-version.centered {
+  padding: 0;
+  text-align: center;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  aside,
-  .menu-item,
-  .item-icon,
-  button,
-  .version-dot {
+  .cinema-sidebar,
+  .nav-item,
+  .nav-icon,
+  .collapse-btn {
     transition: none !important;
-    animation: none !important;
   }
 }
 </style>

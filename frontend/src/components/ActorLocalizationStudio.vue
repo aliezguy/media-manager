@@ -602,11 +602,11 @@ const statusPillClass = (s: MediaStatus): string => ({
 
 const getPosterGradient = (name: string) => {
   const g = [
-    'linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%)',
-    'linear-gradient(135deg, #1a1a2e 0%, #1a1a2e 50%, #533483 100%)',
-    'linear-gradient(135deg, #16213e 0%, #0f3460 50%, #16213e 100%)',
-    'linear-gradient(135deg, #1a1a2e 0%, #2d3436 50%, #1a1a2e 100%)',
-    'linear-gradient(135deg, #0f0c29 0%, #302b63 50%, #24243e 100%)',
+    'linear-gradient(135deg, #13161D 0%, #1A1E28 55%, #222836 100%)',
+    'linear-gradient(135deg, #0E1015 0%, #161A23 55%, #1E2432 100%)',
+    'linear-gradient(135deg, #141821 0%, #1C212E 55%, #13161D 100%)',
+    'linear-gradient(135deg, #12151C 0%, #1B1F2A 55%, #242A38 100%)',
+    'linear-gradient(135deg, #101319 0%, #181D27 55%, #202634 100%)',
   ]
   let h = 0
   for (let i = 0; i < name.length; i++) h = name.charCodeAt(i) + ((h << 5) - h)
@@ -784,19 +784,21 @@ onUnmounted(() => {
 </script>
 <template>
   <div class="studio-root">
-    <!-- ==================== Sticky 顶部操作区 ==================== -->
-    <div class="sticky top-0 z-30 border-b border-white/5 bg-[#0B1120]/80 backdrop-blur-xl">
-      <!-- 第一行：标题 + 筛选 -->
-      <div class="flex flex-wrap items-center gap-3 px-5 py-3">
-        <div class="flex items-center gap-3">
-          <h1 class="whitespace-nowrap text-[17px] font-bold tracking-wide text-white">媒体信息中文化</h1>
-          <div class="stats-pill">
-            <span class="stats-dot" />
-            <span>已汉化 <strong>{{ stats.synced }}</strong> / {{ stats.total }}</span>
+    <!-- ==================== Sticky Obsidian Cinema 顶部操作区 ==================== -->
+    <div class="studio-sticky-shell">
+      <!-- 第一行：统一吸顶页头 + 筛选 -->
+      <header class="cinema-header studio-header">
+        <div class="cinema-header-title-group">
+          <div class="cinema-header-title-row">
+            <h1 class="cinema-title">媒体信息中文化</h1>
+            <span class="cinema-pill cinema-pill--primary stats-pill cinema-nums">
+              <span class="stats-dot" aria-hidden="true" />
+              <span>已汉化 <strong>{{ stats.synced }}</strong> / {{ stats.total }}</span>
+            </span>
           </div>
         </div>
 
-        <div class="ml-auto flex flex-wrap items-center gap-2.5">
+        <div class="cinema-header-actions studio-filters">
           <el-select v-model="selectedLibrary" placeholder="选择媒体库" class="hdr-select" size="default" :disabled="systemStatus.is_running" @change="currentPage=1;loadItems()">
             <el-option v-for="opt in libraryOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
           </el-select>
@@ -809,16 +811,18 @@ onUnmounted(() => {
             <el-switch v-model="autoUpdateEnabled" :loading="autoUpdating" @change="handleToggleAuto" />
           </div>
         </div>
-      </div>
+      </header>
 
-      <!-- 第二行：选中信息 + 批量操作 -->
-      <div v-if="filteredItems.length > 0" class="flex flex-wrap items-center gap-3 border-t border-white/5 px-5 py-2.5">
-        <el-checkbox v-model="isAllChecked" :indeterminate="checkedIds.length > 0 && !isAllChecked" class="tech-checkbox select-all-check">
-          全选 ({{ checkedIds.length }}/{{ filteredItems.length }})
-        </el-checkbox>
-        <span class="select-count">已选 {{ pendingCheckedIds.length }} 个待处理项</span>
+      <!-- 第二行：选中信息 + 批量操作条 -->
+      <div v-if="filteredItems.length > 0" class="studio-batch-bar">
+        <div class="studio-batch-left">
+          <el-checkbox v-model="isAllChecked" :indeterminate="checkedIds.length > 0 && !isAllChecked" class="cinema-checkbox select-all-check">
+            全选 (<span class="cinema-nums">{{ checkedIds.length }}/{{ filteredItems.length }}</span>)
+          </el-checkbox>
+          <span class="select-count cinema-nums">已选 <strong>{{ pendingCheckedIds.length }}</strong> 个待处理项</span>
+        </div>
 
-        <div class="ml-auto flex flex-wrap items-center gap-2 hdr-actions">
+        <div class="hdr-actions">
           <el-button
             size="small"
             class="btn-ghost"
@@ -868,21 +872,23 @@ onUnmounted(() => {
     </div>
 
     <!-- ==================== 系统任务进度横幅 ==================== -->
-    <div v-if="systemStatus.is_running" class="progress-banner mx-5 mt-4">
-      <div class="progress-info">
-        <el-icon class="is-loading" :size="16"><Loading /></el-icon>
-        <span>后台正在执行汉化任务: <strong>{{ systemStatus.current_task || '处理中...' }}</strong></span>
-        <span class="progress-count font-hud">({{ systemStatus.progress }}/{{ systemStatus.total }})</span>
+    <div v-if="systemStatus.is_running" class="studio-banner-wrap">
+      <div class="progress-banner">
+        <div class="progress-info">
+          <el-icon class="is-loading" :size="16"><Loading /></el-icon>
+          <span>后台正在执行汉化任务: <strong>{{ systemStatus.current_task || '处理中...' }}</strong></span>
+          <span class="progress-count cinema-mono">({{ systemStatus.progress }}/{{ systemStatus.total }})</span>
+        </div>
+        <el-progress :percentage="systemStatus.total > 0 ? Math.round((systemStatus.progress / systemStatus.total) * 100) : 0" :stroke-width="4" :show-text="false" color="#5E8BFF" />
       </div>
-      <el-progress :percentage="systemStatus.total > 0 ? Math.round((systemStatus.progress / systemStatus.total) * 100) : 0" :stroke-width="4" :show-text="false" color="#00A3FF" />
     </div>
 
     <!-- ==================== 演员卡片网格 ==================== -->
-    <div class="p-5">
+    <div class="studio-content">
       <div class="cards-grid">
         <!-- 加载态 -->
         <div v-if="loading" class="loading-overlay">
-          <el-icon class="is-loading" :size="32"><Loading /></el-icon>
+          <el-icon class="is-loading" :size="30"><Loading /></el-icon>
           <span>正在加载媒体数据...</span>
         </div>
 
@@ -898,72 +904,71 @@ onUnmounted(() => {
           }"
           @click="item.checked = !item.checked"
         >
-          <!-- ===== 左侧海报区：2:3 竖版海报（加宽恢复黄金比例，约占卡片 40%），h-full 撑满 ===== -->
-          <div class="relative h-full w-[150px] shrink-0 overflow-hidden">
-            <el-image :src="getPosterUrl(item)" fit="cover" class="poster-img absolute inset-0 h-full w-full" lazy>
-              <template #placeholder><div class="poster-skeleton h-full w-full"></div></template>
+          <!-- ===== 左侧海报区：2:3 竖版海报，黑曜石精细画框 ===== -->
+          <div class="poster-frame">
+            <el-image :src="getPosterUrl(item)" fit="cover" class="poster-img" lazy>
+              <template #placeholder><div class="poster-skeleton"></div></template>
               <template #error>
-                <div class="poster-placeholder h-full w-full" :style="{ background: getPosterGradient(item.name) }">
+                <div class="poster-placeholder" :style="{ background: getPosterGradient(item.name) }">
                   <el-icon :size="24"><VideoCamera /></el-icon>
                 </div>
               </template>
             </el-image>
-            <!-- 关键高级感：右边缘向左弥散渐变，海报"融化"进深色背景 -->
-            <div class="pointer-events-none absolute inset-y-0 right-0 w-12 bg-gradient-to-l from-[#0F172A]/90 to-transparent"></div>
+            <div class="poster-edge-fade" aria-hidden="true"></div>
           </div>
 
-          <!-- ===== 右侧信息区（四列窄卡片下减白至 p-3） ===== -->
-          <div class="relative flex flex-1 flex-col overflow-hidden p-3">
-            <!-- 标题区：Checkbox 与大标题垂直居中，状态药丸紧贴最右侧 -->
-            <div class="flex w-full items-center justify-between gap-2">
-              <div class="flex min-w-0 items-center gap-2">
-                <div class="shrink-0" @click.stop>
-                  <el-checkbox v-model="item.checked" class="tech-checkbox card-check" @click.stop />
+          <!-- ===== 右侧信息区 ===== -->
+          <div class="card-body">
+            <!-- 标题区：Checkbox 与大标题垂直居中，状态徽章紧贴最右侧 -->
+            <div class="card-head">
+              <div class="card-head-left">
+                <div class="card-check-wrap" @click.stop>
+                  <el-checkbox v-model="item.checked" class="cinema-checkbox card-check" @click.stop />
                 </div>
-                <div class="min-w-0">
-                  <h3 class="truncate text-[15px] font-bold text-white">{{ item.name }}</h3>
-                  <div class="mt-1 text-xs text-slate-500">
+                <div class="card-title-block">
+                  <h3 class="card-title" :title="item.name">{{ item.name }}</h3>
+                  <div class="card-meta cinema-nums">
                     <span>{{ item.year || '—' }}</span>
-                    <span class="text-slate-600"> | </span>
+                    <span class="meta-sep">·</span>
                     <span>{{ item.type === 'Movie' ? '电影' : '剧集' }}</span>
                     <template v-if="item.actors.length">
-                      <span class="text-slate-600"> · </span>
+                      <span class="meta-sep">·</span>
                       <span class="truncate">{{ item.actors.length }} 位演员</span>
                     </template>
                   </div>
                 </div>
               </div>
-              <span class="status-pill shrink-0 origin-top-right scale-90" :class="statusPillClass(item.status)">{{ statusLabel(item.status) }}</span>
+              <span class="status-pill" :class="statusPillClass(item.status)">{{ statusLabel(item.status) }}</span>
             </div>
 
-            <!-- ===== 演员列表区：双列网格铺满右侧（窄卡片极限压榨 gap，固定高度内滚动） ===== -->
-            <div class="actor-scroll mt-2 grid flex-1 grid-cols-2 gap-x-2 gap-y-1.5 overflow-y-auto pr-1">
+            <!-- ===== 演员列表区：双列网格铺满右侧，固定高度内滚动 ===== -->
+            <div class="actor-scroll">
               <!-- 抓取中 -->
-              <div v-if="item.syncing" class="col-span-2 actor-syncing"><el-icon class="is-loading" :size="12"><Loading /></el-icon> 抓取中...</div>
+              <div v-if="item.syncing" class="actor-full-span actor-syncing"><el-icon class="is-loading" :size="12"><Loading /></el-icon> 抓取中...</div>
 
               <!-- 单行演员数据：演员名 饰 角色名（已汉化优先取新名；min-w-0 + truncate 防溢出） -->
               <div
                 v-for="(r, ri) in actorDisplayRows(item)"
                 :key="'actor-' + ri"
-                class="flex w-full min-w-0 items-center"
+                class="actor-row"
                 :title="r.role ? (r.name + ' 饰 ' + r.role) : r.name"
               >
-                <span class="max-w-[55%] shrink-0 truncate text-[12px] font-medium text-slate-100">{{ r.name }}</span>
-                <span v-if="r.role" class="mx-1 shrink-0 text-[9px] font-light text-slate-600">饰</span>
-                <span v-if="r.role" class="min-w-0 flex-1 truncate text-[11px] text-slate-400">{{ r.role }}</span>
+                <span class="actor-name">{{ r.name }}</span>
+                <span v-if="r.role" class="actor-sep">饰</span>
+                <span v-if="r.role" class="actor-role">{{ r.role }}</span>
               </div>
 
               <!-- 尾部信息 -->
-              <div v-if="actorDisplayRows(item).length === 0" class="col-span-2 actor-empty">暂无演员</div>
-              <div v-if="getSyncTag(item)" class="col-span-2 sync-tag">{{ getSyncTag(item) }}</div>
+              <div v-if="actorDisplayRows(item).length === 0" class="actor-full-span actor-empty">暂无演员</div>
+              <div v-if="getSyncTag(item)" class="actor-full-span sync-tag cinema-nums">{{ getSyncTag(item) }}</div>
             </div>
 
-            <!-- ===== 底部操作栏：沉底，细线贯穿整个右侧信息区（精简字号与间距） ===== -->
-            <div v-if="item.type === 'Series'" class="mt-auto flex w-full items-center gap-3 border-t border-white/5 pt-2">
-              <button type="button" class="card-action text-[11px] text-slate-400 transition-colors hover:text-blue-400" @click.stop="openDetailsDrawer(item.id)">
+            <!-- ===== 底部操作栏：沉底，细线贯穿整个右侧信息区 ===== -->
+            <div v-if="item.type === 'Series'" class="card-footer">
+              <button type="button" class="card-action" @click.stop="openDetailsDrawer(item.id)">
                 <el-icon :size="12"><Tickets /></el-icon><span>分集海报</span>
               </button>
-              <button type="button" class="card-action text-[11px] text-slate-400 transition-colors hover:text-blue-400" @click.stop="handleBatchEnrichEpisodes(item)">
+              <button type="button" class="card-action" @click.stop="handleBatchEnrichEpisodes(item)">
                 <el-icon :size="12"><Download /></el-icon><span>批量获取</span>
               </button>
             </div>
@@ -971,13 +976,13 @@ onUnmounted(() => {
         </div>
 
         <!-- 空状态 -->
-        <div v-if="!loading && filteredItems.length === 0 && selectedLibrary" class="empty-state">
-          <el-icon :size="48"><Picture /></el-icon>
+        <div v-if="!loading && filteredItems.length === 0 && selectedLibrary" class="empty-state cinema-panel">
+          <el-icon :size="44"><Picture /></el-icon>
           <p>暂无匹配的媒体项</p>
           <span>尝试调整筛选条件或搜索关键词</span>
         </div>
-        <div v-if="!loading && !selectedLibrary" class="empty-state">
-          <el-icon :size="48"><VideoPlay /></el-icon>
+        <div v-if="!loading && !selectedLibrary" class="empty-state cinema-panel">
+          <el-icon :size="44"><VideoPlay /></el-icon>
           <p>请先选择媒体库</p>
           <span>在上方下拉框中选择 Emby 媒体库后自动加载数据</span>
         </div>
@@ -996,7 +1001,7 @@ onUnmounted(() => {
         <div class="details-drawer-header">
           <span class="details-drawer-title">分集数据透视</span>
           <button type="button" class="details-drawer-close" aria-label="关闭" @click="close">
-            <el-icon :size="18"><Close /></el-icon>
+            <el-icon :size="16"><Close /></el-icon>
           </button>
         </div>
       </template>
@@ -1005,9 +1010,9 @@ onUnmounted(() => {
         <div v-if="detailsData.series" class="details-series-info">
           <h3 class="details-series-title">{{ detailsData.series.title }}</h3>
           <p class="details-series-overview">{{ detailsData.series.overview || '暂无简介' }}</p>
-          <div class="details-series-meta">
-            <span>共 {{ detailsData.episodes.length || detailsData.series.recursive_item_count }} 个子项</span>
-            <span v-if="detailsData.series.actors.length">常驻演员 {{ detailsData.series.actors.length }} 人</span>
+          <div class="details-series-meta cinema-nums">
+            <span class="cinema-pill">共 {{ detailsData.episodes.length || detailsData.series.recursive_item_count }} 个子项</span>
+            <span v-if="detailsData.series.actors.length" class="cinema-pill cinema-pill--primary">常驻演员 {{ detailsData.series.actors.length }} 人</span>
           </div>
         </div>
 
@@ -1030,11 +1035,11 @@ onUnmounted(() => {
 
         <!-- 分集详情 -->
         <div v-if="detailsData.episodes.length" class="details-section">
-          <h4 class="details-section-title">分集详情 ({{ detailsData.episodes.length }})</h4>
+          <h4 class="details-section-title cinema-nums">分集详情 ({{ detailsData.episodes.length }})</h4>
           <el-collapse accordion>
             <el-collapse-item v-for="ep in detailsData.episodes" :key="'ep-' + ep.emby_item_id">
               <template #title>
-                <span class="ep-title-label">
+                <span class="ep-title-label cinema-nums">
                   第 {{ ep.index_number }} 集: {{ ep.title || '未命名' }}
                 </span>
               </template>
@@ -1087,7 +1092,7 @@ onUnmounted(() => {
           :text-inside="true"
           :stroke-width="20"
           :status="enrichTaskDone ? (enrichTaskPercent === 100 ? 'success' : 'exception') : ''"
-          :color="enrichTaskDone ? '' : '#00A3FF'"
+          :color="enrichTaskDone ? '' : '#5E8BFF'"
         />
       </div>
       <template #footer>
@@ -1117,7 +1122,7 @@ onUnmounted(() => {
           :text-inside="true"
           :stroke-width="20"
           :status="auditTaskDone ? (auditTaskPercent === 100 ? 'success' : 'exception') : ''"
-          :color="auditTaskDone ? '' : '#00A3FF'"
+          :color="auditTaskDone ? '' : '#5E8BFF'"
         />
       </div>
       <template #footer>
@@ -1147,7 +1152,7 @@ onUnmounted(() => {
           :text-inside="true"
           :stroke-width="20"
           :status="sinicizeTaskDone ? (sinicizeTaskPercent === 100 ? 'success' : 'exception') : ''"
-          :color="sinicizeTaskDone ? '' : '#00A3FF'"
+          :color="sinicizeTaskDone ? '' : '#5E8BFF'"
         />
       </div>
       <template #footer>
@@ -1162,201 +1167,396 @@ onUnmounted(() => {
   </div>
 </template>
 <style scoped lang="postcss">
-/* ==================== 根容器 ==================== */
+/* ==================== Obsidian Cinema 根容器 ==================== */
 .studio-root {
   min-height: 100vh;
-  background: #0B1120;
-  color: #E2E8F0;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
   padding-bottom: 40px;
 }
 
 /* ==================== Sticky 顶部操作区 ==================== */
-.stats-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  color: #64748B;
-  padding: 4px 12px;
-  border-radius: 9999px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  white-space: nowrap;
-}
-.stats-pill strong { color: #60A5FA; font-weight: 600; }
-.stats-dot {
-  width: 6px; height: 6px; border-radius: 50%;
-  background: #3B82F6;
-  box-shadow: 0 0 8px rgba(59, 130, 246, 0.7);
+.studio-sticky-shell {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  background: var(--bg-overlay);
+  backdrop-filter: blur(14px) saturate(130%);
+  -webkit-backdrop-filter: blur(14px) saturate(130%);
+  border-bottom: 1px solid var(--border-subtle);
 }
 
-/* 极暗无边框筛选框 — Focus 时电光蓝发光 */
+.studio-header {
+  position: static;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-bottom: none;
+}
+
+.stats-pill {
+  gap: 6px;
+  font-size: 12px;
+}
+.stats-pill strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.stats-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-primary);
+  flex-shrink: 0;
+}
+
+.studio-filters {
+  gap: 8px;
+}
+
+/* 黑曜石极简筛选框 */
 .hdr-select { width: 150px; }
 .hdr-search { width: 190px; }
 .hdr-select :deep(.el-input__wrapper),
+.hdr-select :deep(.el-select__wrapper),
 .hdr-search :deep(.el-input__wrapper) {
-  background: rgba(255, 255, 255, 0.03) !important;
-  border-radius: 10px !important;
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08) !important;
-  transition: box-shadow 0.2s ease, background 0.2s ease;
+  background: var(--bg-elevated) !important;
+  border-radius: var(--radius-sm) !important;
+  box-shadow: 0 0 0 1px var(--border-default) inset !important;
+  transition: box-shadow 0.16s ease, background-color 0.16s ease;
 }
 .hdr-select :deep(.el-input__wrapper:hover),
+.hdr-select :deep(.el-select__wrapper:hover),
 .hdr-search :deep(.el-input__wrapper:hover) {
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.18) !important;
+  box-shadow: 0 0 0 1px var(--border-hover) inset !important;
 }
 .hdr-select :deep(.el-input__wrapper.is-focus),
+.hdr-select :deep(.el-select__wrapper.is-focused),
 .hdr-search :deep(.el-input__wrapper.is-focus) {
-  box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.7), 0 0 14px rgba(59, 130, 246, 0.28) !important;
-  background: rgba(255, 255, 255, 0.05) !important;
+  background: var(--bg-active) !important;
+  box-shadow: 0 0 0 1px var(--accent-primary) inset, 0 0 0 3px var(--accent-primary-soft) !important;
 }
 .hdr-select :deep(.el-input__inner),
-.hdr-search :deep(.el-input__inner) { color: #E2E8F0; }
+.hdr-search :deep(.el-input__inner) {
+  color: var(--text-primary);
+}
 .hdr-select :deep(.el-input__inner::placeholder),
-.hdr-search :deep(.el-input__inner::placeholder) { color: #475569; }
+.hdr-search :deep(.el-input__inner::placeholder) {
+  color: var(--text-tertiary);
+}
 
 /* 自动化更新开关 */
 .auto-switch {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 12px;
-  border-radius: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(255, 255, 255, 0.03);
+  height: 32px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background: var(--bg-elevated);
 }
-.auto-switch .switch-label { font-size: 12px; color: #64748B; white-space: nowrap; }
+.auto-switch .switch-label {
+  font-size: 12px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
 .auto-switch :deep(.el-switch.is-checked .el-switch__core) {
-  background-color: #3B82F6;
-  border-color: #3B82F6;
-  box-shadow: 0 0 10px rgba(59, 130, 246, 0.4);
+  background-color: var(--accent-primary);
+  border-color: var(--accent-primary);
 }
 
-/* 选中信息 */
-.select-count { font-size: 12px; color: #3B82F6; }
+/* ==================== 批量操作条 ==================== */
+.studio-batch-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 9px 24px;
+  border-top: 1px solid var(--border-subtle);
+  background: rgba(14, 16, 21, 0.55);
+}
+
+.studio-batch-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.select-count {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.select-count strong {
+  color: #93B4FF;
+  font-weight: 600;
+}
 
 /* ==================== 顶部操作按钮 ==================== */
+.hdr-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 .hdr-actions .el-button {
   height: 30px;
-  padding: 0 14px;
-  border-radius: 10px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
   font-size: 12px;
   font-weight: 500;
-  transition: all 0.2s ease;
+  margin-left: 0;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, opacity 0.16s ease;
 }
-/* 幽灵按钮 */
+
 .btn-ghost {
-  background: transparent !important;
-  border: 1px solid rgba(255, 255, 255, 0.1) !important;
-  color: #94A3B8 !important;
+  background: var(--bg-elevated) !important;
+  border: 1px solid var(--border-default) !important;
+  color: var(--text-secondary) !important;
 }
 .btn-ghost:hover:not(.is-disabled) {
-  background: rgba(255, 255, 255, 0.05) !important;
-  border-color: rgba(255, 255, 255, 0.2) !important;
-  color: #FFFFFF !important;
+  background: var(--bg-active) !important;
+  border-color: var(--border-hover) !important;
+  color: var(--text-primary) !important;
 }
-/* 危险幽灵按钮 */
+
 .btn-danger-ghost {
-  color: rgba(248, 113, 113, 0.85) !important;
-  border-color: rgba(248, 113, 113, 0.22) !important;
+  background: var(--accent-red-soft) !important;
+  color: #FCA5A5 !important;
+  border-color: var(--accent-red-border) !important;
 }
 .btn-danger-ghost:hover:not(.is-disabled) {
-  background: rgba(239, 68, 68, 0.08) !important;
-  border-color: rgba(248, 113, 113, 0.45) !important;
-  color: #F87171 !important;
-}
-/* 主操作：电光蓝渐变 + 微发光 */
-.btn-primary {
-  background: linear-gradient(135deg, #3B82F6 0%, #6366F1 100%) !important;
-  border: 1px solid rgba(59, 130, 246, 0.5) !important;
+  background: rgba(248, 113, 113, 0.22) !important;
+  border-color: rgba(248, 113, 113, 0.42) !important;
   color: #FFFFFF !important;
-  box-shadow:
-    0 0 16px rgba(59, 130, 246, 0.35),
-    inset 0 1px 0 rgba(255, 255, 255, 0.18) !important;
+}
+
+.btn-primary {
+  background: var(--accent-primary) !important;
+  border: 1px solid transparent !important;
+  color: #FFFFFF !important;
+  box-shadow: var(--specular-top) !important;
 }
 .btn-primary:hover:not(.is-disabled) {
-  box-shadow:
-    0 0 26px rgba(59, 130, 246, 0.55),
-    inset 0 1px 0 rgba(255, 255, 255, 0.18) !important;
-  filter: brightness(1.08);
+  background: var(--accent-primary-hover) !important;
+  color: #FFFFFF !important;
 }
-.hdr-actions .el-button.is-disabled { opacity: 0.45; }
+.hdr-actions .el-button.is-disabled {
+  opacity: 0.42;
+}
 
 /* ==================== 系统任务进度横幅 ==================== */
+.studio-banner-wrap {
+  padding: 16px 24px 0;
+}
+
 .progress-banner {
-  background: rgba(59, 130, 246, 0.06);
-  border: 1px solid rgba(59, 130, 246, 0.18);
-  border-radius: 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--accent-primary-border);
+  border-radius: var(--radius-lg);
   padding: 12px 16px;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  backdrop-filter: blur(8px);
-  box-shadow: 0 0 20px rgba(59, 130, 246, 0.06);
+  box-shadow: var(--shadow-sm);
 }
-.progress-info { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #E2E8F0; }
-.progress-info .el-icon { color: #60A5FA; }
-.progress-info strong { color: #93C5FD; }
-.progress-count { font-size: 12px; color: #60A5FA; margin-left: auto; }
+.progress-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+.progress-info .el-icon { color: var(--accent-primary); }
+.progress-info strong { color: #93B4FF; font-weight: 600; }
+.progress-count {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-left: auto;
+}
 
 /* ==================== 卡片网格 ==================== */
+.studio-content {
+  padding: 20px 24px;
+}
+
 /* 横向卡片：1列 → md:2 → lg:3 → 2xl:4 */
 .cards-grid {
-  @apply grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-4 md:gap-6;
+  @apply grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-4 md:gap-5;
 }
 
-/* 横向左右结构卡片 */
+/* 黑曜石横向左右结构卡片 */
 .media-card {
-  @apply flex flex-row bg-[#0B1120]/60 border border-white/5 backdrop-blur-xl rounded-2xl shadow-xl hover:border-blue-500/30 hover:shadow-blue-900/20 hover:-translate-y-1 transition-all duration-300 overflow-hidden h-[240px] cursor-pointer;
+  display: flex;
+  flex-direction: row;
+  height: 242px;
+  overflow: hidden;
+  cursor: pointer;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  transition: border-color 0.18s ease, background-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease;
+}
+.media-card:hover {
+  background: #161A23;
+  border-color: var(--border-hover);
+  box-shadow: var(--shadow-md);
+  transform: translateY(-2px);
+}
+.media-card.is-synced {
+  border-color: rgba(52, 211, 153, 0.2);
+}
+.media-card.is-synced:hover {
+  border-color: rgba(52, 211, 153, 0.36);
 }
 .media-card.is-checked {
-  border-color: rgba(59, 130, 246, 0.55) !important;
-  box-shadow: 0 0 20px rgba(59, 130, 246, 0.22) !important;
+  border-color: var(--accent-primary) !important;
+  box-shadow: var(--specular-top), 0 0 0 1px var(--accent-primary-border), 0 12px 28px -10px rgba(0, 0, 0, 0.65) !important;
 }
-.media-card.is-locked { opacity: 0.55; }
-.media-card.is-synced { border-color: rgba(16, 185, 129, 0.15); }
+.media-card.is-locked {
+  opacity: 0.56;
+}
 
-/* 演员列表极细滚动条 */
-.actor-scroll {
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.15) transparent;
+/* ==================== 左侧海报画框 ==================== */
+.poster-frame {
+  position: relative;
+  height: 100%;
+  width: 152px;
+  flex-shrink: 0;
+  overflow: hidden;
+  background: var(--bg-subtle);
+  border-right: 1px solid var(--border-subtle);
 }
-.actor-scroll::-webkit-scrollbar { width: 4px; }
-.actor-scroll::-webkit-scrollbar-track { background: transparent; }
-.actor-scroll::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.15);
-  border-radius: 2px;
-}
-.actor-scroll::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.3); }
 
-/* 海报：2:3 竖版海报完美填充左侧区域，不变形 */
+.poster-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
 .poster-img :deep(img) {
-  @apply w-full h-full object-cover object-center;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
   display: block;
-  transition: transform 0.45s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: transform 0.38s cubic-bezier(0.25, 0.8, 0.25, 1);
 }
-.media-card:hover .poster-img :deep(img) { transform: scale(1.045); }
+.media-card:hover .poster-img :deep(img) {
+  transform: scale(1.035);
+}
 .poster-img :deep(.el-image__placeholder),
-.poster-img :deep(.el-image__error) { position: absolute; inset: 0; }
+.poster-img :deep(.el-image__error) {
+  position: absolute;
+  inset: 0;
+}
+
+.poster-edge-fade {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to left, rgba(19, 22, 29, 0.42) 0%, rgba(19, 22, 29, 0) 28%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
 .poster-skeleton {
-  background: linear-gradient(90deg, #111827 25%, #1F2937 50%, #111827 75%);
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(90deg, var(--bg-subtle) 25%, var(--bg-elevated) 50%, var(--bg-subtle) 75%);
   background-size: 200% 100%;
   animation: shimmer 1.8s infinite;
 }
-@keyframes shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
-.poster-placeholder { display: flex; align-items: center; justify-content: center; color: rgba(255, 255, 255, 0.18); }
+@keyframes shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
 
-/* ==================== 发光药丸状态徽章 ==================== */
+.poster-placeholder {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-faint);
+}
+
+/* ==================== 右侧信息区 ==================== */
+.card-body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 12px 13px;
+}
+
+.card-head {
+  display: flex;
+  width: 100%;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.card-head-left {
+  display: flex;
+  min-width: 0;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.card-check-wrap {
+  flex-shrink: 0;
+  padding-top: 2px;
+}
+
+.card-title-block {
+  min-width: 0;
+}
+
+.card-title {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.015em;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.card-meta {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 3px;
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+  overflow: hidden;
+}
+
+.meta-sep {
+  color: var(--text-faint);
+}
+
+/* ==================== 克制语义状态胶囊 ==================== */
 .status-pill {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 2.5px 10px;
-  border-radius: 9999px;
-  font-size: 10px;
+  padding: 2px 8px;
+  border-radius: var(--radius-xs);
+  font-size: 11px;
   font-weight: 500;
-  letter-spacing: 0.2px;
-  backdrop-filter: blur(8px);
+  line-height: 1.45;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 .status-pill::before {
   content: '';
@@ -1364,89 +1564,181 @@ onUnmounted(() => {
   height: 5px;
   border-radius: 50%;
   background: currentColor;
-  box-shadow: 0 0 6px currentColor;
 }
 .pill-synced {
-  color: #34D399;
-  background: rgba(16, 185, 129, 0.12);
-  border: 1px solid rgba(16, 185, 129, 0.28);
-  box-shadow: 0 0 10px rgba(16, 185, 129, 0.18), inset 0 0 8px rgba(16, 185, 129, 0.05);
+  color: #6EE7B7;
+  background: var(--accent-green-soft);
+  border: 1px solid var(--accent-green-border);
 }
 .pill-pending {
-  color: #FBBF24;
-  background: rgba(245, 158, 11, 0.1);
-  border: 1px solid rgba(245, 158, 11, 0.24);
-  box-shadow: 0 0 10px rgba(245, 158, 11, 0.14);
+  color: #FCD34D;
+  background: var(--accent-yellow-soft);
+  border: 1px solid var(--accent-yellow-border);
 }
 .pill-locked {
-  color: #94A3B8;
-  background: rgba(148, 163, 184, 0.08);
-  border: 1px solid rgba(148, 163, 184, 0.18);
+  color: var(--text-secondary);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-default);
 }
 .pill-syncing {
-  color: #60A5FA;
-  background: rgba(59, 130, 246, 0.12);
-  border: 1px solid rgba(59, 130, 246, 0.3);
-  box-shadow: 0 0 10px rgba(59, 130, 246, 0.22);
-  animation: pulse-glow 1.6s ease-in-out infinite;
+  color: #93B4FF;
+  background: var(--accent-primary-soft);
+  border: 1px solid var(--accent-primary-border);
+  animation: pulse-opacity 1.6s ease-in-out infinite;
 }
 .pill-failed {
-  color: #F87171;
-  background: rgba(248, 113, 113, 0.1);
-  border: 1px solid rgba(248, 113, 113, 0.26);
+  color: #FCA5A5;
+  background: var(--accent-red-soft);
+  border: 1px solid var(--accent-red-border);
 }
-@keyframes pulse-glow {
-  0%, 100% { box-shadow: 0 0 6px rgba(59, 130, 246, 0.12); }
-  50% { box-shadow: 0 0 14px rgba(59, 130, 246, 0.38); }
+@keyframes pulse-opacity {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.65; }
 }
 
-/* ==================== 科技感 Checkbox ==================== */
-.tech-checkbox :deep(.el-checkbox__inner) {
-  width: 16px;
-  height: 16px;
-  background: rgba(11, 17, 32, 0.55);
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  border-radius: 5px;
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.4);
-  transition: all 0.2s ease;
+/* ==================== 黑曜石 Checkbox ==================== */
+.cinema-checkbox :deep(.el-checkbox__inner) {
+  width: 15px;
+  height: 15px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-hover);
+  border-radius: 4px;
+  transition: background-color 0.16s ease, border-color 0.16s ease;
 }
-.tech-checkbox :deep(.el-checkbox__inner:hover) { border-color: rgba(59, 130, 246, 0.65); }
-.tech-checkbox :deep(.el-checkbox__input.is-checked .el-checkbox__inner),
-.tech-checkbox :deep(.el-checkbox__input.is-indeterminate .el-checkbox__inner) {
-  background: #3B82F6;
-  border-color: #3B82F6;
-  box-shadow: 0 0 10px rgba(59, 130, 246, 0.65), inset 0 0 6px rgba(255, 255, 255, 0.15);
+.cinema-checkbox :deep(.el-checkbox__inner:hover) {
+  border-color: var(--accent-primary);
+}
+.cinema-checkbox :deep(.el-checkbox__input.is-checked .el-checkbox__inner),
+.cinema-checkbox :deep(.el-checkbox__input.is-indeterminate .el-checkbox__inner) {
+  background: var(--accent-primary);
+  border-color: var(--accent-primary);
 }
 .card-check :deep(.el-checkbox__label) { display: none; }
-.select-all-check :deep(.el-checkbox__label) { color: #94A3B8; font-size: 12.5px; }
-
-/* ==================== 演职员列表 ==================== */
-.actor-syncing { display: flex; align-items: center; gap: 6px; font-size: 11px; color: #64748B; padding: 4px 0; }
-.actor-empty { font-size: 11px; color: #475569; padding: 2px 0; }
-.sync-tag {
-  display: inline-block;
-  margin-top: 4px;
-  font-size: 10px;
-  padding: 2px 6px;
-  border-radius: 6px;
-  color: #34D399;
-  background: rgba(16, 185, 129, 0.1);
-  border: 1px solid rgba(16, 185, 129, 0.2);
+.select-all-check :deep(.el-checkbox__label) {
+  color: var(--text-secondary);
+  font-size: 12.5px;
 }
 
-/* ==================== 卡片底部极简操作 ==================== */
-/* 颜色/字号由 Tailwind 类控制：text-slate-400 hover:text-blue-400 text-xs */
+/* ==================== 演职员双列滚动区 ==================== */
+.actor-scroll {
+  margin-top: 9px;
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start;
+  column-gap: 8px;
+  row-gap: 5px;
+  overflow-y: auto;
+  padding-right: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+}
+.actor-scroll::-webkit-scrollbar { width: 4px; }
+.actor-scroll::-webkit-scrollbar-track { background: transparent; }
+.actor-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+}
+.actor-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.26);
+}
+
+.actor-full-span {
+  grid-column: span 2 / span 2;
+}
+
+.actor-row {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+}
+
+.actor-name {
+  max-width: 56%;
+  flex-shrink: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.actor-sep {
+  margin: 0 4px;
+  flex-shrink: 0;
+  font-size: 10px;
+  color: var(--text-faint);
+}
+
+.actor-role {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.actor-syncing {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  padding: 4px 0;
+}
+
+.actor-empty {
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+  padding: 2px 0;
+}
+
+.sync-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  margin-top: 4px;
+  font-size: 10.5px;
+  padding: 2px 7px;
+  border-radius: var(--radius-xs);
+  color: #6EE7B7;
+  background: var(--accent-green-soft);
+  border: 1px solid var(--accent-green-border);
+}
+
+/* ==================== 卡片底部操作栏 ==================== */
+.card-footer {
+  margin-top: auto;
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 8px;
+}
+
 .card-action {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   background: transparent;
-  border: none;
+  border: 1px solid transparent;
   cursor: pointer;
-  padding: 3px 6px;
-  border-radius: 6px;
+  padding: 3px 7px;
+  border-radius: var(--radius-xs);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
 }
-.card-action:hover { background: rgba(59, 130, 246, 0.06); }
+.card-action:hover {
+  background: var(--accent-primary-soft);
+  border-color: var(--accent-primary-border);
+  color: #93B4FF;
+}
 
 /* ==================== 加载 & 空状态 ==================== */
 .loading-overlay,
@@ -1456,84 +1748,147 @@ onUnmounted(() => {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 80px 20px;
-  gap: 10px;
-  color: #64748B;
+  padding: 72px 20px;
+  gap: 8px;
+  color: var(--text-secondary);
 }
-.loading-overlay .el-icon { color: #60A5FA; }
-.empty-state .el-icon { color: #3F4A5A; }
-.empty-state p { font-size: 15px; margin: 12px 0 4px; color: #E2E8F0; }
-.empty-state span { font-size: 12px; color: #475569; }
+.loading-overlay .el-icon { color: var(--accent-primary); }
+.empty-state .el-icon { color: var(--text-faint); }
+.empty-state p {
+  font-size: 15px;
+  font-weight: 600;
+  margin: 8px 0 2px;
+  color: var(--text-primary);
+}
+.empty-state span {
+  font-size: 12.5px;
+  color: var(--text-tertiary);
+}
 
 /* ==================== 分页 ==================== */
 .pagination-bar {
   display: flex;
   justify-content: center;
-  margin-top: 8px;
+  margin-top: 6px;
   padding: 0 24px 8px;
 }
 
 /* ==================== 分集透视抽屉 ==================== */
-.details-container { padding: 0 4px; }
-.details-series-info { margin-bottom: 20px; }
-.details-series-title { font-size: 18px; font-weight: 700; color: #fff; margin: 0 0 8px; }
-.details-series-overview { font-size: 13px; color: #94A3B8; line-height: 1.7; margin: 0 0 10px; }
-.details-series-meta { display: flex; gap: 16px; font-size: 12px; color: #475569; }
-
-.details-section { margin-bottom: 18px; }
-.details-section-title {
-  font-size: 14px;
+.details-container { padding: 0 2px; }
+.details-series-info {
+  margin-bottom: 18px;
+  padding: 14px 16px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+.details-series-title {
+  font-size: 17px;
   font-weight: 600;
-  color: #CBD5E1;
-  margin: 0 0 10px;
-  padding-bottom: 6px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  letter-spacing: -0.015em;
+  color: var(--text-primary);
+  margin: 0 0 8px;
+}
+.details-series-overview {
+  font-size: 13px;
+  color: var(--text-secondary);
+  line-height: 1.65;
+  margin: 0 0 12px;
+}
+.details-series-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.details-section { margin-bottom: 20px; }
+.details-section-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin: 0 0 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .actor-avatar-list { display: flex; flex-wrap: wrap; gap: 12px; }
 .actor-avatar-item { display: flex; flex-direction: column; align-items: center; width: 72px; }
-.actor-avatar-name { font-size: 12px; color: #CBD5E1; margin-top: 5px; text-align: center; max-width: 72px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.actor-avatar-role { font-size: 10px; color: #475569; margin-top: 1px; text-align: center; max-width: 72px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.actor-avatar-name {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-primary);
+  margin-top: 6px;
+  text-align: center;
+  max-width: 72px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.actor-avatar-role {
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+  margin-top: 1px;
+  text-align: center;
+  max-width: 72px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
-/* 演员头像原生 img（替代 el-avatar，支持 referrerpolicy 防盗链） */
-.actor-avatar-box { border-radius: 50%; overflow: hidden; background: #1E293B; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+/* 演员头像原生 img（支持 referrerpolicy 防盗链） */
+.actor-avatar-box {
+  border-radius: 50%;
+  overflow: hidden;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
 .actor-avatar-img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.actor-avatar-txt { color: #64748B; font-weight: 600; line-height: 1; user-select: none; }
+.actor-avatar-txt { color: var(--text-secondary); font-weight: 600; line-height: 1; user-select: none; }
 
 .ep-content { padding: 8px 0; }
-.ep-overview { font-size: 13px; color: #94A3B8; line-height: 1.6; margin-bottom: 12px; }
-.ep-actors { padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, 0.04); }
-.ep-no-actors { font-size: 12px; color: #475569; padding: 8px 0; }
-.ep-title-label { font-size: 14px; font-weight: 500; color: #D1D5DB; }
-.details-empty { text-align: center; padding: 40px 0; font-size: 13px; color: #475569; }
+.ep-overview {
+  font-size: 13px;
+  color: var(--text-secondary);
+  line-height: 1.65;
+  margin-bottom: 12px;
+}
+.ep-actors {
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+.ep-no-actors { font-size: 12px; color: var(--text-tertiary); padding: 6px 0; }
+.ep-title-label { font-size: 13.5px; font-weight: 500; color: var(--text-primary); }
+.details-empty { text-align: center; padding: 40px 0; font-size: 13px; color: var(--text-tertiary); }
 
-/* 抽屉 / 折叠面板暗色覆盖 */
-/* ★ 移动端适配：Element Plus drawer 无默认 max-width，固定 600px 会撑破手机视口。
-   min(600px, 90vw)：桌面保持 600px，手机端限制为视口 90%（rtl 抽屉锚定右侧，左侧留出遮罩可点击关闭） */
+/* 抽屉 / 折叠面板黑曜石覆盖 */
 :deep(.el-drawer) {
-  background: #0F172A !important;
+  background: var(--bg-surface) !important;
+  border-left: 1px solid var(--border-default);
   max-width: min(600px, 90vw);
 }
-/* 同页面 el-dialog 同样加视口上限（500px 固定宽在手机端也会溢出） */
-:deep(.el-dialog) { max-width: 90vw; }
-/* ★ 自定义抽屉头部（#header 插槽）：Flex 布局 + 安全区域适配。
-   不再触碰 EP 默认关闭按钮（:show-close="false" 已屏蔽），布局完全由本容器掌控 */
+:deep(.el-dialog) {
+  max-width: 90vw;
+}
+
 .details-drawer-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   width: 100%;
-  /* 整个头部内容往下推，避开刘海屏 / 状态栏 / 浏览器顶部 UI；
-     相对旧版整体再下移 16px（非刘海 32px，刘海屏 = 安全区 + 16px），视觉更舒展 */
   padding-top: max(32px, calc(env(safe-area-inset-top, 0px) + 16px));
   padding-bottom: 14px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  border-bottom: 1px solid var(--border-subtle);
 }
 .details-drawer-title {
-  font-size: 15px;
+  font-size: 15.5px;
   font-weight: 600;
-  color: #F1F5F9;
+  letter-spacing: -0.015em;
+  color: var(--text-primary);
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1546,40 +1901,115 @@ onUnmounted(() => {
   flex-shrink: 0;
   width: 32px;
   height: 32px;
-  border-radius: 9999px;
-  border: none;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
   cursor: pointer;
-  color: #fff;
-  background: rgba(255, 255, 255, 0.14);
-  transition: background-color 0.2s;
+  color: var(--text-secondary);
+  background: var(--bg-elevated);
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.12s ease;
   -webkit-tap-highlight-color: transparent;
 }
 .details-drawer-close:hover {
-  background: rgba(255, 255, 255, 0.25);
+  background: var(--bg-active);
+  border-color: var(--border-hover);
+  color: var(--text-primary);
 }
 .details-drawer-close:active {
-  transform: scale(0.92);
+  transform: scale(0.94);
+}
+
+:deep(.el-collapse) {
+  border-top: none;
+  border-bottom: none;
+}
+:deep(.el-collapse-item) {
+  margin-bottom: 6px;
 }
 :deep(.el-collapse-item__header) {
-  background: rgba(255, 255, 255, 0.03);
-  border-color: rgba(255, 255, 255, 0.06);
-  color: #D1D5DB;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
   padding: 0 12px;
   height: 42px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
+  transition: border-color 0.16s ease, background-color 0.16s ease;
 }
-:deep(.el-collapse-item__wrap) { background: rgba(255, 255, 255, 0.02); border-color: rgba(255, 255, 255, 0.06); }
-:deep(.el-collapse-item__content) { color: #CBD5E1; padding: 12px; }
+:deep(.el-collapse-item__header:hover) {
+  border-color: var(--border-hover);
+}
+:deep(.el-collapse-item__wrap) {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  border-top: none;
+  border-radius: 0 0 var(--radius-sm) var(--radius-sm);
+}
+:deep(.el-collapse-item__content) {
+  color: var(--text-secondary);
+  padding: 12px;
+}
 
 /* ==================== 进度对话框 ==================== */
-.enrich-dialog-body { display: flex; flex-direction: column; gap: 16px; padding: 8px 0; }
-.enrich-target-name { display: flex; align-items: center; gap: 8px; font-size: 14px; color: #94A3B8; }
-.enrich-target-name strong { color: #fff; }
-.enrich-message { font-size: 13px; color: #94A3B8; min-height: 20px; }
+.enrich-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 4px 0;
+}
+.enrich-target-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  font-size: 13.5px;
+  color: var(--text-secondary);
+}
+.enrich-target-name .el-icon { color: var(--accent-primary); }
+.enrich-target-name strong { color: var(--text-primary); font-weight: 600; }
+.enrich-message {
+  font-size: 13px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+  min-height: 20px;
+}
 
-/* 窄屏适配 */
+/* ==================== 响应式适配 ==================== */
 @media (max-width: 1024px) {
-  .hdr-search { width: 150px; }
-  .hdr-select { width: 130px; }
+  .hdr-search { width: 160px; }
+  .hdr-select { width: 136px; }
+}
+
+@media (max-width: 768px) {
+  .studio-batch-bar {
+    padding: 8px 14px;
+  }
+  .studio-banner-wrap {
+    padding: 12px 14px 0;
+  }
+  .studio-content {
+    padding: 14px;
+  }
+  .pagination-bar {
+    padding: 0 14px 8px;
+  }
+  .hdr-select,
+  .hdr-search {
+    width: calc(50% - 4px);
+    min-width: 130px;
+  }
+  .studio-filters {
+    width: 100%;
+  }
+}
+
+@media (max-width: 480px) {
+  .media-card {
+    height: 224px;
+  }
+  .poster-frame {
+    width: 120px;
+  }
 }
 </style>

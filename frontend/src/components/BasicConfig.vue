@@ -101,71 +101,145 @@ const onTabKeydown = (e: KeyboardEvent) => {
 
 <style scoped lang="postcss">
 .basic-config {
-  @apply flex h-full w-full flex-col;
-  background-color: var(--bg-primary, #0b1120);
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  background-color: var(--bg-canvas);
 }
 
 /* ==================== 页头 ==================== */
 .config-header {
-  @apply sticky top-0 z-40 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 px-6 py-4 border-b border-slate-800;
-  background: rgba(11, 17, 32, 0.85);
-  backdrop-filter: blur(20px) saturate(160%);
-  -webkit-backdrop-filter: blur(20px) saturate(160%);
-}
-.header-left {
-  @apply flex min-w-0 flex-col;
-}
-.config-title {
-  @apply text-lg font-extrabold tracking-wide text-white;
-  letter-spacing: 0.3px;
-}
-.config-subtitle {
-  @apply mt-0.5 text-xs tracking-widest text-slate-500;
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  padding: 14px 24px;
+  background: var(--bg-overlay);
+  backdrop-filter: blur(14px) saturate(130%);
+  -webkit-backdrop-filter: blur(14px) saturate(130%);
+  border-bottom: 1px solid var(--border-subtle);
 }
 
-/* ==================== 水平 Tab 栏（暗色 slate 胶囊容器） ==================== */
+.header-left {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.config-title {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+}
+
+.config-subtitle {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-tertiary);
+}
+
+/* ==================== 水平分段 Tab 栏 ==================== */
 .tab-bar {
-  @apply inline-flex max-w-full items-center gap-1 rounded-xl border border-slate-800 bg-slate-900/70 p-1 shadow-[inset_0_2px_8px_rgba(0,0,0,0.35)];
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-default);
   overflow-x: auto;
   scrollbar-width: none;
 }
-.tab-bar::-webkit-scrollbar { display: none; }
+
+.tab-bar::-webkit-scrollbar {
+  display: none;
+}
 
 .tab-btn {
-  @apply relative flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 py-2 text-[13px] font-semibold text-slate-400 transition-colors duration-200 cursor-pointer;
-  border: none;
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
   background: transparent;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
   font-family: inherit;
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
 }
+
+.tab-btn svg {
+  color: var(--text-tertiary);
+  transition: color 0.16s ease;
+}
+
 .tab-btn:hover {
-  @apply text-slate-200 bg-slate-800/60;
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.04);
 }
+
+.tab-btn:hover svg {
+  color: var(--text-secondary);
+}
+
 .tab-btn:focus-visible {
-  @apply outline-none ring-2 ring-emerald-400/70;
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent-primary-border);
 }
+
 .tab-btn.active {
-  @apply text-white bg-slate-700/70;
+  color: var(--text-primary);
+  background: var(--bg-active);
+  border-color: var(--border-default);
+  box-shadow: var(--specular-top);
+  font-weight: 600;
 }
-/* 激活态绿色下划线指示条（与全局 accent 一致） */
-.tab-btn.active::after {
-  content: '';
-  @apply absolute left-3 right-3 -bottom-px h-0.5 rounded-full bg-emerald-400;
-  box-shadow: 0 0 8px rgba(52, 211, 153, 0.7);
-}
+
 .tab-btn.active svg {
-  @apply text-emerald-300;
+  color: var(--accent-primary);
 }
 
 /* ==================== 页签内容区 ==================== */
 .config-content {
-  @apply relative z-[1] min-h-0 flex-1 overflow-y-auto;
+  position: relative;
+  z-index: 1;
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  background-color: var(--bg-canvas);
 }
 
 @media (max-width: 768px) {
   .config-header {
-    @apply px-3 py-3;
+    padding: 12px 14px;
+    gap: 10px 14px;
   }
-  .config-title { @apply text-base; }
-  .tab-btn { @apply px-3 py-1.5 text-xs; }
+
+  .config-title {
+    font-size: 16px;
+  }
+
+  .tab-bar {
+    width: 100%;
+  }
+
+  .tab-btn {
+    padding: 6px 10px;
+    font-size: 12px;
+  }
 }
 </style>

@@ -174,26 +174,21 @@ const testConnection = async () => {
 
 <template>
   <div class="settings-root">
-    <!-- ==================== 环境光效（沉浸感背景） ==================== -->
-    <div class="ambient ambient-a"></div>
-    <div class="ambient ambient-b"></div>
-    <div class="grid-overlay"></div>
-
     <!-- ==================== 吸顶操作栏（保留本 Tab 独立保存/测试逻辑） ==================== -->
     <div class="sticky-bar">
       <div class="min-w-0">
         <h1 class="page-title">Emby & AI</h1>
-        <p class="mt-0.5 text-xs tracking-widest text-slate-500">媒体服务器连接 · 智能模型配置</p>
+        <p class="page-subtitle">媒体服务器连接 · 智能模型配置</p>
       </div>
-      <div class="flex gap-3">
+      <div class="sticky-actions">
         <button
           type="button"
           class="btn btn-test"
           :disabled="loading"
           @click="testConnection"
         >
-          <Loader2 v-if="loading" :size="16" class="spin" />
-          <PlugZap v-else :size="16" />
+          <Loader2 v-if="loading" :size="15" class="spin" />
+          <PlugZap v-else :size="15" />
           <span>测试连接</span>
         </button>
         <button
@@ -202,7 +197,7 @@ const testConnection = async () => {
           :disabled="loading"
           @click="saveConfig"
         >
-          <Save :size="16" />
+          <Save :size="15" />
           <span>保存配置</span>
         </button>
       </div>
@@ -211,14 +206,14 @@ const testConnection = async () => {
     <!-- ==================== 卡片网格：Emby 连接 / 智能服务 ==================== -->
     <div class="content">
       <!-- ==================== Card 1 · Emby 连接设置 ==================== -->
-      <section class="glass-card fade-up" style="--d: 0ms">
+      <section class="config-panel">
         <header class="card-head">
           <div class="icon-badge">
-            <Server :size="20" />
+            <Server :size="18" />
           </div>
           <div class="min-w-0 flex-1">
-            <h2 class="text-[15px] font-bold tracking-wide text-white">Emby 连接设置</h2>
-            <p class="mt-1 text-xs leading-relaxed text-slate-500">配置媒体服务器连接信息与访问凭证</p>
+            <h2 class="card-title">Emby 连接设置</h2>
+            <p class="card-desc">配置媒体服务器连接信息与访问凭证</p>
           </div>
           <div class="flex-shrink-0">
             <span v-if="connState === 'testing'" class="status-chip st-testing">
@@ -234,15 +229,15 @@ const testConnection = async () => {
         </header>
 
         <div class="card-body">
-          <div class="grid grid-cols-1 gap-x-7 gap-y-5 md:grid-cols-2">
+          <div class="grid grid-cols-1 gap-x-6 gap-y-5 md:grid-cols-2">
             <div>
               <label class="field-label"><Globe :size="13" />Emby 服务器地址 (URL)</label>
-              <el-input v-model="config.emby_host" placeholder="http://192.168.1.5:8096" />
+              <el-input v-model="config.emby_host" class="mono-input" placeholder="http://192.168.1.5:8096" />
               <p class="field-tip">内网 IP 或域名，包含端口号</p>
             </div>
             <div>
               <label class="field-label"><Link2 :size="13" />外网访问 URL (可选)</label>
-              <el-input disabled placeholder="暂未启用" />
+              <el-input disabled class="mono-input" placeholder="暂未启用" />
               <p class="field-tip">用于远程封面图加载等功能</p>
             </div>
             <div>
@@ -251,13 +246,14 @@ const testConnection = async () => {
                 v-model="config.emby_api_key"
                 type="password"
                 show-password
+                class="mono-input"
                 placeholder="粘贴你的 API Key"
               />
               <p class="field-tip">在 Emby 后台 → 高级 → API 密钥 中生成</p>
             </div>
             <div>
               <label class="field-label"><UserRound :size="13" />Emby 用户 ID</label>
-              <el-input v-model="config.emby_user_id" placeholder="用户详情页地址栏末端的 ID" />
+              <el-input v-model="config.emby_user_id" class="mono-input" placeholder="用户详情页地址栏末端的 ID" />
               <p class="field-tip">打开用户详情页，浏览器地址栏最后的 ID</p>
             </div>
           </div>
@@ -265,14 +261,14 @@ const testConnection = async () => {
       </section>
 
       <!-- ==================== Card 2 · 智能服务 / AI 模型配置 ==================== -->
-      <section class="glass-card fade-up" style="--d: 90ms">
+      <section class="config-panel">
         <header class="card-head">
           <div class="icon-badge purple">
-            <Sparkles :size="20" />
+            <Sparkles :size="18" />
           </div>
           <div class="min-w-0 flex-1">
-            <h2 class="text-[15px] font-bold tracking-wide text-white">智能服务 · AI 模型配置</h2>
-            <p class="mt-1 text-xs leading-relaxed text-slate-500">多级 Fallback · 所有 AI 功能共用「首选」Provider，翻译按 首选 → 次选 → 三选 瀑布降级</p>
+            <h2 class="card-title">智能服务 · AI 模型配置</h2>
+            <p class="card-desc">多级 Fallback · 所有 AI 功能共用「首选」Provider，翻译按 首选 → 次选 → 三选 瀑布降级</p>
           </div>
         </header>
 
@@ -288,8 +284,8 @@ const testConnection = async () => {
             <draggable
               v-if="(config.ai_providers || []).length"
               v-model="config.ai_providers"
-              class="flex flex-col gap-3"
-              :animation="250"
+              class="flex flex-col gap-2.5"
+              :animation="220"
               ghost-class="drag-ghost"
               drag-class="drag-live"
               handle=".drag-handle"
@@ -305,7 +301,7 @@ const testConnection = async () => {
                     <span class="priority-badge" :class="'badge-' + (index % 3)">
                       <i></i>{{ priorityLabel(index) }}
                     </span>
-                    <span class="provider-model">{{ p.model_name || '未配置模型' }}</span>
+                    <span class="provider-model cinema-mono">{{ p.model_name || '未配置模型' }}</span>
                     <span class="provider-state" :class="'st-' + providerStatus(p).tone">
                       <i></i>{{ providerStatus(p).text }}
                     </span>
@@ -313,34 +309,34 @@ const testConnection = async () => {
                       <Trash2 :size="14" />
                     </span>
                     <span class="chevron" :class="{ rotated: isOpen(p) }">
-                      <ChevronDown :size="16" />
+                      <ChevronDown :size="15" />
                     </span>
                   </div>
 
                   <div class="provider-body" :class="{ hidden: !isOpen(p) }">
                     <div class="provider-body-inner">
-                      <div class="grid grid-cols-1 gap-x-6 gap-y-4.5 md:grid-cols-2">
+                      <div class="grid grid-cols-1 gap-x-6 gap-y-4 md:grid-cols-2">
                         <div>
                           <label class="field-label">名称（用于日志标识）</label>
                           <el-input v-model="p.name" placeholder="如：硅基流动 / OpenAI官方" />
                         </div>
                         <div>
                           <label class="field-label"><Cpu :size="13" />模型名称 (Model)</label>
-                          <el-input v-model="p.model_name" placeholder="deepseek-ai/DeepSeek-V3" />
+                          <el-input v-model="p.model_name" class="mono-input" placeholder="deepseek-ai/DeepSeek-V3" />
                         </div>
                       </div>
-                      <div class="mt-5">
+                      <div class="mt-4">
                         <label class="field-label"><Link2 :size="13" />接口地址 (Base URL)</label>
-                        <el-input v-model="p.base_url" placeholder="https://api.siliconflow.cn/v1（留空使用 OpenAI 默认地址）" />
+                        <el-input v-model="p.base_url" class="mono-input" placeholder="https://api.siliconflow.cn/v1（留空使用 OpenAI 默认地址）" />
                       </div>
-                      <div class="mt-5">
+                      <div class="mt-4">
                         <label class="field-label"><Globe :size="13" />备选接口地址 (Alt Base URL)</label>
-                        <el-input v-model="p.alt_base_url" placeholder="例如：http://host.docker.internal:11434/v1 (用于 Docker 兜底)" />
+                        <el-input v-model="p.alt_base_url" class="mono-input" placeholder="例如：http://host.docker.internal:11434/v1 (用于 Docker 兜底)" />
                         <p class="field-tip">非必填。主地址网络连接不通时（本地调试 vs Docker 部署）自动切换到此地址重试</p>
                       </div>
-                      <div class="mt-5">
+                      <div class="mt-4">
                         <label class="field-label"><KeyRound :size="13" />API Key</label>
-                        <el-input v-model="p.api_key" type="password" show-password placeholder="sk-..." />
+                        <el-input v-model="p.api_key" type="password" show-password class="mono-input" placeholder="sk-..." />
                       </div>
                     </div>
                   </div>
@@ -372,11 +368,12 @@ const testConnection = async () => {
           </div>
 
           <!-- 附加智能服务参数 -->
-          <div class="mt-5 grid grid-cols-1 gap-x-7 gap-y-5 border-t border-white/5 pt-5 md:grid-cols-2">
+          <div class="extra-params grid grid-cols-1 gap-x-6 gap-y-5 md:grid-cols-2">
             <div>
               <label class="field-label">最大入库演员数</label>
               <el-input-number
                 v-model="config.max_actors_per_media"
+                class="cinema-nums"
                 :min="1"
                 :max="200"
                 :step="5"
@@ -402,127 +399,112 @@ const testConnection = async () => {
 <style scoped lang="postcss">
 /* ==================== 根容器 ==================== */
 .settings-root {
-  position: relative;
-  z-index: 1;
   max-width: 1080px;
   margin: 0 auto;
-  padding: 16px 24px 40px;
-}
-
-/* ==================== 沉浸感背景光效 ==================== */
-.ambient {
-  position: fixed;
-  border-radius: 50%;
-  pointer-events: none;
-  z-index: 0;
-}
-.ambient-a {
-  width: 560px; height: 560px;
-  top: -180px; right: -140px;
-  background: radial-gradient(circle, rgba(59, 130, 246, 0.14), transparent 70%);
-}
-.ambient-b {
-  width: 480px; height: 480px;
-  bottom: -160px; left: -120px;
-  background: radial-gradient(circle, rgba(139, 92, 246, 0.12), transparent 70%);
-}
-.grid-overlay {
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 0;
-  background-image:
-    linear-gradient(rgba(148, 163, 184, 0.045) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(148, 163, 184, 0.045) 1px, transparent 1px);
-  background-size: 46px 46px;
-  -webkit-mask-image: radial-gradient(ellipse 85% 65% at 50% 0%, #000 30%, transparent 78%);
-          mask-image: radial-gradient(ellipse 85% 65% at 50% 0%, #000 30%, transparent 78%);
+  padding: 0 24px 40px;
 }
 
 /* ==================== 吸顶操作栏 ==================== */
 .sticky-bar {
   position: sticky;
   top: 0;
-  z-index: 50;
+  z-index: 30;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 12px 16px;
   flex-wrap: wrap;
-  padding: 16px 4px;
-  margin-bottom: 10px;
-  background: rgba(11, 17, 32, 0.62);
-  backdrop-filter: blur(20px) saturate(160%);
-  -webkit-backdrop-filter: blur(20px) saturate(160%);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  padding: 16px 0 14px;
+  margin-bottom: 18px;
+  background: var(--bg-overlay);
+  backdrop-filter: blur(14px) saturate(130%);
+  -webkit-backdrop-filter: blur(14px) saturate(130%);
+  border-bottom: 1px solid var(--border-subtle);
 }
+
 .page-title {
-  font-size: 20px;
-  font-weight: 800;
-  letter-spacing: 0.3px;
-  color: #fff;
-  background: linear-gradient(90deg, #fff 20%, #93c5fd 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
 }
 
-/* ==================== 内容区 — 卡片垂直堆叠 ==================== */
+.page-subtitle {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.sticky-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ==================== 内容区 ==================== */
 .content {
-  @apply relative z-[1] grid grid-cols-1 gap-6;
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 18px;
 }
 
-/* ==================== 玻璃卡片 ==================== */
-.glass-card {
-  @apply relative z-[1] flex h-full flex-col overflow-hidden rounded-[22px] border border-white/10;
-  background: linear-gradient(160deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0.02));
-  backdrop-filter: blur(18px) saturate(140%);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
-  box-shadow: 0 24px 60px -24px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.06);
-}
-/* 顶部渐变发光线 */
-.glass-card::before {
-  content: '';
-  position: absolute;
-  top: 0; left: 12%; right: 12%;
-  height: 1px;
-  z-index: 0;
-  background: linear-gradient(90deg, transparent, rgba(59, 130, 246, 0.55), rgba(139, 92, 246, 0.55), transparent);
-}
-/* 右上角氛围光斑 */
-.glass-card::after {
-  content: '';
-  position: absolute;
-  top: -90px; right: -70px;
-  width: 260px; height: 260px;
-  z-index: 0;
-  pointer-events: none;
-  background: radial-gradient(circle, rgba(59, 130, 246, 0.09), transparent 70%);
+/* ==================== Obsidian Cinema 面板 ==================== */
+.config-panel {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--specular-top), 0 1px 2px rgba(0, 0, 0, 0.35);
 }
 
 .card-head {
-  @apply relative z-[1] flex flex-wrap items-center gap-3.5 border-b border-white/5 px-6 py-[18px];
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border-subtle);
 }
+
+.card-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+}
+
+.card-desc {
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-tertiary);
+}
+
 .card-body {
-  @apply relative z-[1] p-6;
+  padding: 20px;
 }
 
 /* 图标徽章 */
 .icon-badge {
-  width: 40px; height: 40px;
+  width: 36px;
+  height: 36px;
   flex-shrink: 0;
-  display: flex; align-items: center; justify-content: center;
-  border-radius: 12px;
-  color: #60a5fa;
-  background: linear-gradient(135deg, rgba(59, 130, 246, 0.18), rgba(59, 130, 246, 0.05));
-  border: 1px solid rgba(59, 130, 246, 0.32);
-  box-shadow: 0 0 18px rgba(59, 130, 246, 0.22), inset 0 0 10px rgba(59, 130, 246, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  color: var(--accent-primary);
+  background: var(--accent-primary-soft);
+  border: 1px solid var(--accent-primary-border);
 }
+
 .icon-badge.purple {
-  color: #a78bfa;
-  background: linear-gradient(135deg, rgba(139, 92, 246, 0.18), rgba(139, 92, 246, 0.05));
-  border-color: rgba(139, 92, 246, 0.32);
-  box-shadow: 0 0 18px rgba(139, 92, 246, 0.22), inset 0 0 10px rgba(139, 92, 246, 0.08);
+  color: var(--accent-purple);
+  background: var(--accent-purple-soft);
+  border-color: var(--accent-purple-border);
 }
 
 /* 连接状态徽章 */
@@ -530,29 +512,29 @@ const testConnection = async () => {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 4px 12px;
-  border-radius: 999px;
-  font-size: 12px;
-  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: var(--radius-xs);
+  font-size: 11.5px;
+  font-weight: 500;
   border: 1px solid;
 }
+
 .st-testing {
-  color: #60a5fa;
-  border-color: rgba(59, 130, 246, 0.4);
-  background: rgba(59, 130, 246, 0.1);
-  box-shadow: 0 0 14px rgba(59, 130, 246, 0.25);
+  color: #93B4FF;
+  border-color: var(--accent-primary-border);
+  background: var(--accent-primary-soft);
 }
+
 .st-ok {
-  color: #34d399;
-  border-color: rgba(52, 211, 153, 0.4);
-  background: rgba(52, 211, 153, 0.1);
-  box-shadow: 0 0 14px rgba(52, 211, 153, 0.25);
+  color: #6EE7B7;
+  border-color: var(--accent-green-border);
+  background: var(--accent-green-soft);
 }
+
 .st-fail {
-  color: #f87171;
-  border-color: rgba(239, 68, 68, 0.4);
-  background: rgba(239, 68, 68, 0.1);
-  box-shadow: 0 0 14px rgba(239, 68, 68, 0.25);
+  color: #FCA5A5;
+  border-color: var(--accent-red-border);
+  background: var(--accent-red-soft);
 }
 
 /* ==================== 字段 ==================== */
@@ -560,327 +542,369 @@ const testConnection = async () => {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-bottom: 8px;
+  margin-bottom: 7px;
   font-size: 12.5px;
-  font-weight: 600;
-  color: #cbd5e1;
-  letter-spacing: 0.2px;
+  font-weight: 500;
+  color: var(--text-secondary);
 }
-.field-label svg { color: #64748b; }
+
+.field-label svg {
+  color: var(--text-tertiary);
+}
+
 .field-tip {
   margin-top: 6px;
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.5;
-  color: #64748b;
+  color: var(--text-tertiary);
 }
 
-/* ==================== Element Plus 组件深度定制（:deep 穿透） ==================== */
-/* Input —— 极暗底 (bg-black/20)，无明显边框；聚焦时电光蓝外发光 */
-:deep(.el-input__wrapper) {
-  @apply rounded-xl bg-black/20 transition-shadow duration-200;
-  box-shadow: 0 0 0 1px rgba(148, 163, 184, 0.10);
+.mono-input :deep(.el-input__inner) {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12.5px;
 }
-:deep(.el-input__wrapper:hover) {
-  box-shadow: 0 0 0 1px rgba(148, 163, 184, 0.28);
-}
-:deep(.el-input__wrapper.is-focus) {
-  background: rgba(59, 130, 246, 0.06);
-  border-color: #3b82f6;
-  box-shadow: 0 0 0 1px #3b82f6, 0 0 8px rgba(59, 130, 246, 0.5);
-}
-:deep(.el-input__inner) { color: #f1f5f9; }
-:deep(.el-input__inner::placeholder) { color: #475569; }
+
 :deep(.el-input.is-disabled .el-input__wrapper) {
-  background: rgba(0, 0, 0, 0.12);
-  box-shadow: 0 0 0 1px rgba(148, 163, 184, 0.06);
+  background-color: var(--bg-subtle) !important;
+  box-shadow: 0 0 0 1px var(--border-subtle) inset !important;
 }
 
-/* 密码可见切换图标 */
-:deep(.el-input__password) { color: #64748b; }
-:deep(.el-input__password:hover) { color: #60a5fa; }
+:deep(.el-input__password) {
+  color: var(--text-tertiary);
+}
 
-/* el-form-item 若被引用，标签与背景同样对齐深色主题 */
-:deep(.el-form-item__label) { color: #cbd5e1; }
-:deep(.el-form-item__content) { color: #f1f5f9; }
+:deep(.el-input__password:hover) {
+  color: var(--text-primary);
+}
 
 /* InputNumber */
-:deep(.el-input-number) { width: 100%; }
-:deep(.el-input-number__decrease),
-:deep(.el-input-number__increase) {
-  background: rgba(255, 255, 255, 0.04);
-  color: #94a3b8;
-  border-color: rgba(255, 255, 255, 0.08);
-}
-:deep(.el-input-number__decrease:hover),
-:deep(.el-input-number__increase:hover) {
-  color: #fff;
-  background: rgba(59, 130, 246, 0.16);
+:deep(.el-input-number) {
+  width: 100%;
 }
 
-/* Switch —— 电光蓝发光 */
-:deep(.el-switch) {
-  --el-switch-on-color: #3b82f6;
-  --el-switch-off-color: rgba(148, 163, 184, 0.28);
-  --el-switch-border-color: transparent;
+:deep(.el-input-number .el-input__inner) {
+  font-variant-numeric: tabular-nums;
 }
-:deep(.el-switch.is-checked .el-switch__core) {
-  box-shadow: 0 0 12px rgba(59, 130, 246, 0.5);
+
+:deep(.el-input-number__decrease),
+:deep(.el-input-number__increase) {
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  border-color: var(--border-default);
+}
+
+:deep(.el-input-number__decrease:hover),
+:deep(.el-input-number__increase:hover) {
+  color: var(--text-primary);
+  background: var(--bg-active);
 }
 
 .switch-row {
   display: flex;
   align-items: center;
-  gap: 12px;
-  min-height: 40px;
+  gap: 10px;
+  min-height: 36px;
 }
-.switch-hint { font-size: 12.5px; color: #94a3b8; }
+
+.switch-hint {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.extra-params {
+  margin-top: 18px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border-subtle);
+}
 
 /* ==================== AI Provider 子卡片 ==================== */
-.provider-list { display: flex; flex-direction: column; gap: 12px; }
+.provider-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
 
 .provider-card {
   position: relative;
-  border-radius: 16px;
-  background: rgba(2, 6, 23, 0.32);
-  border: 1px solid rgba(255, 255, 255, 0.07);
-  transition: border-color 0.25s ease, box-shadow 0.25s ease;
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-default);
+  transition: border-color 0.16s ease, background-color 0.16s ease;
   overflow: hidden;
 }
-.provider-card:hover { border-color: rgba(255, 255, 255, 0.14); }
+
+.provider-card:hover {
+  border-color: var(--border-hover);
+}
+
 .provider-card.is-open {
-  border-color: rgba(59, 130, 246, 0.28);
-  box-shadow: 0 8px 30px -18px rgba(59, 130, 246, 0.35);
+  border-color: var(--border-hover);
+  background: #10131A;
 }
 
 .provider-head {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   flex-wrap: wrap;
-  padding: 14px 18px;
+  padding: 12px 14px;
   cursor: pointer;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
 }
+
 .provider-model {
   flex: 1;
   min-width: 0;
-  font-size: 13px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  color: #cbd5e1;
+  font-size: 12.5px;
+  color: var(--text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
 .provider-state {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 11px;
-  color: #64748b;
+  font-size: 11.5px;
+  color: var(--text-tertiary);
 }
+
 .provider-state i {
-  width: 6px; height: 6px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
-  background: #64748b;
+  background: var(--text-faint);
 }
-.provider-state.st-ok i { background: #34d399; box-shadow: 0 0 7px rgba(52, 211, 153, 0.9); }
-.provider-state.st-ok { color: #6ee7b7; }
-.provider-state.st-warn i { background: #fbbf24; box-shadow: 0 0 7px rgba(251, 191, 36, 0.9); }
-.provider-state.st-warn { color: #fcd34d; }
-.provider-state.st-off i { background: #64748b; }
+
+.provider-state.st-ok i {
+  background: var(--accent-green);
+}
+
+.provider-state.st-ok {
+  color: #6EE7B7;
+}
+
+.provider-state.st-warn i {
+  background: var(--accent-yellow);
+}
+
+.provider-state.st-warn {
+  color: #FCD34D;
+}
+
+.provider-state.st-off i {
+  background: var(--text-faint);
+}
 
 .chevron {
   display: flex;
-  color: #64748b;
-  transition: transform 0.3s ease, color 0.3s ease;
-}
-.chevron.rotated {
-  transform: rotate(180deg);
-  color: #60a5fa;
+  color: var(--text-tertiary);
+  transition: transform 0.2s ease, color 0.16s ease;
 }
 
-/* 展开/收起动画（grid-rows 技巧） */
+.chevron.rotated {
+  transform: rotate(180deg);
+  color: var(--text-primary);
+}
+
+/* 展开/收起动画 */
 .provider-body {
   display: grid;
   grid-template-rows: 1fr;
   opacity: 1;
-  transition: grid-template-rows 0.3s ease, opacity 0.25s ease;
+  transition: grid-template-rows 0.22s ease, opacity 0.18s ease;
 }
+
 .provider-body.hidden {
   grid-template-rows: 0fr;
   opacity: 0;
 }
+
 .provider-body-inner {
   overflow: hidden;
   min-height: 0;
-  padding: 0 18px 18px;
+  padding: 4px 14px 16px;
+  border-top: 1px solid var(--border-subtle);
 }
 
-/* 发光药丸徽章 —— 优先级 */
+/* 优先级胶囊 */
 .priority-badge {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 3px 12px;
-  border-radius: 999px;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.5px;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: var(--radius-xs);
+  font-size: 11.5px;
+  font-weight: 600;
   border: 1px solid;
   flex-shrink: 0;
 }
+
 .priority-badge i {
-  width: 5px; height: 5px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
   background: currentColor;
-  box-shadow: 0 0 6px currentColor;
 }
+
 .badge-0 {
-  color: #60a5fa;
-  border-color: rgba(59, 130, 246, 0.45);
-  background: rgba(59, 130, 246, 0.12);
-  box-shadow: 0 0 14px rgba(59, 130, 246, 0.32), inset 0 0 8px rgba(59, 130, 246, 0.12);
-  text-shadow: 0 0 8px rgba(96, 165, 250, 0.6);
+  color: #93B4FF;
+  border-color: var(--accent-primary-border);
+  background: var(--accent-primary-soft);
 }
+
 .badge-1 {
-  color: #a78bfa;
-  border-color: rgba(139, 92, 246, 0.45);
-  background: rgba(139, 92, 246, 0.12);
-  box-shadow: 0 0 14px rgba(139, 92, 246, 0.32), inset 0 0 8px rgba(139, 92, 246, 0.12);
-  text-shadow: 0 0 8px rgba(167, 139, 250, 0.6);
+  color: #C4B5FD;
+  border-color: var(--accent-purple-border);
+  background: var(--accent-purple-soft);
 }
+
 .badge-2 {
-  color: #22d3ee;
-  border-color: rgba(6, 182, 212, 0.45);
-  background: rgba(6, 182, 212, 0.12);
-  box-shadow: 0 0 14px rgba(6, 182, 212, 0.32), inset 0 0 8px rgba(6, 182, 212, 0.12);
-  text-shadow: 0 0 8px rgba(34, 211, 238, 0.6);
+  color: #6EE7B7;
+  border-color: var(--accent-green-border);
+  background: var(--accent-green-soft);
 }
 
 /* 多模型降级说明 */
 .ai-note {
   display: flex;
   gap: 10px;
-  margin-top: 18px;
-  padding: 14px 16px;
-  border-radius: 14px;
-  background: linear-gradient(135deg, rgba(59, 130, 246, 0.06), rgba(139, 92, 246, 0.06));
-  border: 1px solid rgba(59, 130, 246, 0.16);
+  margin-top: 16px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
 }
-.ai-note-icon { flex-shrink: 0; display: flex; margin-top: 1px; color: #a78bfa; }
-.ai-note p { font-size: 12.5px; line-height: 1.7; color: #94a3b8; }
-.ai-note b { color: #e2e8f0; font-weight: 600; }
+
+.ai-note-icon {
+  flex-shrink: 0;
+  display: flex;
+  margin-top: 2px;
+  color: var(--accent-purple);
+}
+
+.ai-note p {
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--text-secondary);
+}
+
+.ai-note b {
+  color: var(--text-primary);
+  font-weight: 600;
+}
 
 /* ==================== 按钮 ==================== */
 .btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  padding: 10px 22px;
-  border-radius: 12px;
-  border: 1px solid transparent;
-  font-size: 14px;
-  font-weight: 600;
+  gap: 6px;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 500;
   font-family: inherit;
-  color: #fff;
   cursor: pointer;
   white-space: nowrap;
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, opacity 0.16s ease;
 }
-.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
 
 .btn-test {
-  background: rgba(16, 185, 129, 0.09);
-  color: #6ee7b7;
-  border-color: rgba(16, 185, 129, 0.32);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  border-color: var(--border-default);
 }
+
 .btn-test:hover:not(:disabled) {
-  background: rgba(16, 185, 129, 0.16);
-  color: #a7f3d0;
-  box-shadow: 0 0 18px rgba(16, 185, 129, 0.28);
+  background: var(--bg-active);
+  border-color: var(--border-hover);
+  color: #FFFFFF;
 }
 
 .btn-primary {
-  background: linear-gradient(135deg, #3b82f6 0%, #8b5cf6 100%);
-  box-shadow: 0 4px 20px rgba(59, 130, 246, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  background: var(--accent-primary);
+  border-color: transparent;
+  color: #FFFFFF;
 }
+
 .btn-primary:hover:not(:disabled) {
-  transform: translateY(-1px) scale(1.03);
-  box-shadow: 0 8px 30px rgba(99, 102, 241, 0.55), 0 0 26px rgba(139, 92, 246, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  background: var(--accent-primary-hover);
+  border-color: transparent;
+  color: #FFFFFF;
 }
-.btn-primary:active:not(:disabled) { transform: scale(0.98); }
 
 /* ==================== 动画 ==================== */
-@keyframes spin { to { transform: rotate(360deg); } }
-.spin { animation: spin 1s linear infinite; }
-
-.fade-up {
-  opacity: 0;
-  animation: fadeUp 0.6s cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
-  animation-delay: var(--d, 0ms);
-}
-@keyframes fadeUp {
-  from { opacity: 0; transform: translateY(14px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
-/* ==================== 响应式 & 无障碍 ==================== */
-@media (max-width: 768px) {
-  .settings-root { padding: 10px 12px 32px; }
-  .sticky-bar { padding: 12px 2px; }
-  .page-title { font-size: 17px; }
-  .sticky-actions { width: 100%; }
-  .btn { flex: 1; }
-  .card-head { @apply px-4 py-3.5; }
-  .card-body { @apply p-4; }
-  .provider-model { flex-basis: 100%; order: 3; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .fade-up, .spin, .chevron, .provider-body, .btn {
-    animation: none !important;
-    transition: none !important;
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
   }
-  /* fade-up 基础态为透明，禁用动画时必须强制可见，否则内容会消失 */
-  .fade-up { opacity: 1; }
+}
+
+.spin {
+  animation: spin 1s linear infinite;
 }
 
 /* ==================== AI Provider 拖拽排序 + 增删 ==================== */
 .drag-handle {
   display: inline-flex;
   align-items: center;
-  color: rgba(255, 255, 255, 0.35);
+  color: var(--text-faint);
   cursor: grab;
   user-select: none;
-  transition: color 0.2s ease;
+  transition: color 0.16s ease;
 }
-.drag-handle:hover { color: rgba(255, 255, 255, 0.7); }
-.drag-handle:active { cursor: grabbing; }
+
+.drag-handle:hover {
+  color: var(--text-secondary);
+}
+
+.drag-handle:active {
+  cursor: grabbing;
+}
 
 .provider-remove {
   display: inline-flex;
   align-items: center;
-  color: rgba(255, 255, 255, 0.35);
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-xs);
+  color: var(--text-tertiary);
   cursor: pointer;
-  transition: color 0.2s ease;
+  transition: color 0.16s ease, background-color 0.16s ease;
 }
-.provider-remove:hover { color: #f87171; }
+
+.provider-remove:hover {
+  color: #FCA5A5;
+  background: var(--accent-red-soft);
+}
 
 :deep(.drag-ghost) {
-  opacity: 0.3;
-  background: rgba(59, 130, 246, 0.12) !important;
-  border: 1px dashed #3b82f6 !important;
-  border-radius: 16px;
+  opacity: 0.35;
+  background: var(--accent-primary-soft) !important;
+  border: 1px dashed var(--accent-primary-border) !important;
+  border-radius: var(--radius-md);
 }
+
 :deep(.drag-live) {
-  transform: scale(1.04) !important;
-  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.5), 0 0 20px rgba(59, 130, 246, 0.3) !important;
+  box-shadow: var(--shadow-md) !important;
   z-index: 1000 !important;
   cursor: grabbing !important;
-  background: rgba(255, 255, 255, 0.08) !important;
-  border-color: #3b82f6 !important;
+  background: var(--bg-elevated) !important;
+  border-color: var(--accent-primary-border) !important;
 }
 
 .provider-add {
@@ -889,41 +913,94 @@ const testConnection = async () => {
   justify-content: center;
   gap: 6px;
   width: 100%;
-  padding: 10px 0;
-  border: 1px dashed rgba(255, 255, 255, 0.15);
-  border-radius: 12px;
+  height: 38px;
+  border: 1px dashed var(--border-hover);
+  border-radius: var(--radius-sm);
   background: transparent;
-  color: rgba(255, 255, 255, 0.55);
-  font-size: 13px;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+  font-family: inherit;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: border-color 0.16s ease, color 0.16s ease, background-color 0.16s ease;
 }
+
 .provider-add:hover:not(:disabled) {
-  border-color: rgba(59, 130, 246, 0.6);
-  color: rgba(255, 255, 255, 0.85);
-  background: rgba(59, 130, 246, 0.08);
+  border-color: var(--accent-primary-border);
+  color: var(--text-primary);
+  background: var(--accent-primary-soft);
 }
+
 .provider-add:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
 
 .provider-empty {
-  padding: 24px 0;
+  padding: 24px 16px;
   text-align: center;
-  border: 1px dashed rgba(255, 255, 255, 0.12);
-  border-radius: 16px;
-  background: rgba(255, 255, 255, 0.02);
+  border: 1px dashed var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
 }
+
 .provider-empty-title {
   margin: 0 0 4px;
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 600;
-  color: rgba(255, 255, 255, 0.8);
+  color: var(--text-primary);
 }
+
 .provider-empty-sub {
   margin: 0;
   font-size: 12px;
-  color: rgba(255, 255, 255, 0.4);
+  color: var(--text-tertiary);
+}
+
+/* ==================== 响应式 & 无障碍 ==================== */
+@media (max-width: 768px) {
+  .settings-root {
+    padding: 0 12px 32px;
+  }
+
+  .sticky-bar {
+    padding: 12px 0;
+    margin-bottom: 14px;
+  }
+
+  .page-title {
+    font-size: 16px;
+  }
+
+  .sticky-actions {
+    width: 100%;
+  }
+
+  .btn {
+    flex: 1;
+  }
+
+  .card-head {
+    padding: 14px 16px;
+  }
+
+  .card-body {
+    padding: 16px;
+  }
+
+  .provider-model {
+    flex-basis: 100%;
+    order: 3;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin,
+  .chevron,
+  .provider-body,
+  .btn {
+    animation: none !important;
+    transition: none !important;
+  }
 }
 </style>

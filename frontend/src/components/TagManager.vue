@@ -230,592 +230,925 @@ const stopBatch = () => { isBatchRunning.value = false; ElMessage.info('停止�
 </script>
 
 <template>
-  <div class="manager-container">
-    <!-- ==================== 顶部全息控制台 ==================== -->
-    <div class="hud-header">
-      <!-- 媒体库组 -->
-      <div class="tool-group">
-        <span class="tool-label"><Database class="w-3.5 h-3.5" /> 媒体库</span>
-        <el-select
-          v-model="selectedLib"
-          placeholder="请选择库"
-          style="width: 150px"
-          :disabled="isBatchRunning"
-        >
-          <el-option v-for="l in libraries" :key="l.Id" :label="l.Name" :value="l.Id" />
-        </el-select>
-        <button class="ghost-btn" @click="loadItems(false)" :disabled="isBatchRunning">
-          <Database />
-          加载50条
-        </button>
-        <button class="ghost-btn soft" @click="loadItems(true)" :disabled="loading || isBatchRunning">
-          <Loader2 v-if="loading" class="animate-spin" />
-          <Check v-else />
-          全部
-        </button>
+  <div class="tag-manager-page">
+    <!-- ==================== 统一吸顶页头 ==================== -->
+    <header class="cinema-header">
+      <div class="cinema-header-title-group">
+        <div class="cinema-header-title-row">
+          <div class="header-icon-well" aria-hidden="true">
+            <Clapperboard :size="17" />
+          </div>
+          <h2 class="cinema-title">标签管理</h2>
+          <span v-if="tableData.length" class="cinema-pill cinema-nums">
+            {{ filteredTableData.length }} / {{ tableData.length }} 项
+          </span>
+        </div>
+        <p class="cinema-subtitle">按媒体库筛选条目、AI 智能生成标签并同步写入 Emby</p>
       </div>
 
-      <!-- 筛选组 -->
-      <div class="tool-group">
-        <span class="tool-label"><SlidersHorizontal class="w-3.5 h-3.5" /> 筛选</span>
-        <el-select v-model="filterStatus" style="width: 100px" :disabled="isBatchRunning">
-          <el-option label="全部" value="all" />
-          <el-option label="无标签" value="no" />
-          <el-option label="有标签" value="yes" />
-        </el-select>
-        <el-select v-model="filterYear" filterable clearable placeholder="年份" style="width: 110px" :disabled="isBatchRunning">
-          <template #prefix><Calendar class="w-3.5 h-3.5" /></template>
-          <el-option v-for="y in uniqueYears" :key="y" :label="y" :value="y" />
-        </el-select>
-        <el-select v-model="filterTag" filterable clearable placeholder="搜标签" style="width: 140px" :disabled="isBatchRunning">
-          <el-option v-for="t in uniqueTags" :key="t" :label="t" :value="t" />
-        </el-select>
-      </div>
-
-      <!-- 搜索 -->
-      <div class="tool-group search-group">
+      <div class="cinema-header-actions header-search-wrap">
         <div class="search-box">
-          <Search class="search-icon" />
+          <Search class="search-icon" :size="15" />
           <input
             v-model="searchTerm"
             type="text"
-            placeholder="搜索剧名..."
+            placeholder="搜索剧名并回车..."
             class="search-input"
             :disabled="isBatchRunning"
             @keyup.enter="searchItems"
           />
         </div>
       </div>
-    </div>
+    </header>
 
-    <!-- ==================== 批量操作全息条 ==================== -->
-    <transition name="el-zoom-in-top">
-      <div v-if="multipleSelection.length > 0 || isBatchRunning" class="batch-bar">
-        <div class="batch-bar-inner">
-          <div v-if="!isBatchRunning" class="batch-info">
-            <Check class="w-4 h-4 text-blue-400" />
-            <span>已选 <b>{{ multipleSelection.length }}</b> 项</span>
-          </div>
-          <div v-else class="batch-info running">
-            <Loader2 class="w-4 h-4 animate-spin" />
-            <span>{{ currentBatchAction }} — {{ batchProgress.finished }}/{{ batchProgress.total }}</span>
-            <span class="batch-counts">✅{{ batchProgress.success }} ❌{{ batchProgress.fail }}</span>
-          </div>
-          <div class="batch-btns">
-            <button v-if="isBatchRunning" class="hud-btn hud-btn-red" @click="stopBatch">停止</button>
-            <template v-else>
-              <button class="ai-btn" @click="batchAnalyze">
-                <Sparkles class="w-3.5 h-3.5" /> AI 分析
-              </button>
-              <button class="hud-btn hud-btn-green" @click="batchSave">
-                <Download class="w-3.5 h-3.5" /> 写入 Emby
-              </button>
-            </template>
-          </div>
-        </div>
-        <div v-if="isBatchRunning" class="batch-progress-track">
-          <div
-            class="batch-progress-fill"
-            :style="{ width: Math.round((batchProgress.finished / batchProgress.total) * 100) + '%' }"
-          ></div>
-        </div>
-      </div>
-    </transition>
-
-    <!-- ==================== 情报卡片列表 ==================== -->
-    <div v-loading="loading" class="card-list">
-      <div
-        v-for="row in pagedTableData"
-        :key="row.id"
-        class="tag-card"
-        :class="{ selected: isSelected(row) }"
-      >
-        <!-- 头部行：Checkbox + 标题 + 年份 + 状态 -->
-        <div class="card-header-row">
-          <div
-            class="card-check"
-            :class="{ checked: isSelected(row) }"
-            @click.stop="toggleSelect(row)"
-          >
-            <Check v-if="isSelected(row)" class="w-3 h-3 text-white" :stroke-width="3" />
-          </div>
-          <span class="card-title">{{ row.name }}</span>
-          <span class="card-year">{{ row.year }}</span>
-          <span
-            v-if="row.status"
-            class="card-status"
-            :class="{ done: row.status.includes('存') || row.status.includes('批量') }"
-          >{{ row.status }}</span>
-        </div>
-
-        <!-- 标签药丸 -->
-        <div class="card-tags-row">
-          <span class="tags-label">标签</span>
-          <span v-for="tag in row.editing_tags" :key="tag" class="tag-chip">
-            {{ tag }}
-            <span class="tag-close" @click.stop="removeTag(row, tag)">&times;</span>
+    <!-- ==================== 主内容容器 ==================== -->
+    <div class="tag-content">
+      <!-- 工具筛选条 -->
+      <section class="cinema-toolbar control-toolbar" aria-label="媒体库加载与筛选">
+        <!-- 媒体库组 -->
+        <div class="tool-group">
+          <span class="tool-label">
+            <Database :size="13" />
+            <span>媒体库</span>
           </span>
-          <el-input
-            v-if="row.inputVisible"
-            v-model="row.inputValue"
-            size="small"
-            class="tag-inline-input"
-            @blur="addTagInput(row)"
-            @keyup.enter="addTagInput(row)"
-          />
-          <button
-            v-else
-            class="tag-add-btn"
-            @click.stop="row.inputVisible = true"
+          <el-select
+            v-model="selectedLib"
+            placeholder="请选择媒体库"
+            class="lib-select"
             :disabled="isBatchRunning"
           >
-            <Plus />
-          </button>
-        </div>
-
-        <!-- AI 建议 -->
-        <div v-if="row.suggested_tags && row.suggested_tags.length" class="card-ai-row">
-          <span class="ai-label"><Sparkles class="w-3 h-3" /> AI 建议</span>
-          <span
-            v-for="tag in row.suggested_tags"
-            :key="tag"
-            class="tag-chip tag-ai"
-            @click.stop="acceptAiTag(row, tag)"
-          >+ {{ tag }}</span>
-          <button class="ai-link" @click.stop="acceptAllAi(row)">全收</button>
-        </div>
-
-        <!-- 底部操作区 -->
-        <div class="card-actions">
+            <el-option v-for="l in libraries" :key="l.Id" :label="l.Name" :value="l.Id" />
+          </el-select>
           <button
-            v-if="!row.suggested_tags || !row.suggested_tags.length"
-            class="ai-btn"
-            :disabled="row.analyzing || isBatchRunning"
-            @click.stop="generateAI(row, false)"
+            type="button"
+            class="cinema-btn cinema-btn--primary"
+            :disabled="isBatchRunning"
+            @click="loadItems(false)"
           >
-            <Loader2 v-if="row.analyzing" class="w-3.5 h-3.5 animate-spin" />
-            <Sparkles v-else class="w-3.5 h-3.5" />
-            {{ row.analyzing ? '分析中…' : 'AI 分析' }}
+            <Database :size="14" />
+            <span>加载 50 条</span>
           </button>
-          <span v-else class="ai-suggested-hint">
-            <Sparkles class="w-3 h-3 text-indigo-400" />
-            {{ row.suggested_tags.length }} 条建议
-            <button
-              class="ai-link ai-recalc"
-              :disabled="row.analyzing || isBatchRunning"
-              @click.stop="generateAI(row, true)"
-            >
-              <RefreshCw class="w-3 h-3" /> 重算
-            </button>
+          <button
+            type="button"
+            class="cinema-btn"
+            :disabled="loading || isBatchRunning"
+            @click="loadItems(true)"
+          >
+            <Loader2 v-if="loading" :size="14" class="animate-spin" />
+            <Check v-else :size="14" />
+            <span>全部</span>
+          </button>
+        </div>
+
+        <div class="toolbar-divider" aria-hidden="true"></div>
+
+        <!-- 筛选组 -->
+        <div class="tool-group filter-group">
+          <span class="tool-label">
+            <SlidersHorizontal :size="13" />
+            <span>筛选</span>
           </span>
-          <button
-            class="save-btn"
-            :disabled="row.saving || isBatchRunning"
-            @click.stop="saveTags(row)"
+          <el-select v-model="filterStatus" class="status-select" :disabled="isBatchRunning">
+            <el-option label="全部状态" value="all" />
+            <el-option label="无标签" value="no" />
+            <el-option label="有标签" value="yes" />
+          </el-select>
+          <el-select
+            v-model="filterYear"
+            filterable
+            clearable
+            placeholder="年份"
+            class="year-select"
+            :disabled="isBatchRunning"
           >
-            <Loader2 v-if="row.saving" class="w-3.5 h-3.5 animate-spin" />
-            <template v-else><Save class="w-3.5 h-3.5" /> 保存</template>
-          </button>
+            <template #prefix><Calendar :size="13" /></template>
+            <el-option v-for="y in uniqueYears" :key="y" :label="y" :value="y" />
+          </el-select>
+          <el-select
+            v-model="filterTag"
+            filterable
+            clearable
+            placeholder="按标签筛选"
+            class="tag-select"
+            :disabled="isBatchRunning"
+          >
+            <el-option v-for="t in uniqueTags" :key="t" :label="t" :value="t" />
+          </el-select>
+        </div>
+      </section>
+
+      <!-- ==================== 批量操作条 ==================== -->
+      <transition name="el-zoom-in-top">
+        <div v-if="multipleSelection.length > 0 || isBatchRunning" class="cinema-panel batch-bar">
+          <div class="batch-bar-inner">
+            <div v-if="!isBatchRunning" class="batch-info cinema-nums">
+              <span class="batch-check-badge">
+                <Check :size="13" />
+              </span>
+              <span>已选 <b>{{ multipleSelection.length }}</b> 项</span>
+            </div>
+            <div v-else class="batch-info is-running cinema-mono">
+              <Loader2 :size="15" class="animate-spin" />
+              <span>{{ currentBatchAction }} · {{ batchProgress.finished }} / {{ batchProgress.total }}</span>
+              <span class="cinema-pill cinema-pill--success cinema-nums">成功 {{ batchProgress.success }}</span>
+              <span v-if="batchProgress.fail > 0" class="cinema-pill cinema-pill--danger cinema-nums">
+                失败 {{ batchProgress.fail }}
+              </span>
+            </div>
+
+            <div class="batch-btns">
+              <button
+                v-if="isBatchRunning"
+                type="button"
+                class="cinema-btn cinema-btn--danger"
+                @click="stopBatch"
+              >
+                停止
+              </button>
+              <template v-else>
+                <button type="button" class="cinema-btn ai-btn" @click="batchAnalyze">
+                  <Sparkles :size="14" />
+                  <span>AI 分析</span>
+                </button>
+                <button type="button" class="cinema-btn save-btn" @click="batchSave">
+                  <Download :size="14" />
+                  <span>写入 Emby</span>
+                </button>
+              </template>
+            </div>
+          </div>
+
+          <div v-if="isBatchRunning" class="batch-progress-track">
+            <div
+              class="batch-progress-fill"
+              :style="{ width: Math.round((batchProgress.finished / Math.max(batchProgress.total, 1)) * 100) + '%' }"
+            ></div>
+          </div>
+        </div>
+      </transition>
+
+      <!-- ==================== 媒体标签卡片列表 ==================== -->
+      <div v-loading="loading" class="card-list">
+        <article
+          v-for="row in pagedTableData"
+          :key="row.id"
+          class="cinema-card tag-card"
+          :class="{ 'is-selected': isSelected(row) }"
+        >
+          <!-- 头部行：Checkbox + 标题 + 年份 + 状态 -->
+          <div class="card-header-row">
+            <button
+              type="button"
+              class="card-check"
+              :class="{ 'is-checked': isSelected(row) }"
+              :aria-pressed="isSelected(row)"
+              :aria-label="`选择 ${row.name}`"
+              @click.stop="toggleSelect(row)"
+            >
+              <Check v-if="isSelected(row)" :size="12" :stroke-width="3" />
+            </button>
+
+            <h3 class="card-title">{{ row.name }}</h3>
+            <span v-if="row.year" class="card-year cinema-mono">{{ row.year }}</span>
+
+            <span
+              v-if="row.status"
+              class="cinema-pill card-status cinema-mono"
+              :class="
+                row.status.includes('失败') || row.status.includes('错误')
+                  ? 'cinema-pill--danger'
+                  : row.status.includes('存') || row.status.includes('批量') || row.status.includes('生成')
+                    ? 'cinema-pill--success'
+                    : 'cinema-pill--primary'
+              "
+            >
+              {{ row.status }}
+            </span>
+          </div>
+
+          <!-- 当前标签区 -->
+          <div class="card-tags-row">
+            <span class="row-label">标签</span>
+            <span v-for="tag in row.editing_tags" :key="tag" class="tag-chip">
+              <span>{{ tag }}</span>
+              <button
+                type="button"
+                class="tag-close"
+                aria-label="移除标签"
+                @click.stop="removeTag(row, tag)"
+              >
+                &times;
+              </button>
+            </span>
+
+            <el-input
+              v-if="row.inputVisible"
+              v-model="row.inputValue"
+              size="small"
+              class="tag-inline-input"
+              placeholder="输入标签"
+              @blur="addTagInput(row)"
+              @keyup.enter="addTagInput(row)"
+            />
+            <button
+              v-else
+              type="button"
+              class="tag-add-btn"
+              title="添加标签"
+              aria-label="添加标签"
+              :disabled="isBatchRunning"
+              @click.stop="row.inputVisible = true"
+            >
+              <Plus :size="13" />
+            </button>
+          </div>
+
+          <!-- AI 建议区 -->
+          <div v-if="row.suggested_tags && row.suggested_tags.length" class="card-ai-row">
+            <span class="ai-label">
+              <Sparkles :size="12" />
+              <span>AI 建议</span>
+            </span>
+            <button
+              v-for="tag in row.suggested_tags"
+              :key="tag"
+              type="button"
+              class="tag-ai"
+              @click.stop="acceptAiTag(row, tag)"
+            >
+              + {{ tag }}
+            </button>
+            <button type="button" class="ai-link" @click.stop="acceptAllAi(row)">
+              全收
+            </button>
+          </div>
+
+          <!-- 底部操作区 -->
+          <div class="card-actions">
+            <button
+              v-if="!row.suggested_tags || !row.suggested_tags.length"
+              type="button"
+              class="cinema-btn card-action-btn ai-btn"
+              :disabled="row.analyzing || isBatchRunning"
+              @click.stop="generateAI(row, false)"
+            >
+              <Loader2 v-if="row.analyzing" :size="13" class="animate-spin" />
+              <Sparkles v-else :size="13" />
+              <span>{{ row.analyzing ? '分析中…' : 'AI 分析' }}</span>
+            </button>
+            <span v-else class="ai-suggested-hint cinema-nums">
+              <Sparkles :size="13" class="ai-hint-icon" />
+              <span>{{ row.suggested_tags.length }} 条建议</span>
+              <button
+                type="button"
+                class="ai-link ai-recalc"
+                :disabled="row.analyzing || isBatchRunning"
+                @click.stop="generateAI(row, true)"
+              >
+                <RefreshCw :size="12" />
+                <span>重算</span>
+              </button>
+            </span>
+
+            <button
+              type="button"
+              class="cinema-btn card-action-btn save-btn"
+              :disabled="row.saving || isBatchRunning"
+              @click.stop="saveTags(row)"
+            >
+              <Loader2 v-if="row.saving" :size="13" class="animate-spin" />
+              <Save v-else :size="13" />
+              <span>保存</span>
+            </button>
+          </div>
+        </article>
+
+        <!-- 空状态 -->
+        <div v-if="!loading && !tableData.length" class="cinema-panel empty-state">
+          <div class="empty-icon-well">
+            <Clapperboard :size="28" />
+          </div>
+          <p class="empty-title">{{ selectedLib ? '暂无媒体条目' : '尚未选择媒体库' }}</p>
+          <p class="empty-desc">
+            {{ selectedLib ? '点击“加载 50 条”或“全部”，也可直接搜索剧名' : '请在上方选择一个 Emby 媒体库并加载条目' }}
+          </p>
+        </div>
+
+        <!-- 筛选后无结果 -->
+        <div v-else-if="!loading && tableData.length > 0 && !filteredTableData.length" class="cinema-panel empty-state">
+          <div class="empty-icon-well">
+            <SlidersHorizontal :size="24" />
+          </div>
+          <p class="empty-title">无匹配筛选结果</p>
+          <p class="empty-desc">请调整状态、年份或标签筛选条件</p>
         </div>
       </div>
 
-      <!-- 空状态 -->
-      <div v-if="!loading && !tableData.length" class="empty-state">
-        <div class="empty-icon-circle"><Clapperboard class="w-8 h-8" /></div>
-        <p class="empty-title">{{ selectedLib ? '暂无数据' : '未选择媒体库' }}</p>
-        <p class="empty-desc">{{ selectedLib ? '请加载数据或尝试搜索' : '请先选择媒体库并加载数据' }}</p>
+      <!-- ==================== 分页 ==================== -->
+      <div v-if="filteredTableData.length > 0" class="pagination-bar">
+        <el-pagination
+          v-model:current-page="currentPage"
+          v-model:page-size="pageSize"
+          :page-sizes="[50, 100, 200]"
+          layout="total, sizes, prev, pager, next"
+          :total="filteredTableData.length"
+          background
+          small
+        />
       </div>
-    </div>
-
-    <!-- ==================== 分页 ==================== -->
-    <div v-if="filteredTableData.length > 0" class="pagination-bar">
-      <el-pagination
-        v-model:current-page="currentPage"
-        v-model:page-size="pageSize"
-        :page-sizes="[50, 100, 200]"
-        layout="total, sizes, prev, pager, next"
-        :total="filteredTableData.length"
-        background
-        small
-      />
     </div>
   </div>
 </template>
 
-<style scoped lang="postcss">
-/* ==================== 全息情报终端容器 ==================== */
-.manager-container {
-  @apply flex flex-col gap-3 h-full p-3 md:p-4;
+<style scoped>
+.tag-manager-page {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-canvas);
 }
 
-/* ==================== 顶部全息控制台 ==================== */
-.hud-header {
-  @apply sticky top-0 z-30 flex flex-wrap items-center gap-3 p-4 bg-[#0B1120]/80 backdrop-blur-xl border-b border-white/10 flex-shrink-0;
+.header-icon-well {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  color: var(--accent-primary);
+  flex-shrink: 0;
+}
+
+/* ==================== 页头搜索框 ==================== */
+.search-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 240px;
+  height: 34px;
+}
+
+.search-icon {
+  position: absolute;
+  left: 10px;
+  color: var(--text-tertiary);
+  pointer-events: none;
+}
+
+.search-input {
+  width: 100%;
+  height: 34px;
+  padding: 0 12px 0 32px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 13px;
+  outline: none;
+  transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.search-input::placeholder {
+  color: var(--text-tertiary);
+}
+
+.search-input:hover:not(:disabled) {
+  border-color: var(--border-hover);
+}
+
+.search-input:focus {
+  background: var(--bg-active);
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 3px var(--accent-primary-soft);
+}
+
+.search-input:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+/* ==================== 主内容容器 ==================== */
+.tag-content {
+  width: 100%;
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 18px 24px 36px;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* ==================== 工具与筛选栏 ==================== */
+.control-toolbar {
+  gap: 10px 14px;
+  padding: 12px 14px;
 }
 
 .tool-group {
-  @apply flex items-center gap-2.5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 
 .tool-label {
-  @apply flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400 whitespace-nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  margin-right: 2px;
 }
 
-.search-group {
-  @apply ml-auto;
+.toolbar-divider {
+  width: 1px;
+  height: 22px;
+  background: var(--border-subtle);
+  flex-shrink: 0;
 }
 
-/* 高科技幽灵主按钮 —— “加载50条” */
-.ghost-btn {
-  @apply inline-flex items-center gap-2 h-9 px-4 rounded-lg bg-blue-500/10 text-blue-400 border border-blue-500/30 hover:bg-blue-500/20 hover:shadow-[0_0_15px_rgba(59,130,246,0.2)] transition-all duration-200 text-sm font-medium cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed;
-}
-.ghost-btn svg {
-  @apply w-4 h-4;
-}
-.ghost-btn.soft {
-  @apply bg-white/[0.03] text-slate-300 border-white/10 hover:bg-white/[0.06] hover:text-white hover:border-white/20 hover:shadow-none;
+.lib-select {
+  width: 168px;
 }
 
-/* 搜索框 —— 暗色半透明 + 聚焦蓝光 */
-.search-box {
-  @apply relative flex items-center h-9 w-56;
-}
-.search-icon {
-  @apply absolute left-3 w-4 h-4 text-slate-500 pointer-events-none;
-}
-.search-input {
-  @apply w-full h-9 pl-9 pr-3 rounded-lg bg-white/[0.03] border border-white/10 text-white text-sm font-mono outline-none transition-all duration-200 placeholder:text-slate-600 disabled:opacity-50;
-}
-.search-input:focus {
-  @apply border-blue-400/60 bg-blue-500/[0.06];
-  box-shadow: 0 0 0 1px rgba(96, 165, 250, 0.5), 0 0 12px rgba(59, 130, 246, 0.25);
+.status-select {
+  width: 110px;
 }
 
-/* el-select 统一 h-9 暗色触发头 + 聚焦蓝光 */
-.hud-header :deep(.el-select__wrapper) {
-  @apply h-9 rounded-lg bg-white/[0.03] transition-all duration-200;
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.09);
-}
-.hud-header :deep(.el-select__wrapper:hover) {
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.22);
-}
-.hud-header :deep(.el-select__wrapper.is-focused) {
-  @apply bg-blue-500/[0.06];
-  box-shadow: 0 0 0 1px rgba(96, 165, 250, 0.6), 0 0 12px rgba(59, 130, 246, 0.3);
-}
-.hud-header :deep(.el-select__placeholder) {
-  @apply text-slate-500;
-}
-.hud-header :deep(.el-select__selected-item) {
-  @apply text-slate-200 text-sm;
-}
-.hud-header :deep(.el-select__caret),
-.hud-header :deep(.el-select__prefix) {
-  @apply text-slate-500;
+.year-select {
+  width: 112px;
 }
 
-/* ==================== 批量操作全息条 ==================== */
+.tag-select {
+  width: 148px;
+}
+
+/* ==================== 批量操作条 ==================== */
 .batch-bar {
-  @apply relative flex flex-col gap-2.5 px-4 py-3 rounded-xl bg-[#0B1120]/80 backdrop-blur-xl border border-blue-500/30 flex-shrink-0;
-  box-shadow: 0 0 24px rgba(59, 130, 246, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.05);
-}
-.batch-bar::before {
-  content: '';
-  @apply absolute left-3 top-2 bottom-2 w-px bg-gradient-to-b from-transparent via-blue-400/60 to-transparent pointer-events-none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px;
+  border-color: var(--accent-primary-border);
+  background: linear-gradient(180deg, rgba(94, 139, 255, 0.07), var(--bg-surface));
 }
 
 .batch-bar-inner {
-  @apply flex items-center justify-between gap-3;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
 }
 
 .batch-info {
-  @apply flex items-center gap-2 text-[13px] text-slate-300 font-mono;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-secondary);
 }
+
 .batch-info b {
-  @apply text-blue-400 font-semibold;
+  color: var(--text-primary);
+  font-weight: 600;
 }
-.batch-info.running {
-  @apply text-yellow-400/90 font-medium;
+
+.batch-info.is-running {
+  color: #FCD34D;
+  font-size: 12.5px;
 }
-.batch-counts {
-  @apply text-slate-400;
+
+.batch-check-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-xs);
+  background: var(--accent-primary-soft);
+  border: 1px solid var(--accent-primary-border);
+  color: #93B4FF;
 }
 
 .batch-btns {
-  @apply flex items-center gap-2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
-/* 通用 HUD 幽灵按钮 */
-.hud-btn {
-  @apply inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg text-xs font-medium border transition-all duration-200 cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed;
-}
-.hud-btn svg {
-  @apply w-3.5 h-3.5;
-}
-.hud-btn-green {
-  @apply bg-emerald-500/10 text-emerald-400 border-emerald-500/25 hover:bg-emerald-500/20 hover:text-emerald-300 hover:shadow-[0_0_12px_rgba(16,185,129,0.25)];
-}
-.hud-btn-red {
-  @apply bg-red-500/10 text-red-400 border-red-500/25 hover:bg-red-500/20 hover:text-red-300 hover:shadow-[0_0_12px_rgba(239,68,68,0.25)];
-}
-
-/* AI 专属按钮 —— 靛蓝 · Sparkles */
-.ai-btn {
-  @apply inline-flex items-center gap-1.5 text-xs font-medium text-indigo-400 bg-indigo-500/10 border border-indigo-500/20 px-3 py-1.5 rounded-lg hover:bg-indigo-500/20 hover:text-indigo-300 hover:shadow-[0_0_10px_rgba(99,102,241,0.3)] transition-all duration-200 cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed;
-}
-.ai-btn svg {
-  @apply w-3.5 h-3.5;
-}
-
-/* 批量进度条 —— 霓虹渐变 */
 .batch-progress-track {
-  @apply w-full h-1 bg-white/5 rounded-full overflow-hidden;
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  overflow: hidden;
 }
+
 .batch-progress-fill {
-  @apply h-full rounded-full transition-all duration-300;
-  background: linear-gradient(90deg, #3b82f6, #8b5cf6, #06b6d4);
-  box-shadow: 0 0 8px rgba(59, 130, 246, 0.6);
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent-primary);
+  transition: width 0.25s ease;
 }
 
-/* ==================== 情报卡片列表 ==================== */
+/* ==================== 按钮语义变体 ==================== */
+.ai-btn {
+  background: var(--accent-purple-soft);
+  border-color: var(--accent-purple-border);
+  color: #C4B5FD;
+}
+
+.ai-btn:hover:not(:disabled) {
+  background: rgba(167, 139, 250, 0.2);
+  border-color: rgba(167, 139, 250, 0.42);
+  color: #DDD6FE;
+}
+
+.save-btn {
+  background: var(--accent-green-soft);
+  border-color: var(--accent-green-border);
+  color: #6EE7B7;
+}
+
+.save-btn:hover:not(:disabled) {
+  background: rgba(52, 211, 153, 0.2);
+  border-color: rgba(52, 211, 153, 0.42);
+  color: #A7F3D0;
+}
+
+.card-action-btn {
+  height: 30px;
+  padding: 0 11px;
+  font-size: 12.5px;
+}
+
+/* ==================== 卡片列表 ==================== */
 .card-list {
-  @apply flex-1 overflow-y-auto flex flex-col py-2 pr-1;
-}
-.card-list :deep(.el-loading-mask) {
-  @apply bg-[#0B1120]/50;
-  backdrop-filter: blur(2px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 240px;
 }
 
-/* 毛玻璃悬浮卡片 */
-.tag-card {
-  @apply flex flex-col gap-3 p-4 mb-3 bg-white/[0.02] border border-white/5 rounded-xl hover:bg-white/[0.04] hover:border-blue-500/30 hover:shadow-lg transition-all duration-300;
+.card-list :deep(.el-loading-mask) {
+  background-color: rgba(10, 11, 14, 0.58);
+  backdrop-filter: blur(2px);
+  border-radius: var(--radius-lg);
 }
-.tag-card.selected {
-  @apply bg-blue-500/[0.06] border-blue-400/40;
-  box-shadow: 0 0 0 1px rgba(96, 165, 250, 0.4), 0 0 20px rgba(59, 130, 246, 0.15);
+
+.tag-card {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding: 15px 16px;
+}
+
+.tag-card.is-selected {
+  border-color: var(--accent-primary-border);
+  background: rgba(94, 139, 255, 0.06);
+}
+
+.tag-card.is-selected:hover {
+  border-color: rgba(94, 139, 255, 0.42);
+  background: rgba(94, 139, 255, 0.08);
 }
 
 /* 头部行 */
 .card-header-row {
-  @apply flex items-center gap-2.5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
 }
 
-/* Checkbox —— 垂直居中 */
 .card-check {
-  @apply w-5 h-5 rounded-md border-2 border-slate-600 flex items-center justify-center cursor-pointer transition-all duration-200 flex-shrink-0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  border: 1.5px solid var(--border-hover);
+  background: var(--bg-elevated);
+  color: #FFFFFF;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
 }
+
 .card-check:hover {
-  @apply border-blue-400/70;
-  box-shadow: 0 0 8px rgba(59, 130, 246, 0.25);
+  border-color: var(--accent-primary);
 }
-.card-check.checked {
-  @apply bg-blue-500/80 border-blue-400;
-  box-shadow: 0 0 10px rgba(59, 130, 246, 0.5);
+
+.card-check.is-checked {
+  background: var(--accent-primary);
+  border-color: var(--accent-primary);
 }
 
 .card-title {
-  @apply text-white text-[15px] font-bold tracking-wide;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+  letter-spacing: -0.01em;
+  line-height: 1.35;
 }
+
 .card-year {
-  @apply text-slate-500 text-xs font-mono ml-3;
+  font-size: 12px;
+  color: var(--text-tertiary);
 }
+
 .card-status {
-  @apply ml-auto text-[10px] font-mono tracking-wider px-2 py-0.5 rounded-md text-blue-300 bg-blue-500/10 border border-blue-500/20 whitespace-nowrap;
-}
-.card-status.done {
-  @apply text-emerald-300 bg-emerald-500/10 border-emerald-500/20;
+  margin-left: auto;
+  font-size: 11px;
 }
 
-/* 标签区 */
+/* 当前标签区 */
 .card-tags-row {
-  @apply flex items-center gap-2 flex-wrap;
-}
-.tags-label {
-  @apply text-[10px] font-mono uppercase tracking-[0.18em] text-slate-500;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
 }
 
-/* 微发光数据药丸 */
+.row-label {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-tertiary);
+  margin-right: 2px;
+}
+
 .tag-chip {
-  @apply inline-flex items-center px-2.5 py-1 rounded-md bg-blue-900/20 text-blue-300 border border-blue-500/30 text-xs font-mono transition-colors hover:bg-blue-800/40 hover:border-blue-400;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: var(--radius-xs);
+  background: var(--accent-primary-soft);
+  border: 1px solid var(--accent-primary-border);
+  color: #93B4FF;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.5;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
 }
+
+.tag-chip:hover {
+  background: rgba(94, 139, 255, 0.18);
+  border-color: rgba(94, 139, 255, 0.4);
+}
+
 .tag-close {
-  @apply ml-1.5 cursor-pointer text-sm leading-none opacity-60 transition-opacity hover:opacity-100 hover:text-red-400;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 14px;
+  line-height: 1;
+  opacity: 0.65;
+  cursor: pointer;
+  padding: 0;
+  transition: opacity 0.15s ease, color 0.15s ease;
 }
 
-/* 添加标签 —— 虚线幽灵 */
+.tag-close:hover {
+  opacity: 1;
+  color: var(--accent-red);
+}
+
 .tag-add-btn {
-  @apply inline-flex items-center justify-center w-6 h-6 rounded-md border border-dashed border-white/20 text-slate-400 hover:text-white hover:border-white/50 cursor-pointer transition-all duration-200 disabled:opacity-40;
-}
-.tag-add-btn svg {
-  @apply w-3.5 h-3.5;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-xs);
+  border: 1px dashed var(--border-hover);
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
 }
 
-/* 行内添加标签输入框 */
+.tag-add-btn:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+}
+
+.tag-add-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
 .tag-inline-input {
-  @apply w-24;
-}
-.card-tags-row :deep(.el-input__wrapper) {
-  @apply rounded-md bg-white/[0.03] transition-all duration-200;
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.1);
-}
-.card-tags-row :deep(.el-input__wrapper.is-focus) {
-  box-shadow: 0 0 0 1px rgba(96, 165, 250, 0.6), 0 0 10px rgba(59, 130, 246, 0.3);
-}
-.card-tags-row :deep(.el-input__inner) {
-  @apply text-white text-xs font-mono;
+  width: 104px;
 }
 
 /* AI 建议区 */
 .card-ai-row {
-  @apply flex items-center gap-2 flex-wrap;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(167, 139, 250, 0.05);
+  border: 1px solid rgba(167, 139, 250, 0.15);
 }
+
 .ai-label {
-  @apply inline-flex items-center gap-1 text-[10px] font-mono uppercase tracking-[0.18em] text-purple-400;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #C4B5FD;
+  margin-right: 2px;
 }
+
 .tag-ai {
-  @apply inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-purple-500/10 text-purple-300 border border-purple-500/25 text-xs font-mono cursor-pointer transition-all duration-200 hover:bg-purple-500/20 hover:border-purple-400 hover:shadow-[0_0_8px_rgba(139,92,246,0.3)];
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--radius-xs);
+  background: var(--accent-purple-soft);
+  border: 1px solid var(--accent-purple-border);
+  color: #C4B5FD;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.5;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
+
+.tag-ai:hover {
+  background: rgba(167, 139, 250, 0.22);
+  border-color: rgba(167, 139, 250, 0.42);
+  color: #EDE9FE;
+}
+
 .ai-link {
-  @apply inline-flex items-center gap-1 text-xs font-medium text-purple-400 bg-transparent border-none p-0 font-mono cursor-pointer transition-colors hover:text-purple-300 disabled:opacity-40 disabled:cursor-not-allowed;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  background: transparent;
+  padding: 2px 6px;
+  border-radius: var(--radius-xs);
+  font-size: 12px;
+  font-weight: 500;
+  color: #C4B5FD;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
 }
+
+.ai-link:hover:not(:disabled) {
+  background: rgba(167, 139, 250, 0.14);
+  color: #EDE9FE;
+}
+
+.ai-link:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
 .ai-suggested-hint {
-  @apply inline-flex items-center gap-1.5 text-xs text-indigo-300/80 font-mono;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
 }
+
+.ai-hint-icon {
+  color: var(--accent-purple);
+}
+
 .ai-recalc {
-  @apply text-slate-500 hover:text-yellow-400;
+  color: var(--text-tertiary);
+}
+
+.ai-recalc:hover:not(:disabled) {
+  background: rgba(251, 191, 36, 0.12);
+  color: #FCD34D;
 }
 
 /* 底部操作区 */
 .card-actions {
-  @apply flex items-center justify-between mt-1 pt-3 border-t border-white/5;
-}
-
-/* 极客保存按钮 */
-.save-btn {
-  @apply inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-300 bg-emerald-500/10 border border-emerald-500/25 px-3.5 py-1.5 rounded-lg hover:bg-emerald-500/20 hover:text-emerald-200 hover:shadow-[0_0_10px_rgba(16,185,129,0.25)] transition-all duration-200 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed;
-}
-.save-btn svg {
-  @apply w-3.5 h-3.5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 11px;
+  border-top: 1px solid var(--border-subtle);
 }
 
 /* ==================== 空状态 ==================== */
 .empty-state {
-  @apply flex flex-col items-center justify-center py-16 text-center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 280px;
+  padding: 40px 20px;
+  text-align: center;
 }
-.empty-icon-circle {
-  @apply w-16 h-16 rounded-2xl bg-white/[0.03] border border-white/10 flex items-center justify-center text-slate-500 mb-4;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+
+.empty-icon-well {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  color: var(--text-tertiary);
+  margin-bottom: 14px;
 }
+
 .empty-title {
-  @apply text-slate-300 text-base font-semibold mb-1;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin-bottom: 4px;
 }
+
 .empty-desc {
-  @apply text-slate-600 text-[13px] font-mono;
+  font-size: 13px;
+  color: var(--text-tertiary);
 }
 
 /* ==================== 分页 ==================== */
 .pagination-bar {
-  @apply flex justify-center pt-3 pb-1 flex-shrink-0;
-}
-.pagination-bar :deep(.el-pagination) {
-  --el-pagination-bg-color: rgba(255, 255, 255, 0.05);
-  --el-pagination-button-bg-color: rgba(255, 255, 255, 0.05);
-  --el-pagination-hover-color: #60a5fa;
-  --el-pagination-text-color: #94a3b8;
-}
-.pagination-bar :deep(.el-pagination__total) {
-  @apply text-slate-500 font-mono text-xs;
-}
-.pagination-bar :deep(.el-pager li) {
-  @apply text-slate-400 rounded-lg;
-  background: rgba(255, 255, 255, 0.05);
-  margin: 0 2px;
-}
-.pagination-bar :deep(.el-pager li.is-active) {
-  @apply text-white bg-blue-500;
-  box-shadow: 0 0 12px rgba(59, 130, 246, 0.5);
-}
-.pagination-bar :deep(.el-pagination .btn-prev),
-.pagination-bar :deep(.el-pagination .btn-next) {
-  @apply text-slate-400 rounded-lg;
-  background: rgba(255, 255, 255, 0.05);
-}
-.pagination-bar :deep(.el-pagination .btn-prev:hover:not(:disabled)),
-.pagination-bar :deep(.el-pagination .btn-next:hover:not(:disabled)) {
-  @apply text-blue-300;
-  box-shadow: 0 0 8px rgba(59, 130, 246, 0.2);
-}
-.pagination-bar :deep(.el-pagination .btn-prev:disabled),
-.pagination-bar :deep(.el-pagination .btn-next:disabled) {
-  @apply opacity-40;
-}
-.pagination-bar :deep(.el-pagination .el-select__wrapper) {
-  @apply h-8 rounded-lg bg-white/[0.03] transition-all;
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.09);
-}
-.pagination-bar :deep(.el-pagination .el-select__wrapper.is-focused) {
-  box-shadow: 0 0 0 1px rgba(96, 165, 250, 0.6), 0 0 10px rgba(59, 130, 246, 0.3);
-}
-.pagination-bar :deep(.el-pagination .el-select__selected-item) {
-  @apply text-slate-200 text-xs;
+  display: flex;
+  justify-content: center;
+  padding-top: 8px;
 }
 
-/* ==================== 下拉弹层 —— 全息暗色（popper 被传送到 body，需全局） ==================== */
-:global(.el-select__popper) {
-  --el-select-dropdown-bg-color: #0b1120;
-}
-:global(.el-select__popper .el-select-dropdown) {
-  background: #0b1120;
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  border-radius: 12px;
-  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.6), 0 0 20px rgba(59, 130, 246, 0.08);
-  overflow: hidden;
-}
-:global(.el-select__popper .el-select-dropdown__item) {
-  color: #94a3b8;
-}
-:global(.el-select__popper .el-select-dropdown__item.hover),
-:global(.el-select__popper .el-select-dropdown__item:hover) {
-  background: rgba(59, 130, 246, 0.12);
-  color: #93c5fd;
-}
-:global(.el-select__popper .el-select-dropdown__item.is-selected) {
-  color: #60a5fa;
-  font-weight: 600;
-}
-:global(.el-select__popper .el-select-dropdown__item.is-disabled) {
-  color: #475569;
-}
-
-/* ==================== 移动端 ==================== */
+/* ==================== 响应式 ==================== */
 @media screen and (max-width: 768px) {
-  .manager-container {
-    @apply p-2 gap-2;
+  .header-search-wrap {
+    width: 100%;
   }
-  .hud-header {
-    @apply flex-col items-stretch;
-  }
-  .tool-group {
-    @apply flex-wrap;
-  }
-  .search-group {
-    @apply ml-0 w-full;
-  }
+
   .search-box {
-    @apply w-full;
+    width: 100%;
   }
-  .tag-card {
-    @apply p-3;
+
+  .tag-content {
+    padding: 14px 14px 28px;
+    gap: 12px;
   }
+
+  .control-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .toolbar-divider {
+    width: 100%;
+    height: 1px;
+  }
+
+  .tool-group {
+    width: 100%;
+  }
+
+  .lib-select,
+  .status-select,
+  .year-select,
+  .tag-select {
+    flex: 1 1 130px;
+    width: auto;
+  }
+
   .batch-bar-inner {
-    @apply flex-col items-start gap-2;
+    flex-direction: column;
+    align-items: stretch;
   }
+
   .batch-btns {
-    @apply w-full;
+    width: 100%;
   }
-  .batch-btns .ai-btn,
-  .batch-btns .hud-btn {
-    @apply flex-1 justify-center;
+
+  .batch-btns .cinema-btn {
+    flex: 1;
+  }
+
+  .tag-card {
+    padding: 13px;
   }
 }
 </style>

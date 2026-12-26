@@ -1,49 +1,132 @@
-/* ==================== Tailwind CSS ==================== */
+/* ==================== Obsidian Cinema — Global Design System ==================== */
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-/* ==================== CSS Custom Properties — Dark Theme ==================== */
-:root {
-  --bg-primary: #0f172a;
-  --bg-secondary: #0b1120;
-  --bg-card: #1e293b;
-  --bg-card-hover: #273548;
-  --bg-input: #1e293b;
-  --bg-input-focus: #273548;
-  --bg-overlay: rgba(15, 23, 42, 0.8);
+:root,
+html.dark {
+  /* 中性黑曜石表面层级 */
+  --bg-canvas: #0A0B0E;
+  --bg-subtle: #0E1015;
+  --bg-surface: #13161D;
+  --bg-elevated: #1A1E28;
+  --bg-active: #222836;
+  --bg-overlay: rgba(10, 11, 14, 0.84);
+  --bg-glass: rgba(19, 22, 29, 0.88);
 
-  --text-primary: #f1f5f9;
-  --text-secondary: #94a3b8;
-  --text-tertiary: #64748b;
-  --text-inverse: #0f172a;
+  /* 旧变量平滑兼容映射 */
+  --bg-primary: var(--bg-canvas);
+  --bg-secondary: var(--bg-subtle);
+  --bg-card: var(--bg-surface);
+  --bg-card-hover: var(--bg-elevated);
+  --bg-input: var(--bg-elevated);
+  --bg-input-focus: var(--bg-active);
 
-  --accent-blue: #3b82f6;
-  --accent-blue-soft: rgba(59, 130, 246, 0.15);
-  --accent-green: #10b981;
-  --accent-green-soft: rgba(16, 185, 129, 0.15);
-  --accent-yellow: #f59e0b;
-  --accent-yellow-soft: rgba(245, 158, 11, 0.15);
-  --accent-red: #ef4444;
-  --accent-red-soft: rgba(239, 68, 68, 0.15);
-  --accent-purple: #8b5cf6;
-  --accent-cyan: #06b6d4;
-  --accent-orange: #f97316;
+  /* 文字阶梯 */
+  --text-primary: #F3F4F6;
+  --text-secondary: #9CA3AF;
+  --text-tertiary: #6B7280;
+  --text-faint: #4B5563;
+  --text-inverse: #0A0B0E;
 
-  --border-color: #334155;
-  --border-light: #1e293b;
+  /* 边框与顶部高光 */
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --border-default: rgba(255, 255, 255, 0.08);
+  --border-hover: rgba(255, 255, 255, 0.15);
+  --border-strong: rgba(255, 255, 255, 0.22);
+  --border-color: var(--border-default);
+  --border-light: var(--border-subtle);
+  --specular-top: inset 0 1px 0 rgba(255, 255, 255, 0.05);
 
+  /* 克制强调色与低饱和语义色 */
+  --accent-primary: #5E8BFF;
+  --accent-primary-hover: #78A0FF;
+  --accent-primary-soft: rgba(94, 139, 255, 0.12);
+  --accent-primary-border: rgba(94, 139, 255, 0.28);
+
+  --accent-blue: var(--accent-primary);
+  --accent-blue-soft: var(--accent-primary-soft);
+  --accent-green: #34D399;
+  --accent-green-soft: rgba(52, 211, 153, 0.12);
+  --accent-green-border: rgba(52, 211, 153, 0.24);
+  --accent-yellow: #FBBF24;
+  --accent-yellow-soft: rgba(251, 191, 36, 0.12);
+  --accent-yellow-border: rgba(251, 191, 36, 0.24);
+  --accent-red: #F87171;
+  --accent-red-soft: rgba(248, 113, 113, 0.12);
+  --accent-red-border: rgba(248, 113, 113, 0.24);
+  --accent-purple: #A78BFA;
+  --accent-purple-soft: rgba(167, 139, 250, 0.12);
+  --accent-purple-border: rgba(167, 139, 250, 0.24);
+  --accent-cyan: #67E8F9;
+  --accent-orange: #FB923C;
+
+  /* 严谨圆角阶梯 */
+  --radius-xs: 6px;
   --radius-sm: 8px;
-  --radius-md: 12px;
-  --radius-lg: 16px;
-  --radius-xl: 20px;
+  --radius-md: 10px;
+  --radius-lg: 12px;
+  --radius-xl: 14px;
   --radius-full: 9999px;
 
-  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.3);
-  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.4);
-  --shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.5);
-  --shadow-glow-blue: 0 0 12px rgba(59, 130, 246, 0.4);
-  --shadow-glow-green: 0 0 12px rgba(16, 185, 129, 0.4);
+  /* 阴影阶梯（去霓虹光晕） */
+  --shadow-sm: var(--specular-top), 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-md: var(--specular-top), 0 8px 24px -8px rgba(0, 0, 0, 0.55);
+  --shadow-lg: var(--specular-top), 0 20px 48px -12px rgba(0, 0, 0, 0.72);
+  --shadow-glow-blue: 0 0 0 1px var(--accent-primary-border);
+  --shadow-glow-green: 0 0 0 1px var(--accent-green-border);
+
+  /* 字体栈（局域网零外链） */
+  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Segoe UI', 'Microsoft YaHei', sans-serif;
+  --font-mono: 'JetBrains Mono', 'SF Mono', 'Cascadia Code', ui-monospace, Menlo, Consolas, monospace;
+
+  /* ==================== Element Plus 暗黑核心变量接管 ==================== */
+  --el-color-primary: #5E8BFF;
+  --el-color-primary-light-3: #78A0FF;
+  --el-color-primary-light-5: #4668C2;
+  --el-color-primary-light-7: #2C3F73;
+  --el-color-primary-light-8: #1E2B4D;
+  --el-color-primary-light-9: rgba(94, 139, 255, 0.12);
+  --el-color-primary-dark-2: #4A73E0;
+
+  --el-color-success: #34D399;
+  --el-color-success-light-9: rgba(52, 211, 153, 0.12);
+  --el-color-warning: #FBBF24;
+  --el-color-warning-light-9: rgba(251, 191, 36, 0.12);
+  --el-color-danger: #F87171;
+  --el-color-danger-light-9: rgba(248, 113, 113, 0.12);
+  --el-color-info: #9CA3AF;
+  --el-color-info-light-9: rgba(156, 163, 175, 0.12);
+
+  --el-bg-color: #13161D;
+  --el-bg-color-page: #0A0B0E;
+  --el-bg-color-overlay: #161922;
+
+  --el-text-color-primary: #F3F4F6;
+  --el-text-color-regular: #D1D5DB;
+  --el-text-color-secondary: #9CA3AF;
+  --el-text-color-placeholder: #6B7280;
+  --el-text-color-disabled: #4B5563;
+
+  --el-border-color: rgba(255, 255, 255, 0.09);
+  --el-border-color-light: rgba(255, 255, 255, 0.07);
+  --el-border-color-lighter: rgba(255, 255, 255, 0.05);
+  --el-border-color-extra-light: rgba(255, 255, 255, 0.04);
+  --el-border-color-hover: rgba(255, 255, 255, 0.18);
+
+  --el-fill-color: #1A1E28;
+  --el-fill-color-light: #161A23;
+  --el-fill-color-lighter: #13161D;
+  --el-fill-color-extra-light: #0E1015;
+  --el-fill-color-dark: #222836;
+  --el-fill-color-darker: #283040;
+  --el-fill-color-blank: #13161D;
+
+  --el-mask-color: rgba(10, 11, 14, 0.72);
+  --el-mask-color-extra-light: rgba(10, 11, 14, 0.45);
+  --el-border-radius-base: 8px;
+  --el-border-radius-small: 6px;
+  --el-font-family: var(--font-sans);
 }
 
 /* ==================== Reset & Base ==================== */
@@ -53,7 +136,8 @@
   box-sizing: border-box;
 }
 
-html, body {
+html,
+body {
   height: 100%;
   overflow: hidden;
   -webkit-tap-highlight-color: transparent;
@@ -65,10 +149,13 @@ html.dark {
 }
 
 body {
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-  font-size: 14px;
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  line-height: 1.5;
   color: var(--text-primary);
-  background-color: var(--bg-primary);
+  background-color: var(--bg-canvas);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 #app {
@@ -76,10 +163,10 @@ body {
   height: 100%;
 }
 
-/* ==================== Custom Scrollbar (4px, half-white thumb) ==================== */
+/* ==================== Scrollbar (克制极细 5px) ==================== */
 ::-webkit-scrollbar {
-  width: 4px;
-  height: 4px;
+  width: 5px;
+  height: 5px;
 }
 
 ::-webkit-scrollbar-track {
@@ -87,22 +174,21 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.2);
-  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.28);
 }
 
 ::-webkit-scrollbar-corner {
   background: transparent;
 }
 
-/* Firefox scrollbar */
 * {
   scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
 }
 
 /* ==================== Mobile Safe Area ==================== */
@@ -112,16 +198,19 @@ body {
   }
 }
 
-/* ==================== Element Plus Global Dark Overrides ==================== */
+/* ==================== Element Plus 深度暗黑皮肤 ==================== */
 /* Dialog */
 .el-dialog {
-  --el-dialog-bg-color: var(--bg-card);
-  --el-dialog-title-font-size: 16px;
-  border-radius: var(--radius-lg);
+  --el-dialog-bg-color: var(--bg-surface);
+  --el-dialog-title-font-size: 15.5px;
+  border-radius: var(--radius-xl);
+  border: 1px solid var(--border-default);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
 }
 
 .el-dialog__header {
-  border-bottom: 1px solid var(--border-color);
+  border-bottom: 1px solid var(--border-subtle);
   padding: 16px 20px;
   margin-right: 0;
 }
@@ -129,6 +218,16 @@ body {
 .el-dialog__title {
   color: var(--text-primary);
   font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+.el-dialog__headerbtn .el-dialog__close {
+  color: var(--text-tertiary);
+  transition: color 0.15s ease;
+}
+
+.el-dialog__headerbtn:hover .el-dialog__close {
+  color: var(--text-primary);
 }
 
 .el-dialog__body {
@@ -137,222 +236,340 @@ body {
 }
 
 .el-dialog__footer {
-  border-top: 1px solid var(--border-color);
+  border-top: 1px solid var(--border-subtle);
   padding: 12px 20px;
+  background: rgba(14, 16, 21, 0.55);
 }
 
-/* Message */
+/* Drawer */
+.el-drawer {
+  --el-drawer-bg-color: var(--bg-surface);
+  border-left: 1px solid var(--border-default);
+  box-shadow: -16px 0 48px rgba(0, 0, 0, 0.65);
+}
+
+.el-drawer__header {
+  margin-bottom: 0;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.el-drawer__body {
+  padding: 18px 20px;
+}
+
+/* Message / Notification / MessageBox */
 .el-message {
-  --el-message-bg-color: var(--bg-card);
+  --el-message-bg-color: var(--bg-elevated);
   --el-message-text-color: var(--text-primary);
-  --el-message-border-color: var(--border-color);
+  --el-message-border-color: var(--border-default);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-md);
+  backdrop-filter: blur(12px);
 }
 
-/* Popconfirm */
-.el-popconfirm {
-  --el-popconfirm-bg-color: var(--bg-card);
-  --el-popconfirm-border-color: var(--border-color);
-}
-
-.el-popper.is-dark {
-  --el-popper-bg-color: var(--bg-card);
-  --el-popper-border-color: var(--border-color);
-}
-
-/* MessageBox */
 .el-message-box {
-  --el-messagebox-bg-color: var(--bg-card);
-  --el-messagebox-border-color: var(--border-color);
+  --el-messagebox-bg-color: var(--bg-surface);
+  --el-messagebox-border-color: var(--border-default);
   --el-messagebox-title-color: var(--text-primary);
   --el-messagebox-content-color: var(--text-secondary);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-xl);
+  border: 1px solid var(--border-default);
+  box-shadow: var(--shadow-lg);
+}
+
+/* Popconfirm & Popover */
+.el-popconfirm {
+  --el-popconfirm-bg-color: var(--bg-elevated);
+  --el-popconfirm-border-color: var(--border-default);
+}
+
+.el-popover.el-popper,
+.el-popper.is-dark {
+  --el-popper-bg-color: var(--bg-elevated);
+  --el-popper-border-color: var(--border-default);
+  background: #161922 !important;
+  border: 1px solid var(--border-default) !important;
+  border-radius: var(--radius-md) !important;
+  box-shadow: var(--shadow-md) !important;
+  color: var(--text-primary);
 }
 
 /* Tag */
 .el-tag {
-  --el-tag-border-radius: 6px;
+  --el-tag-border-radius: var(--radius-xs);
+  font-weight: 500;
+  border-color: var(--border-default);
 }
 
-/* Button overrides */
+.el-tag--info {
+  --el-tag-bg-color: rgba(255, 255, 255, 0.05);
+  --el-tag-border-color: rgba(255, 255, 255, 0.08);
+  --el-tag-text-color: var(--text-secondary);
+}
+
+.el-tag--primary {
+  --el-tag-bg-color: var(--accent-primary-soft);
+  --el-tag-border-color: var(--accent-primary-border);
+  --el-tag-text-color: #93B4FF;
+}
+
+.el-tag--success {
+  --el-tag-bg-color: var(--accent-green-soft);
+  --el-tag-border-color: var(--accent-green-border);
+  --el-tag-text-color: #6EE7B7;
+}
+
+.el-tag--warning {
+  --el-tag-bg-color: var(--accent-yellow-soft);
+  --el-tag-border-color: var(--accent-yellow-border);
+  --el-tag-text-color: #FCD34D;
+}
+
+.el-tag--danger {
+  --el-tag-bg-color: var(--accent-red-soft);
+  --el-tag-border-color: var(--accent-red-border);
+  --el-tag-text-color: #FCA5A5;
+}
+
+/* Button */
+.el-button {
+  border-radius: var(--radius-sm);
+  font-weight: 500;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, opacity 0.16s ease;
+}
+
+.el-button--default {
+  --el-button-bg-color: var(--bg-elevated);
+  --el-button-border-color: var(--border-default);
+  --el-button-text-color: var(--text-primary);
+  --el-button-hover-bg-color: var(--bg-active);
+  --el-button-hover-border-color: var(--border-hover);
+  --el-button-hover-text-color: #FFFFFF;
+}
+
 .el-button--primary {
-  --el-button-bg-color: var(--accent-blue);
-  --el-button-border-color: var(--accent-blue);
+  --el-button-bg-color: var(--accent-primary);
+  --el-button-border-color: transparent;
+  --el-button-hover-bg-color: var(--accent-primary-hover);
+  --el-button-hover-border-color: transparent;
+  --el-button-active-bg-color: #4A73E0;
+  --el-button-text-color: #FFFFFF;
+}
+
+.el-button--primary.is-plain {
+  --el-button-bg-color: var(--accent-primary-soft);
+  --el-button-border-color: var(--accent-primary-border);
+  --el-button-text-color: #93B4FF;
+  --el-button-hover-bg-color: var(--accent-primary);
+  --el-button-hover-border-color: var(--accent-primary);
+  --el-button-hover-text-color: #FFFFFF;
 }
 
 .el-button--danger {
-  --el-button-bg-color: var(--accent-red);
-  --el-button-border-color: var(--accent-red);
+  --el-button-bg-color: rgba(248, 113, 113, 0.16);
+  --el-button-border-color: var(--accent-red-border);
+  --el-button-text-color: #FCA5A5;
+  --el-button-hover-bg-color: #EF4444;
+  --el-button-hover-border-color: #EF4444;
+  --el-button-hover-text-color: #FFFFFF;
 }
 
-/* Input / Select dark pill style */
-.el-input__wrapper {
-  --el-input-bg-color: var(--bg-input);
-  border-radius: var(--radius-full) !important;
-  box-shadow: 0 0 0 1px var(--border-color) !important;
-  transition: box-shadow 0.2s;
+/* Input / Textarea / Select — 恢复 8px 严谨圆角（移除强制 9999px） */
+.el-input__wrapper,
+.el-select__wrapper {
+  background-color: var(--bg-elevated) !important;
+  border-radius: var(--radius-sm) !important;
+  box-shadow: 0 0 0 1px var(--border-default) inset !important;
+  transition: box-shadow 0.16s ease, background-color 0.16s ease;
 }
 
-.el-input__wrapper:hover {
-  box-shadow: 0 0 0 1px var(--text-tertiary) !important;
+.el-input__wrapper:hover,
+.el-select__wrapper:hover {
+  box-shadow: 0 0 0 1px var(--border-hover) inset !important;
 }
 
-.el-input__wrapper.is-focus {
-  box-shadow: 0 0 0 1px var(--accent-blue) !important;
+.el-input__wrapper.is-focus,
+.el-select__wrapper.is-focused {
+  background-color: var(--bg-active) !important;
+  box-shadow: 0 0 0 1px var(--accent-primary) inset, 0 0 0 3px var(--accent-primary-soft) !important;
+}
+
+.el-textarea__inner {
+  background-color: var(--bg-elevated);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 0 0 1px var(--border-default) inset;
+  color: var(--text-primary);
+}
+
+.el-textarea__inner:focus {
+  background-color: var(--bg-active);
+  box-shadow: 0 0 0 1px var(--accent-primary) inset, 0 0 0 3px var(--accent-primary-soft);
 }
 
 .el-input__inner {
   color: var(--text-primary);
 }
 
-.el-input__inner::placeholder {
+.el-input__inner::placeholder,
+.el-select__placeholder.is-transparent {
   color: var(--text-tertiary);
 }
 
-/* ==================== Select dropdown — 毛玻璃 Popper ==================== */
-/* ElPlus 下拉默认 append 到 body，必须在全局（非 scoped）层覆盖 */
-/* —— Bug 根因：el-select 的下拉被包在 el-tooltip 的 .el-popper.is-light 外层里，
-   EP 默认给它白色底 + 1px 浅灰边框 + 4px 小圆角。白色"方角"会从毛玻璃下拉的
-   14px 圆角边缘透出，形成"方角+圆角重叠"。必须清掉外层的默认视觉。 */
+/* Select Dropdown — 黑曜石微磨砂 Popper */
 .el-select__popper.el-popper {
   z-index: 2100 !important;
   background: transparent !important;
   border: none !important;
   box-shadow: none !important;
-  overflow: hidden !important; /* 外层同步裁切，防直角溢出 */
+  overflow: hidden !important;
 }
 
-/* 下拉容器：统一圆角 + 强制 overflow:hidden 裁切，防止内层列表/滚动条等
-   直角元素溢出外层圆角；边框统一为 border-white/10（rgba(255,255,255,.1)） */
 .el-select-dropdown {
   z-index: 2100 !important;
-  --el-select-dropdown-bg-color: rgba(15, 23, 42, 0.92);
-  --el-select-dropdown-hover-bg-color: rgba(255, 255, 255, 0.1);
-  --el-select-dropdown-border-color: rgba(255, 255, 255, 0.1);
-  --el-select-dropdown-text-color: #94a3b8;
+  --el-select-dropdown-bg-color: #161922;
+  --el-select-dropdown-hover-bg-color: rgba(255, 255, 255, 0.06);
+  --el-select-dropdown-border-color: var(--border-default);
+  --el-select-dropdown-text-color: var(--text-secondary);
   --el-select-dropdown-item-height: 34px;
-  background: rgba(15, 23, 42, 0.92);
-  backdrop-filter: blur(20px) saturate(150%);
-  -webkit-backdrop-filter: blur(20px) saturate(150%);
-  border: 1px solid rgba(255, 255, 255, 0.1); /* border-white/10 */
-  border-radius: 14px;
-  box-shadow: 0 18px 50px -12px rgba(0, 0, 0, 0.55), 0 0 24px rgba(59, 130, 246, 0.06);
-  overflow: hidden !important; /* 强制裁切 — 圆角生效的关键 */
+  background: rgba(22, 25, 34, 0.96);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden !important;
+  padding: 4px 0;
 }
 
 .el-select-dropdown__wrap {
   max-height: 280px;
-  overflow-x: hidden; /* 纵向滚动时防止横向直角溢出 */
-}
-
-/* 文件列表 — 文件名悬浮全名提示（毛玻璃，跟随鼠标下方展示） */
-.file-name-popper.el-popper {
-  background: rgba(15, 23, 42, 0.95) !important;
-  border: 1px solid rgba(255, 255, 255, 0.12) !important;
-  border-radius: 8px;
-  box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.65), 0 0 14px rgba(59, 130, 246, 0.14);
-  backdrop-filter: blur(14px) saturate(140%);
-  -webkit-backdrop-filter: blur(14px) saturate(140%);
-  font-size: 12.5px;
-  color: #e2e8f0;
-  max-width: 60vw;
-  overflow: hidden; /* 圆角裁切 */
+  overflow-x: hidden;
 }
 
 .el-select-dropdown__item {
-  color: #94a3b8;
-  border-radius: 9px;
-  margin: 0 6px;
-  padding: 0 12px;
-  transition: background 0.15s ease, color 0.15s ease;
+  color: var(--text-secondary);
+  border-radius: var(--radius-xs);
+  margin: 0 5px;
+  padding: 0 10px;
+  transition: background-color 0.14s ease, color 0.14s ease;
 }
+
 .el-select-dropdown__item.hover,
 .el-select-dropdown__item.is-hovering,
 .el-select-dropdown__item:hover {
-  background-color: rgba(255, 255, 255, 0.1);
-  color: #f1f5f9;
+  background-color: rgba(255, 255, 255, 0.07);
+  color: var(--text-primary);
 }
+
 .el-select-dropdown__item.is-selected {
-  color: #60a5fa;
+  color: #93B4FF;
+  background-color: var(--accent-primary-soft);
   font-weight: 600;
-  text-shadow: 0 0 8px rgba(96, 165, 250, 0.55);
 }
 
-/* 兼容：部分版本的 popper 根节点仅有 .el-popper 类 */
-.el-select__popper.el-popper {
-  z-index: 2100 !important;
+/* 文件名悬浮提示 Popper */
+.file-name-popper.el-popper {
+  background: #161922 !important;
+  border: 1px solid var(--border-hover) !important;
+  border-radius: var(--radius-sm) !important;
+  box-shadow: var(--shadow-md) !important;
+  font-size: 12.5px;
+  color: var(--text-primary);
+  max-width: 60vw;
+  overflow: hidden;
 }
 
-/* Table (will be removed from QbManager but style it for configs page) */
+/* Table */
 .el-table {
   --el-table-bg-color: transparent;
   --el-table-tr-bg-color: transparent;
-  --el-table-header-bg-color: var(--bg-card);
-  --el-table-border-color: var(--border-color);
+  --el-table-header-bg-color: var(--bg-subtle);
+  --el-table-border-color: var(--border-subtle);
   --el-table-text-color: var(--text-primary);
-  --el-table-header-text-color: var(--text-secondary);
-  --el-table-row-hover-bg-color: var(--bg-card-hover);
+  --el-table-header-text-color: var(--text-tertiary);
+  --el-table-row-hover-bg-color: rgba(255, 255, 255, 0.035);
+  --el-table-current-row-bg-color: var(--bg-active);
+  font-variant-numeric: tabular-nums;
 }
 
 .el-table th.el-table__cell {
-  background-color: var(--bg-card);
+  background-color: var(--bg-subtle) !important;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
 }
 
-.el-table__body tr:hover > td {
-  background-color: var(--bg-card-hover) !important;
+.el-table__body tr:hover > td.el-table__cell {
+  background-color: rgba(255, 255, 255, 0.035) !important;
+}
+
+.el-table__inner-wrapper::before {
+  background-color: var(--border-subtle);
 }
 
 /* Pagination */
 .el-pagination {
   --el-pagination-bg-color: transparent;
   --el-pagination-text-color: var(--text-secondary);
-  --el-pagination-button-bg-color: var(--bg-card);
-  --el-pagination-hover-color: var(--accent-blue);
+  --el-pagination-button-bg-color: var(--bg-elevated);
+  --el-pagination-hover-color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
 }
 
 .el-pagination .el-pager li {
   color: var(--text-secondary);
   background-color: transparent;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
+  min-width: 30px;
+  height: 30px;
+  line-height: 30px;
 }
 
 .el-pagination .el-pager li.is-active {
-  background-color: var(--accent-blue);
-  color: #fff;
+  background-color: var(--accent-primary-soft);
+  color: #93B4FF;
+  border: 1px solid var(--accent-primary-border);
+  font-weight: 600;
 }
 
 .el-pagination .el-pager li:hover:not(.is-active) {
-  background-color: var(--accent-blue-soft);
-  color: var(--accent-blue);
+  background-color: rgba(255, 255, 255, 0.06);
+  color: var(--text-primary);
 }
 
 .el-pagination button {
   color: var(--text-secondary);
-  background-color: var(--bg-card);
-  border-radius: var(--radius-sm);
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xs);
 }
 
-.el-pagination button:hover {
-  color: var(--accent-blue);
+.el-pagination button:hover:not(:disabled) {
+  color: var(--text-primary);
+  border-color: var(--border-hover);
 }
 
 .el-pagination button:disabled {
-  color: var(--text-tertiary);
-  background-color: var(--bg-card);
+  color: var(--text-faint);
+  background-color: var(--bg-surface);
 }
 
 /* Tabs */
 .el-tabs__header {
-  border-bottom-color: var(--border-color);
+  border-bottom-color: var(--border-subtle);
 }
 
 .el-tabs__item {
   color: var(--text-secondary);
+  font-weight: 500;
 }
 
 .el-tabs__item.is-active {
-  color: var(--accent-blue);
+  color: var(--text-primary);
+  font-weight: 600;
 }
 
 .el-tabs__item:hover {
@@ -360,36 +577,43 @@ body {
 }
 
 .el-tabs__active-bar {
-  background-color: var(--accent-blue);
+  background-color: var(--accent-primary);
+  height: 2px;
 }
 
 .el-tabs__nav-wrap::after {
-  background-color: var(--border-color);
+  background-color: var(--border-subtle);
 }
 
-/* Form */
+/* Form / Switch / Divider / Progress / Empty */
 .el-form-item__label {
   color: var(--text-secondary);
+  font-weight: 500;
 }
 
-/* Switch */
+.el-switch {
+  --el-switch-on-color: var(--accent-primary);
+  --el-switch-off-color: #2A303E;
+}
+
 .el-switch__label {
   color: var(--text-secondary);
 }
 
-/* Divider */
 .el-divider {
-  border-top-color: var(--border-color);
+  border-top-color: var(--border-subtle);
 }
 
-/* Progress (keep for file dialog) */
 .el-progress-bar__outer {
-  background-color: var(--bg-card-hover);
+  background-color: rgba(255, 255, 255, 0.07);
 }
 
-/* Tooltip */
 .el-tooltip__trigger:focus-visible {
   outline: none;
+}
+
+.el-empty__description p {
+  color: var(--text-tertiary);
 }
 
 /* ==================== Mobile Global Adjustments ==================== */
@@ -400,11 +624,11 @@ body {
 
   .el-message {
     min-width: auto !important;
-    max-width: 90vw !important;
+    max-width: 92vw !important;
   }
 
   .el-dialog {
-    width: 90% !important;
+    width: 92% !important;
   }
 
   .el-table {

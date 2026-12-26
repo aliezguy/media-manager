@@ -416,273 +416,306 @@ onMounted(() => {
 
 <template>
   <div class="scheduler-root">
-    <!-- ==================== 页面标题栏 ==================== -->
-    <div class="page-header">
-      <div class="header-left">
-        <h2 class="page-title">
-          <span class="title-badge"><Timer :size="18" /></span>
-          定时任务配置
-        </h2>
-        <span class="subtitle">管理 CD2 定时扫描、全量汉化与全量审计任务</span>
+    <!-- ==================== Sticky Obsidian Cinema Header ==================== -->
+    <header class="page-header cinema-header">
+      <div class="header-left cinema-header-title-group">
+        <div class="cinema-header-title-row">
+          <span class="title-badge"><Timer :size="16" /></span>
+          <h2 class="page-title cinema-title">定时任务配置</h2>
+          <span v-if="activeTab === 'scan'" class="cinema-pill cinema-nums">
+            {{ tasks.length }} 项
+          </span>
+        </div>
+        <span class="subtitle cinema-subtitle">管理 CD2 定时扫描、全量汉化与全量审计任务</span>
       </div>
-      <div class="header-right">
-        <button class="hd-btn hd-ghost h-9" @click="refreshCurrent" :disabled="tableLoading">
+      <div class="header-right cinema-header-actions">
+        <button
+          type="button"
+          class="cinema-btn"
+          @click="refreshCurrent"
+          :disabled="tableLoading"
+        >
           <Refresh :size="15" :class="{ spin: tableLoading }" />
           <span>刷新</span>
         </button>
         <button
           v-if="activeTab === 'scan'"
-          class="inline-flex items-center gap-2 h-9 px-4 rounded-lg bg-blue-600/20 text-blue-400 border border-blue-500/40 hover:bg-blue-600/40 hover:text-white hover:border-blue-400 shadow-[0_0_10px_rgba(59,130,246,0.2)] transition-all text-[13px] font-semibold cursor-pointer whitespace-nowrap"
+          type="button"
+          class="cinema-btn cinema-btn--primary"
           @click="openCreateDialog"
         >
           <Plus :size="15" />
           <span>新建任务</span>
         </button>
       </div>
+    </header>
+
+    <!-- ==================== 主内容区 ==================== -->
+    <div class="scheduler-body">
+      <el-tabs v-model="activeTab" class="scheduler-tabs">
+        <!-- ==================== Tab 1: CD2 定时扫描 ==================== -->
+        <el-tab-pane label="CD2 定时扫描" name="scan">
+          <div class="cron-panel" v-loading="tableLoading">
+            <div class="cron-list">
+              <div
+                v-for="task in tasks"
+                :key="task.id"
+                class="cron-row cinema-card"
+                :class="{ 'cron-row--inactive': !task.is_active }"
+              >
+                <!-- ID & 状态指示 -->
+                <div class="cron-id-group">
+                  <span class="cron-id cinema-mono">#{{ task.id }}</span>
+                  <span
+                    class="cinema-pill cron-status-pill"
+                    :class="task.is_active ? 'cinema-pill--success' : ''"
+                  >
+                    <span class="status-dot" :class="{ 'status-dot--active': task.is_active }" />
+                    {{ task.is_active ? '运行中' : '已停用' }}
+                  </span>
+                </div>
+
+                <!-- 扫描目录 -->
+                <div class="cron-dir">
+                  <code class="path-code cinema-mono" :title="task.directory_path">{{ task.directory_path }}</code>
+                </div>
+
+                <!-- Cron 表达式 + 执行时间 -->
+                <div class="cron-mid">
+                  <code class="cron-pill cinema-pill cinema-pill--purple cinema-mono">{{ task.cron_expression }}</code>
+                  <span class="cron-time">
+                    <span class="cron-time-label">上次执行</span>
+                    <span class="cron-time-val cinema-mono">{{ formatTime(task.last_run_at) }}</span>
+                  </span>
+                  <span class="cron-time">
+                    <span class="cron-time-label">创建时间</span>
+                    <span class="cron-time-val cinema-mono">{{ formatTime(task.created_at) }}</span>
+                  </span>
+                </div>
+
+                <!-- 启用开关 -->
+                <div class="cron-toggle">
+                  <el-switch
+                    :model-value="task.is_active"
+                    size="small"
+                    @change="(val: boolean) => handleSwitchChange(task, val)"
+                  />
+                </div>
+
+                <!-- 操作按钮 -->
+                <div class="cron-actions">
+                  <button type="button" class="act-btn act-edit" title="编辑任务" @click="openEditDialog(task)">
+                    <Edit :size="14" />
+                  </button>
+                  <button type="button" class="act-btn act-run" title="手动扫描" @click="handleRun(task)">
+                    <VideoPlay :size="14" />
+                  </button>
+                  <button type="button" class="act-btn act-log" title="查看日志" @click="openLogDrawer(task)">
+                    <View :size="14" />
+                  </button>
+                  <button type="button" class="act-btn act-del" title="删除任务" @click="handleDelete(task)">
+                    <Delete :size="14" />
+                  </button>
+                </div>
+              </div>
+
+              <!-- 空状态 -->
+              <div v-if="!tableLoading && tasks.length === 0" class="cron-empty cinema-panel">
+                <div class="cron-empty-icon"><Document :size="30" /></div>
+                <p>暂无定时任务，点击右上角「新建任务」创建</p>
+              </div>
+            </div>
+          </div>
+        </el-tab-pane>
+
+        <!-- ==================== Tab 2: 汉化与审计 ==================== -->
+        <el-tab-pane label="汉化与审计" name="maintenance">
+          <div class="maintenance-grid">
+            <!-- ① 全量汉化定时任务 -->
+            <div class="section-card cinema-panel">
+              <div class="section-header">
+                <span class="section-icon"><Brush :size="17" /></span>
+                <div class="section-heading">
+                  <span class="section-title">全量汉化定时任务</span>
+                  <span class="section-en">FULL LOCALIZATION</span>
+                </div>
+                <div class="section-switch">
+                  <span
+                    class="cinema-pill"
+                    :class="localizationForm.is_active ? 'cinema-pill--success' : ''"
+                  >
+                    {{ localizationForm.is_active ? '已启用' : '已停用' }}
+                  </span>
+                  <el-switch
+                    v-model="localizationForm.is_active"
+                    @change="toggleActive('localization_job')"
+                  />
+                </div>
+              </div>
+
+              <div class="section-body">
+                <el-form label-position="top">
+                  <el-form-item label="媒体库">
+                    <el-select
+                      v-model="localizationForm.library_ids"
+                      placeholder="选择媒体库（可多选）"
+                      clearable
+                      filterable
+                      multiple
+                      collapse-tags
+                      collapse-tags-tooltip
+                      style="width: 100%"
+                    >
+                      <el-option
+                        v-for="lib in libraries"
+                        :key="lib.ItemId"
+                        :label="lib.Name"
+                        :value="lib.ItemId"
+                      />
+                    </el-select>
+                    <div class="tip">支持多选媒体库，任务将按所选媒体库<b>逐个串行执行</b>（一个完成后再执行下一个）。对选中库中所有「未汉化」媒体项执行媒体信息汉化。需先在「Emby」设置中配置连接。</div>
+                  </el-form-item>
+
+                  <el-form-item label="执行周期">
+                    <el-radio-group
+                      v-model="localizationPreset"
+                      @change="(v: string) => applyPreset('localization_job', v)"
+                    >
+                      <el-radio-button value="daily">每天</el-radio-button>
+                      <el-radio-button value="weekly">每周一</el-radio-button>
+                      <el-radio-button value="custom">自定义</el-radio-button>
+                    </el-radio-group>
+                    <el-input
+                      v-if="localizationPreset === 'custom'"
+                      v-model="localizationForm.cron_expression"
+                      placeholder="0 3 * * *"
+                      class="cron-input mono-input"
+                      clearable
+                    />
+                    <div class="cron-inline-hint">
+                      格式：<strong>分 时 日 月 周</strong> · 例如 <code class="cinema-mono">0 3 * * *</code> = 每天凌晨 3:00
+                    </div>
+                  </el-form-item>
+
+                  <div class="run-times">
+                    <div class="run-time-item">
+                      <span class="run-label">上次执行</span>
+                      <code class="run-value cinema-mono">{{ formatTime(localizationForm.last_run_at) }}</code>
+                    </div>
+                    <div class="run-time-item">
+                      <span class="run-label">下次预计</span>
+                      <code class="run-value cinema-mono">{{ formatTime(localizationForm.next_run_at) }}</code>
+                    </div>
+                  </div>
+                </el-form>
+
+                <div class="actions">
+                  <el-button class="act-ghost" @click="runJob('localization_job')" :loading="running.localization_job">
+                    <el-icon><VideoPlay /></el-icon>
+                    立即执行一次
+                  </el-button>
+                  <el-button type="primary" class="act-primary" :loading="saving.localization_job" @click="saveJob('localization_job')">
+                    <el-icon><Setting /></el-icon>
+                    保存配置
+                  </el-button>
+                </div>
+              </div>
+            </div>
+
+            <!-- ② 全量审计定时任务 -->
+            <div class="section-card cinema-panel">
+              <div class="section-header">
+                <span class="section-icon purple"><DataAnalysis :size="17" /></span>
+                <div class="section-heading">
+                  <span class="section-title">全量审计定时任务</span>
+                  <span class="section-en">FULL AUDIT</span>
+                </div>
+                <div class="section-switch">
+                  <span
+                    class="cinema-pill"
+                    :class="auditForm.is_active ? 'cinema-pill--success' : ''"
+                  >
+                    {{ auditForm.is_active ? '已启用' : '已停用' }}
+                  </span>
+                  <el-switch
+                    v-model="auditForm.is_active"
+                    @change="toggleActive('audit_job')"
+                  />
+                </div>
+              </div>
+
+              <div class="section-body">
+                <el-form label-position="top">
+                  <el-form-item label="媒体库">
+                    <el-select
+                      v-model="auditForm.library_ids"
+                      placeholder="选择媒体库（可多选）"
+                      clearable
+                      filterable
+                      multiple
+                      collapse-tags
+                      collapse-tags-tooltip
+                      style="width: 100%"
+                    >
+                      <el-option
+                        v-for="lib in libraries"
+                        :key="lib.ItemId"
+                        :label="lib.Name"
+                        :value="lib.ItemId"
+                      />
+                    </el-select>
+                    <div class="tip">支持多选媒体库，任务将按所选媒体库<b>逐个串行执行</b>（一个完成后再执行下一个）。比对所选媒体库与本地数据库，自动补齐缺失媒体项（审计入库）。</div>
+                  </el-form-item>
+
+                  <el-form-item label="执行周期">
+                    <el-radio-group
+                      v-model="auditPreset"
+                      @change="(v: string) => applyPreset('audit_job', v)"
+                    >
+                      <el-radio-button value="daily">每天</el-radio-button>
+                      <el-radio-button value="weekly">每周一</el-radio-button>
+                      <el-radio-button value="custom">自定义</el-radio-button>
+                    </el-radio-group>
+                    <el-input
+                      v-if="auditPreset === 'custom'"
+                      v-model="auditForm.cron_expression"
+                      placeholder="0 4 * * *"
+                      class="cron-input mono-input"
+                      clearable
+                    />
+                    <div class="cron-inline-hint">
+                      格式：<strong>分 时 日 月 周</strong> · 例如 <code class="cinema-mono">0 4 * * *</code> = 每天凌晨 4:00
+                    </div>
+                  </el-form-item>
+
+                  <div class="run-times">
+                    <div class="run-time-item">
+                      <span class="run-label">上次执行</span>
+                      <code class="run-value cinema-mono">{{ formatTime(auditForm.last_run_at) }}</code>
+                    </div>
+                    <div class="run-time-item">
+                      <span class="run-label">下次预计</span>
+                      <code class="run-value cinema-mono">{{ formatTime(auditForm.next_run_at) }}</code>
+                    </div>
+                  </div>
+                </el-form>
+
+                <div class="actions">
+                  <el-button class="act-ghost" @click="runJob('audit_job')" :loading="running.audit_job">
+                    <el-icon><VideoPlay /></el-icon>
+                    立即执行一次
+                  </el-button>
+                  <el-button type="primary" class="act-primary" :loading="saving.audit_job" @click="saveJob('audit_job')">
+                    <el-icon><Setting /></el-icon>
+                    保存配置
+                  </el-button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </el-tab-pane>
+      </el-tabs>
     </div>
-
-    <el-tabs v-model="activeTab" class="scheduler-tabs">
-      <!-- ==================== Tab 1: CD2 定时扫描 ==================== -->
-      <el-tab-pane label="CD2 定时扫描" name="scan">
-        <!-- ==================== 任务列表 — 毛玻璃卡片 ==================== -->
-        <div class="cron-panel" v-loading="tableLoading">
-          <div class="cron-list">
-            <div
-              v-for="task in tasks"
-              :key="task.id"
-              class="cron-row bg-white/5 even:bg-white/[0.02] hover:bg-white/10"
-            >
-              <!-- ID -->
-              <span class="cron-id">#{{ task.id }}</span>
-
-              <!-- 扫描目录 -->
-              <div class="cron-dir">
-                <code class="path-code">{{ task.directory_path }}</code>
-              </div>
-
-              <!-- Cron 药丸 + 执行时间 -->
-              <div class="cron-mid">
-                <code class="cron-pill">{{ task.cron_expression }}</code>
-                <span class="cron-time">
-                  <span class="cron-time-label">上次执行</span>
-                  <span class="cron-time-val">{{ formatTime(task.last_run_at) }}</span>
-                </span>
-                <span class="cron-time">
-                  <span class="cron-time-label">创建时间</span>
-                  <span class="cron-time-val">{{ formatTime(task.created_at) }}</span>
-                </span>
-              </div>
-
-              <!-- 启用开关 -->
-              <div class="cron-toggle">
-                <el-switch
-                  :model-value="task.is_active"
-                  size="small"
-                  @change="(val: boolean) => handleSwitchChange(task, val)"
-                />
-              </div>
-
-              <!-- 操作 — 圆形幽灵按钮 -->
-              <div class="cron-actions">
-                <button type="button" class="act-btn act-edit" title="编辑任务" @click="openEditDialog(task)">
-                  <Edit :size="15" />
-                </button>
-                <button type="button" class="act-btn act-run" title="手动扫描" @click="handleRun(task)">
-                  <VideoPlay :size="15" />
-                </button>
-                <button type="button" class="act-btn act-log" title="查看日志" @click="openLogDrawer(task)">
-                  <View :size="15" />
-                </button>
-                <button type="button" class="act-btn act-del" title="删除任务" @click="handleDelete(task)">
-                  <Delete :size="15" />
-                </button>
-              </div>
-            </div>
-
-            <!-- 空状态 -->
-            <div v-if="!tableLoading && tasks.length === 0" class="cron-empty">
-              <div class="cron-empty-icon"><Document :size="34" /></div>
-              <p>暂无定时任务，点击右上角「新建任务」创建</p>
-            </div>
-          </div>
-        </div>
-      </el-tab-pane>
-
-      <!-- ==================== Tab 2: 汉化与审计 ==================== -->
-      <el-tab-pane label="汉化与审计" name="maintenance">
-        <div class="maintenance-grid">
-          <!-- ① 全量汉化定时任务 -->
-          <div class="section-card">
-            <div class="section-header">
-              <span class="section-icon"><Brush :size="18" /></span>
-              <div class="section-heading">
-                <span class="section-title">全量汉化定时任务</span>
-                <span class="section-en">Full Localization</span>
-              </div>
-              <div class="section-switch">
-                <el-switch
-                  v-model="localizationForm.is_active"
-                  @change="toggleActive('localization_job')"
-                />
-              </div>
-            </div>
-
-            <div class="section-body">
-              <el-form label-position="top">
-                <el-form-item label="媒体库">
-                  <el-select
-                    v-model="localizationForm.library_ids"
-                    placeholder="选择媒体库（可多选）"
-                    clearable
-                    filterable
-                    multiple
-                    collapse-tags
-                    collapse-tags-tooltip
-                    style="width: 100%"
-                  >
-                    <el-option
-                      v-for="lib in libraries"
-                      :key="lib.ItemId"
-                      :label="lib.Name"
-                      :value="lib.ItemId"
-                    />
-                  </el-select>
-                  <div class="tip">支持多选媒体库，任务将按所选媒体库<b>逐个串行执行</b>（一个完成后再执行下一个）。对选中库中所有「未汉化」媒体项执行媒体信息汉化。需先在「Emby」设置中配置连接。</div>
-                </el-form-item>
-
-                <el-form-item label="执行周期">
-                  <el-radio-group
-                    v-model="localizationPreset"
-                    @change="(v: string) => applyPreset('localization_job', v)"
-                  >
-                    <el-radio-button value="daily">每天</el-radio-button>
-                    <el-radio-button value="weekly">每周一</el-radio-button>
-                    <el-radio-button value="custom">自定义</el-radio-button>
-                  </el-radio-group>
-                  <el-input
-                    v-if="localizationPreset === 'custom'"
-                    v-model="localizationForm.cron_expression"
-                    placeholder="0 3 * * *"
-                    class="cron-input"
-                    clearable
-                  />
-                  <div class="cron-hint">
-                    格式：<strong>分 时 日 月 周</strong> · 例如 <code>0 3 * * *</code> = 每天凌晨 3:00
-                  </div>
-                </el-form-item>
-
-                <div class="run-times">
-                  <div class="run-time-item">
-                    <span class="run-label">上次执行</span>
-                    <code class="run-value">{{ formatTime(localizationForm.last_run_at) }}</code>
-                  </div>
-                  <div class="run-time-item">
-                    <span class="run-label">下次预计</span>
-                    <code class="run-value">{{ formatTime(localizationForm.next_run_at) }}</code>
-                  </div>
-                </div>
-              </el-form>
-
-              <div class="actions">
-                <el-button class="act-ghost" @click="runJob('localization_job')" :loading="running.localization_job">
-                  <el-icon><VideoPlay /></el-icon>
-                  立即执行一次
-                </el-button>
-                <el-button type="primary" class="act-primary" :loading="saving.localization_job" @click="saveJob('localization_job')">
-                  <el-icon><Setting /></el-icon>
-                  保存配置
-                </el-button>
-              </div>
-            </div>
-          </div>
-
-          <!-- ② 全量审计定时任务 -->
-          <div class="section-card">
-            <div class="section-header">
-              <span class="section-icon purple"><DataAnalysis :size="18" /></span>
-              <div class="section-heading">
-                <span class="section-title">全量审计定时任务</span>
-                <span class="section-en">Full Audit</span>
-              </div>
-              <div class="section-switch">
-                <el-switch
-                  v-model="auditForm.is_active"
-                  @change="toggleActive('audit_job')"
-                />
-              </div>
-            </div>
-
-            <div class="section-body">
-              <el-form label-position="top">
-                <el-form-item label="媒体库">
-                  <el-select
-                    v-model="auditForm.library_ids"
-                    placeholder="选择媒体库（可多选）"
-                    clearable
-                    filterable
-                    multiple
-                    collapse-tags
-                    collapse-tags-tooltip
-                    style="width: 100%"
-                  >
-                    <el-option
-                      v-for="lib in libraries"
-                      :key="lib.ItemId"
-                      :label="lib.Name"
-                      :value="lib.ItemId"
-                    />
-                  </el-select>
-                  <div class="tip">支持多选媒体库，任务将按所选媒体库<b>逐个串行执行</b>（一个完成后再执行下一个）。比对所选媒体库与本地数据库，自动补齐缺失媒体项（审计入库）。</div>
-                </el-form-item>
-
-                <el-form-item label="执行周期">
-                  <el-radio-group
-                    v-model="auditPreset"
-                    @change="(v: string) => applyPreset('audit_job', v)"
-                  >
-                    <el-radio-button value="daily">每天</el-radio-button>
-                    <el-radio-button value="weekly">每周一</el-radio-button>
-                    <el-radio-button value="custom">自定义</el-radio-button>
-                  </el-radio-group>
-                  <el-input
-                    v-if="auditPreset === 'custom'"
-                    v-model="auditForm.cron_expression"
-                    placeholder="0 4 * * *"
-                    class="cron-input"
-                    clearable
-                  />
-                  <div class="cron-hint">
-                    格式：<strong>分 时 日 月 周</strong> · 例如 <code>0 4 * * *</code> = 每天凌晨 4:00
-                  </div>
-                </el-form-item>
-
-                <div class="run-times">
-                  <div class="run-time-item">
-                    <span class="run-label">上次执行</span>
-                    <code class="run-value">{{ formatTime(auditForm.last_run_at) }}</code>
-                  </div>
-                  <div class="run-time-item">
-                    <span class="run-label">下次预计</span>
-                    <code class="run-value">{{ formatTime(auditForm.next_run_at) }}</code>
-                  </div>
-                </div>
-              </el-form>
-
-              <div class="actions">
-                <el-button class="act-ghost" @click="runJob('audit_job')" :loading="running.audit_job">
-                  <el-icon><VideoPlay /></el-icon>
-                  立即执行一次
-                </el-button>
-                <el-button type="primary" class="act-primary" :loading="saving.audit_job" @click="saveJob('audit_job')">
-                  <el-icon><Setting /></el-icon>
-                  保存配置
-                </el-button>
-              </div>
-            </div>
-          </div>
-        </div>
-      </el-tab-pane>
-    </el-tabs>
 
     <!-- ==================== 新建/编辑弹窗 ==================== -->
     <el-dialog
@@ -697,6 +730,7 @@ onMounted(() => {
           <el-input
             v-model="form.directory_path"
             placeholder="例如：/CLOUD_DRIVE_ID/emby库/电视剧/国产剧/"
+            class="mono-input"
             clearable
           >
             <template #prepend>
@@ -712,6 +746,7 @@ onMounted(() => {
           <el-input
             v-model="form.cron_expression"
             placeholder="0 2 * * *"
+            class="mono-input"
             clearable
           >
             <template #prepend>
@@ -719,14 +754,14 @@ onMounted(() => {
             </template>
           </el-input>
           <div class="cron-hint">
-            <div class="cron-hint-title">常用示例：</div>
+            <div class="cron-hint-title">常用示例</div>
             <div class="cron-hint-grid">
-              <code>0 2 * * *</code><span>每天凌晨 2:00</span>
-              <code>0 */6 * * *</code><span>每 6 小时</span>
-              <code>0 8 * * 1</code><span>每周一 8:00</span>
-              <code>0 0 1 * *</code><span>每月 1 号 0:00</span>
-              <code>*/30 * * * *</code><span>每 30 分钟</span>
-              <code>0 2 * * 0</code><span>每周日 2:00</span>
+              <code class="cinema-mono">0 2 * * *</code><span>每天凌晨 2:00</span>
+              <code class="cinema-mono">0 */6 * * *</code><span>每 6 小时</span>
+              <code class="cinema-mono">0 8 * * 1</code><span>每周一 8:00</span>
+              <code class="cinema-mono">0 0 1 * *</code><span>每月 1 号 0:00</span>
+              <code class="cinema-mono">*/30 * * * *</code><span>每 30 分钟</span>
+              <code class="cinema-mono">0 2 * * 0</code><span>每周日 2:00</span>
             </div>
             <div class="cron-hint-format">
               格式：<strong>分 时 日 月 周</strong>（5 位标准 Cron）
@@ -735,12 +770,14 @@ onMounted(() => {
         </el-form-item>
 
         <el-form-item label="启用状态">
-          <el-switch
-            v-model="form.is_active"
-            active-text="启用"
-            inactive-text="停用"
-          />
-          <span class="switch-desc">停用后任务将保留但不会被调度执行</span>
+          <div class="switch-row">
+            <el-switch
+              v-model="form.is_active"
+              active-text="启用"
+              inactive-text="停用"
+            />
+            <span class="switch-desc">停用后任务将保留但不会被调度执行</span>
+          </div>
         </el-form-item>
       </el-form>
 
@@ -763,7 +800,7 @@ onMounted(() => {
       <div class="log-drawer-body" v-loading="logLoading">
         <template v-if="logs.length === 0 && !logLoading">
           <div class="log-empty">
-            <div class="log-empty-icon"><Document :size="40" /></div>
+            <div class="log-empty-icon"><Document :size="34" /></div>
             <p>暂无扫描记录</p>
           </div>
         </template>
@@ -780,38 +817,45 @@ onMounted(() => {
               <div class="log-card-header">
                 <div class="log-card-left">
                   <span
-                    class="log-status-dot"
-                    :style="{ color: log.status === 'SUCCESS' ? '#10b981' : log.status === 'FAILED' ? '#ef4444' : '#f59e0b' }"
+                    class="cinema-pill log-status-pill"
+                    :class="
+                      log.status === 'SUCCESS'
+                        ? 'cinema-pill--success'
+                        : log.status === 'FAILED'
+                          ? 'cinema-pill--danger'
+                          : 'cinema-pill--warning'
+                    "
                   >
-                    <component :is="getLogStatusIcon(log.status)" :size="18" />
+                    <component :is="getLogStatusIcon(log.status)" :size="13" />
+                    <span class="log-status-text cinema-mono">{{ log.status }}</span>
                   </span>
-                  <span class="log-status-text">{{ log.status }}</span>
-                  <el-tag
-                    :color="getTriggerTypeColor(log.trigger_type)"
-                    size="small"
-                    effect="dark"
-                    round
-                    class="log-trigger-tag"
+                  <span
+                    class="cinema-pill log-trigger-pill"
+                    :class="log.trigger_type === 'CRON' ? 'cinema-pill--primary' : 'cinema-pill--purple'"
                   >
+                    <span
+                      class="trigger-dot"
+                      :style="{ backgroundColor: getTriggerTypeColor(log.trigger_type) }"
+                    />
                     {{ getTriggerTypeLabel(log.trigger_type) }}
-                  </el-tag>
+                  </span>
                 </div>
-                <span class="log-time">{{ formatTime(log.created_at) }}</span>
+                <span class="log-time cinema-mono">{{ formatTime(log.created_at) }}</span>
               </div>
 
               <!-- 统计摘要 -->
               <div class="log-card-stats">
                 <div class="stat-item">
                   <span class="stat-label">扫描目录数</span>
-                  <span class="stat-value">{{ log.scanned_count }}</span>
+                  <span class="stat-value cinema-mono">{{ log.scanned_count }}</span>
                 </div>
                 <div class="stat-item">
                   <span class="stat-label">成功处理</span>
-                  <span class="stat-value stat-value--success">{{ log.processed_count }}</span>
+                  <span class="stat-value stat-value--success cinema-mono">{{ log.processed_count }}</span>
                 </div>
                 <div class="stat-item">
                   <span class="stat-label">失败/跳过</span>
-                  <span class="stat-value stat-value--error">
+                  <span class="stat-value stat-value--error cinema-mono">
                     {{ (log.details?.errors || 0) + (log.scanned_count - log.processed_count - (log.details?.errors || 0)) }}
                   </span>
                 </div>
@@ -821,33 +865,31 @@ onMounted(() => {
               <div v-if="log.details && Object.keys(log.details).length > 0" class="log-card-detail">
                 <button type="button" class="log-detail-toggle" @click="toggleLogDetail(log.id)">
                   <InfoFilled :size="13" />
-                  {{ expandedLogIds[log.id] ? '收起详情' : '查看详情' }}
+                  <span>{{ expandedLogIds[log.id] ? '收起详情' : '查看详情' }}</span>
                 </button>
                 <div v-if="expandedLogIds[log.id]" class="log-detail-content">
                   <!-- items 列表：每项一条简明记录 -->
                   <template v-if="log.details.items && log.details.items.length > 0">
-                    <div class="log-items-title">处理清单 ({{ log.details.items.length }} 项)</div>
+                    <div class="log-items-title cinema-nums">处理清单 ({{ log.details.items.length }} 项)</div>
                     <div
                       v-for="(item, idx) in log.details.items"
                       :key="idx"
                       class="log-item-row"
                       :class="{ 'log-item-row--fail': !item.success }"
                     >
-                      <span class="log-item-idx">{{ idx + 1 }}.</span>
-                      <span class="log-item-dir">{{ item.dir_name }}</span>
-                      <el-tag
-                        :type="item.success ? 'success' : 'danger'"
-                        size="small"
-                        effect="plain"
-                        round
+                      <span class="log-item-idx cinema-mono">{{ idx + 1 }}.</span>
+                      <span class="log-item-dir" :title="item.dir_name">{{ item.dir_name }}</span>
+                      <span
+                        class="cinema-pill log-item-status"
+                        :class="item.success ? 'cinema-pill--success' : 'cinema-pill--danger'"
                       >
                         {{ item.success ? 'OK' : item.stage || 'FAIL' }}
-                      </el-tag>
-                      <span v-if="!item.success && item.message" class="log-item-msg">{{ item.message }}</span>
+                      </span>
+                      <span v-if="!item.success && item.message" class="log-item-msg" :title="item.message">{{ item.message }}</span>
                     </div>
                   </template>
                   <!-- 完整 JSON -->
-                  <pre class="log-detail-json">{{ formatDetailJson(log.details) }}</pre>
+                  <pre class="log-detail-json cinema-mono">{{ formatDetailJson(log.details) }}</pre>
                 </div>
               </div>
             </div>
@@ -861,271 +903,43 @@ onMounted(() => {
 <style scoped lang="postcss">
 /* ==================== 页面根容器 ==================== */
 .scheduler-root {
-  padding: 20px 24px;
   height: 100%;
   display: flex;
   flex-direction: column;
-  gap: 20px;
-  background: radial-gradient(ellipse 70% 45% at 85% -5%, rgba(59, 130, 246, 0.08), transparent 65%),
-              radial-gradient(ellipse 60% 40% at 0% 100%, rgba(139, 92, 246, 0.07), transparent 60%),
-              var(--bg-primary);
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  overflow: hidden;
 }
 
-/* ==================== 页面标题栏 ==================== */
-.page-header {
-  display: flex;
-  align-items: center; /* 标题与右侧操作按钮绝对垂直对齐 */
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-
-.header-left {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.page-title {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 20px;
-  font-weight: 800;
-  letter-spacing: 0.3px;
-  color: #fff;
-  margin: 0;
-}
-
+/* ==================== 页面吸顶标题栏 ==================== */
 .title-badge {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 34px; height: 34px;
-  border-radius: 10px;
-  color: #60a5fa;
-  background: rgba(59, 130, 246, 0.14);
-  border: 1px solid rgba(59, 130, 246, 0.35);
-  box-shadow: 0 0 14px rgba(59, 130, 246, 0.3), inset 0 0 8px rgba(59, 130, 246, 0.08);
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  color: var(--accent-primary);
+  background: var(--accent-primary-soft);
+  border: 1px solid var(--accent-primary-border);
+  flex-shrink: 0;
 }
 
-.subtitle {
-  font-size: 13px;
-  color: #64748b;
+.page-title {
+  margin: 0;
 }
 
-.header-right {
-  display: flex;
-  gap: 10px;
-}
-
-/* 头部按钮 — 玻璃幽灵 / 电光蓝主按钮 */
-.hd-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 9px 18px;
-  border-radius: 12px;
-  font-size: 13px;
-  font-weight: 600;
-  font-family: inherit;
-  cursor: pointer;
-  transition: all 0.22s cubic-bezier(0.4, 0, 0.2, 1);
-}
-.hd-ghost {
-  color: #94a3b8;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-}
-.hd-ghost:hover:not(:disabled) {
-  color: #e2e8f0;
-  background: rgba(255, 255, 255, 0.09);
-  border-color: rgba(255, 255, 255, 0.18);
-}
-.hd-ghost:disabled { opacity: 0.5; cursor: not-allowed; }
-
-/* ==================== 任务列表 — 毛玻璃卡片 ==================== */
-.cron-panel {
+/* ==================== 主内容容器 ==================== */
+.scheduler-body {
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  border-radius: 20px;
-}
-
-.cron-list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 4px;
-}
-
-.cron-row {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 13px 16px;
-  border-radius: 16px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  backdrop-filter: blur(14px) saturate(140%);
-  -webkit-backdrop-filter: blur(14px) saturate(140%);
-  transition: border-color 0.22s ease, box-shadow 0.22s ease, background 0.22s ease;
-}
-.cron-row:hover {
-  border-color: rgba(59, 130, 246, 0.4);
-  box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.15), 0 10px 30px -16px rgba(59, 130, 246, 0.3);
-}
-
-.cron-id {
-  flex-shrink: 0;
-  min-width: 44px;
-  font-size: 12px;
-  font-family: 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace;
-  color: #475569;
-}
-
-.cron-dir {
-  flex: 1;
-  min-width: 0;
-}
-
-.path-code {
-  display: inline-block;
-  max-width: 100%;
-  font-family: 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace;
-  font-size: 12.5px;
-  color: #60a5fa;
-  background: rgba(59, 130, 246, 0.08);
-  border: 1px solid rgba(59, 130, 246, 0.2);
-  padding: 4px 10px;
-  border-radius: 8px;
-  white-space: nowrap;
+  padding: 16px 24px 24px;
   overflow: hidden;
-  text-overflow: ellipsis;
-  vertical-align: middle;
 }
 
-/* Cron 表达式 — 等宽极客字体 + 深紫发光药丸 */
-.cron-pill {
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  font-family: 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace;
-  font-size: 12.5px;
-  font-weight: 600;
-  letter-spacing: 0.5px;
-  color: #c4b5fd;
-  background: rgba(139, 92, 246, 0.12);
-  border: 1px solid rgba(139, 92, 246, 0.32);
-  border-radius: 999px;
-  padding: 5px 14px;
-  box-shadow: 0 0 14px rgba(139, 92, 246, 0.28), inset 0 0 8px rgba(139, 92, 246, 0.08);
-  white-space: nowrap;
-}
-
-.cron-mid {
-  display: flex;
-  align-items: center;
-  gap: 18px;
-  flex-shrink: 0;
-}
-
-.cron-time {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.cron-time-label {
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.6px;
-  color: #475569;
-}
-.cron-time-val {
-  font-family: 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace;
-  font-size: 11.5px;
-  color: #94a3b8;
-  white-space: nowrap;
-}
-
-.cron-toggle {
-  flex-shrink: 0;
-}
-
-/* 操作按钮 — 圆形幽灵按钮 + Hover 状态光 + 放大动效 */
-.cron-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
-.act-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  height: 34px;
-  padding: 0;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(255, 255, 255, 0.03);
-  color: #64748b;
-  cursor: pointer;
-  transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1), background 0.2s ease, color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
-}
-.act-btn:hover {
-  background: rgba(255, 255, 255, 0.08); /* hover:bg-white/5 微提亮 */
-  transform: scale(1.12);                /* hover:scale-110 放大 */
-}
-.act-edit:hover {
-  color: #60a5fa;
-  border-color: rgba(59, 130, 246, 0.4);
-  background: rgba(59, 130, 246, 0.14);
-  box-shadow: 0 0 14px rgba(59, 130, 246, 0.35);
-}
-.act-run:hover {
-  color: #34d399;
-  border-color: rgba(52, 211, 153, 0.4);
-  background: rgba(16, 185, 129, 0.14);
-  box-shadow: 0 0 14px rgba(52, 211, 153, 0.4);
-}
-.act-log:hover {
-  color: #fbbf24;
-  border-color: rgba(245, 158, 11, 0.4);
-  background: rgba(245, 158, 11, 0.13);
-  box-shadow: 0 0 14px rgba(245, 158, 11, 0.32);
-}
-.act-del:hover {
-  color: #f87171;
-  border-color: rgba(239, 68, 68, 0.4);
-  background: rgba(239, 68, 68, 0.13);
-  box-shadow: 0 0 14px rgba(239, 68, 68, 0.32);
-}
-.act-btn:active { transform: scale(0.96); }
-
-/* 空状态 */
-.cron-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  padding: 64px 0;
-  color: #475569;
-  border: 1px dashed rgba(255, 255, 255, 0.08);
-  border-radius: 20px;
-  background: rgba(255, 255, 255, 0.02);
-}
-.cron-empty-icon {
-  display: flex;
-  color: #334155;
-}
-.cron-empty p {
-  font-size: 13px;
-  letter-spacing: 0.3px;
-}
-
-/* ==================== Tabs — 胶囊风格 ==================== */
+/* ==================== Tabs — Obsidian Cinema 精简标签页 ==================== */
 .scheduler-tabs {
   flex: 1;
   min-height: 0;
@@ -1134,32 +948,38 @@ onMounted(() => {
 }
 
 .scheduler-tabs :deep(.el-tabs__header) {
-  margin-bottom: 16px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  margin: 0 0 16px;
 }
 
 .scheduler-tabs :deep(.el-tabs__nav-wrap::after) {
-  height: 0;
+  height: 1px;
+  background-color: var(--border-subtle);
 }
 
 .scheduler-tabs :deep(.el-tabs__item) {
-  height: 40px;
-  line-height: 40px;
-  padding: 0 20px;
-  margin-right: 6px;
-  border-radius: 999px;
-  font-size: 13px;
-  font-weight: 600;
-  color: #64748b;
-  transition: all 0.22s ease;
+  height: 38px;
+  line-height: 38px;
+  padding: 0 16px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text-tertiary);
+  transition: color 0.16s ease;
 }
-.scheduler-tabs :deep(.el-tabs__item:hover) { color: #cbd5e1; }
+
+.scheduler-tabs :deep(.el-tabs__item:hover) {
+  color: var(--text-primary);
+}
+
 .scheduler-tabs :deep(.el-tabs__item.is-active) {
-  color: #93c5fd;
-  background: rgba(59, 130, 246, 0.14);
-  box-shadow: 0 0 14px rgba(59, 130, 246, 0.25), inset 0 0 8px rgba(59, 130, 246, 0.06);
+  color: var(--text-primary);
+  font-weight: 600;
 }
-.scheduler-tabs :deep(.el-tabs__active-bar) { display: none; }
+
+.scheduler-tabs :deep(.el-tabs__active-bar) {
+  height: 2px;
+  background-color: var(--accent-primary);
+  border-radius: 2px;
+}
 
 .scheduler-tabs :deep(.el-tabs__content) {
   flex: 1;
@@ -1173,229 +993,457 @@ onMounted(() => {
   flex-direction: column;
 }
 
-/* ==================== 汉化与审计 — 毛玻璃卡片网格 ==================== */
-/* items-stretch：双栏等高；移动端 1 列，lg 起 2 列 */
-.maintenance-grid {
-  @apply grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch;
+/* ==================== Tab 1: CD2 定时扫描列表 ==================== */
+.cron-panel {
+  flex: 1;
+  min-height: 0;
 }
 
-/* 卡片根节点：h-full 填满网格行 + flex 纵向布局，让底部操作栏能对齐 */
+.cron-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cron-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 16px;
+  box-shadow: var(--shadow-sm);
+}
+
+.cron-row--inactive {
+  background: var(--bg-subtle);
+}
+
+.cron-row--inactive .path-code,
+.cron-row--inactive .cron-mid {
+  opacity: 0.62;
+}
+
+.cron-id-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.cron-id {
+  min-width: 34px;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.cron-status-pill {
+  font-size: 11px;
+  padding: 1px 7px;
+}
+
+.status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: var(--text-faint);
+  flex-shrink: 0;
+}
+
+.status-dot--active {
+  background-color: var(--accent-green);
+}
+
+.cron-dir {
+  flex: 1;
+  min-width: 0;
+}
+
+.path-code {
+  display: inline-block;
+  max-width: 100%;
+  font-size: 12.5px;
+  color: var(--text-primary);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  padding: 4px 10px;
+  border-radius: var(--radius-xs);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
+
+.cron-mid {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-shrink: 0;
+}
+
+.cron-pill {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  padding: 3px 9px;
+}
+
+.cron-time {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cron-time-label {
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+  line-height: 1.2;
+}
+
+.cron-time-val {
+  font-size: 12px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.cron-toggle {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+}
+
+/* 操作按钮 — 30px 极简图标按钮 */
+.cron-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.act-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+
+.act-btn:hover {
+  background: var(--bg-active);
+  border-color: var(--border-hover);
+  color: var(--text-primary);
+}
+
+.act-edit:hover {
+  color: #93B4FF;
+  border-color: var(--accent-primary-border);
+  background: var(--accent-primary-soft);
+}
+
+.act-run:hover {
+  color: #6EE7B7;
+  border-color: var(--accent-green-border);
+  background: var(--accent-green-soft);
+}
+
+.act-log:hover {
+  color: #FCD34D;
+  border-color: var(--accent-yellow-border);
+  background: var(--accent-yellow-soft);
+}
+
+.act-del:hover {
+  color: #FCA5A5;
+  border-color: var(--accent-red-border);
+  background: var(--accent-red-soft);
+}
+
+/* 空状态 */
+.cron-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 64px 20px;
+  color: var(--text-tertiary);
+  border-style: dashed;
+}
+
+.cron-empty-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-faint);
+}
+
+.cron-empty p {
+  font-size: 13px;
+}
+
+/* ==================== Tab 2: 汉化与审计双栏卡片 ==================== */
+.maintenance-grid {
+  @apply grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch;
+}
+
 .section-card {
   @apply h-full flex flex-col;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  border-radius: 20px;
-  backdrop-filter: blur(18px) saturate(140%);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
-  box-shadow: 0 20px 50px -22px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.06);
   overflow: hidden;
-  transition: border-color 0.25s ease, box-shadow 0.25s ease;
+  transition: border-color 0.18s ease;
 }
+
 .section-card:hover {
-  border-color: rgba(59, 130, 246, 0.3);
-  box-shadow: 0 24px 60px -22px rgba(59, 130, 246, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  border-color: var(--border-hover);
 }
 
 .section-header {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 16px 20px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  padding: 15px 18px;
+  background: rgba(255, 255, 255, 0.015);
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .section-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 38px; height: 38px;
+  width: 34px;
+  height: 34px;
   flex-shrink: 0;
-  border-radius: 11px;
-  color: #60a5fa;
-  background: rgba(59, 130, 246, 0.14);
-  border: 1px solid rgba(59, 130, 246, 0.3);
-  box-shadow: 0 0 12px rgba(59, 130, 246, 0.22);
+  border-radius: var(--radius-sm);
+  color: var(--accent-primary);
+  background: var(--accent-primary-soft);
+  border: 1px solid var(--accent-primary-border);
 }
+
 .section-icon.purple {
-  color: #a78bfa;
-  background: rgba(139, 92, 246, 0.14);
-  border-color: rgba(139, 92, 246, 0.32);
-  box-shadow: 0 0 12px rgba(139, 92, 246, 0.22);
+  color: var(--accent-purple);
+  background: var(--accent-purple-soft);
+  border-color: var(--accent-purple-border);
 }
 
 .section-heading {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
   min-width: 0;
 }
 
 .section-title {
-  font-size: 15px;
-  font-weight: 700;
-  color: #f1f5f9;
-  letter-spacing: 0.3px;
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  letter-spacing: -0.01em;
 }
 
 .section-en {
-  font-size: 10px;
-  color: #475569;
-  text-transform: uppercase;
-  letter-spacing: 1px;
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+  letter-spacing: 0.06em;
 }
 
 .section-switch {
   margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
   flex-shrink: 0;
 }
 
 .section-body {
   @apply flex-1 flex flex-col;
-  padding: 20px;
+  padding: 18px;
 }
 
-/* 表单内容区 flex-1 撑开剩余高度，把底部操作栏推到卡片底部并水平对齐 */
 .section-body :deep(.el-form) {
   flex: 1;
   min-height: 0;
 }
 
-/* 分段控制器 — 胶囊式 (el-radio-button 重定义) */
+.tip {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  line-height: 1.55;
+  margin-top: 6px;
+}
+
+.tip b {
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+/* 分段控制器 — Obsidian 极简分段条 */
 .section-body :deep(.el-radio-group) {
   display: inline-flex;
   padding: 3px;
   gap: 2px;
-  background: rgba(2, 6, 23, 0.55);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 999px;
-  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.35);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
 }
+
 .section-body :deep(.el-radio-button) {
   --el-radio-button-bg-color: transparent;
-  --el-radio-button-checked-bg-color: rgba(59, 130, 246, 0.2);
-  --el-radio-button-checked-text-color: #93c5fd;
-  --el-radio-button-checked-border-color: rgba(59, 130, 246, 0.4);
-  --el-radio-button-text-color: #64748b;
+  --el-radio-button-checked-bg-color: var(--bg-active);
+  --el-radio-button-checked-text-color: var(--text-primary);
+  --el-radio-button-checked-border-color: transparent;
+  --el-radio-button-text-color: var(--text-secondary);
 }
+
 .section-body :deep(.el-radio-button__inner) {
-  border: none;
-  border-radius: 999px;
-  padding: 7px 20px;
+  border: none !important;
+  border-radius: var(--radius-xs) !important;
+  padding: 6px 16px;
   background: transparent;
-  color: #64748b;
-  font-weight: 600;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
   box-shadow: none !important;
-  transition: all 0.2s ease;
+  transition: background-color 0.16s ease, color 0.16s ease;
 }
-.section-body :deep(.el-radio-button__inner:hover) { color: #cbd5e1; }
+
+.section-body :deep(.el-radio-button__inner:hover) {
+  color: var(--text-primary);
+}
+
 .section-body :deep(.el-radio-button.is-active .el-radio-button__inner) {
-  background: rgba(59, 130, 246, 0.2);
-  color: #93c5fd;
-  box-shadow: 0 0 12px rgba(59, 130, 246, 0.35), inset 0 0 6px rgba(59, 130, 246, 0.1) !important;
+  background: var(--bg-active);
+  color: var(--text-primary);
+  font-weight: 600;
+  box-shadow: var(--specular-top), 0 1px 2px rgba(0, 0, 0, 0.35) !important;
 }
 
 .cron-input {
-  margin-top: 12px;
+  margin-top: 10px;
 }
 
-.cron-hint {
+.mono-input :deep(.el-input__inner) {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+}
+
+.cron-inline-hint {
   font-size: 12px;
-  color: #64748b;
+  color: var(--text-tertiary);
   margin-top: 8px;
   line-height: 1.5;
 }
 
-.cron-hint code {
-  font-family: 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace;
-  color: #a78bfa;
-  background: rgba(139, 92, 246, 0.1);
-  padding: 1px 6px;
-  border-radius: 6px;
+.cron-inline-hint strong {
+  color: var(--text-secondary);
+  font-weight: 600;
 }
 
-/* 执行时间 */
+.cron-inline-hint code {
+  color: #C4B5FD;
+  background: var(--accent-purple-soft);
+  border: 1px solid var(--accent-purple-border);
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  font-size: 11.5px;
+}
+
+/* 执行时间面板 */
 .run-times {
-  display: flex;
-  gap: 36px;
-  background: rgba(2, 6, 23, 0.45);
-  border: 1px solid rgba(255, 255, 255, 0.07);
-  border-radius: 12px;
-  padding: 12px 16px;
-  margin-top: 4px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  margin-top: 6px;
 }
 
 .run-time-item {
   display: flex;
   flex-direction: column;
   gap: 3px;
+  min-width: 0;
 }
 
 .run-label {
-  font-size: 10px;
-  color: #475569;
-  text-transform: uppercase;
-  letter-spacing: 0.8px;
+  font-size: 11px;
+  color: var(--text-tertiary);
 }
 
 .run-value {
-  font-family: 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace;
-  font-size: 12px;
-  color: #94a3b8;
+  font-size: 12.5px;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .actions {
-  margin-top: auto; /* 推到卡片底部，双栏操作栏水平对齐 */
-  padding-top: 18px;
+  margin-top: auto;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-subtle);
   display: flex;
   justify-content: flex-end;
   gap: 10px;
 }
 
-/* el-button 定制 — 玻璃 / 电光蓝 */
+/* el-button 风格统一 */
 .act-ghost.el-button {
-  --el-button-bg-color: rgba(255, 255, 255, 0.05);
-  --el-button-border-color: rgba(255, 255, 255, 0.12);
-  --el-button-text-color: #94a3b8;
-  --el-button-hover-bg-color: rgba(255, 255, 255, 0.09);
-  --el-button-hover-border-color: rgba(255, 255, 255, 0.2);
-  --el-button-hover-text-color: #e2e8f0;
-  border-radius: 10px;
-  font-weight: 600;
-}
-.act-primary.el-button {
-  --el-button-bg-color: linear-gradient(135deg, #3b82f6, #8b5cf6);
-  border: none;
-  border-radius: 10px;
-  font-weight: 600;
-  box-shadow: 0 4px 16px rgba(59, 130, 246, 0.35);
-}
-.act-primary.el-button:hover {
-  box-shadow: 0 8px 26px rgba(99, 102, 241, 0.55);
+  --el-button-bg-color: var(--bg-elevated);
+  --el-button-border-color: var(--border-default);
+  --el-button-text-color: var(--text-primary);
+  --el-button-hover-bg-color: var(--bg-active);
+  --el-button-hover-border-color: var(--border-hover);
+  --el-button-hover-text-color: #FFFFFF;
+  border-radius: var(--radius-sm);
+  font-weight: 500;
 }
 
-/* ==================== 表单弹窗 ==================== */
+.act-primary.el-button {
+  --el-button-bg-color: var(--accent-primary);
+  --el-button-border-color: transparent;
+  --el-button-hover-bg-color: var(--accent-primary-hover);
+  --el-button-hover-border-color: transparent;
+  --el-button-text-color: #FFFFFF;
+  border-radius: var(--radius-sm);
+  font-weight: 500;
+}
+
+/* ==================== 新建/编辑表单弹窗 ==================== */
 .task-form {
-  padding: 8px 0;
+  padding: 4px 0 0;
 }
 
 .form-hint {
   font-size: 12px;
-  color: #64748b;
-  margin-top: 4px;
-  line-height: 1.6;
+  color: var(--text-tertiary);
+  margin-top: 6px;
+  line-height: 1.55;
 }
 
 .cron-hint {
-  background: rgba(2, 6, 23, 0.4);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 12px;
+  width: 100%;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
   padding: 12px 14px;
   margin-top: 8px;
   font-size: 12px;
 }
 
 .cron-hint-title {
-  color: #94a3b8;
+  color: var(--text-secondary);
   font-weight: 600;
   margin-bottom: 8px;
   font-size: 12px;
@@ -1406,34 +1454,48 @@ onMounted(() => {
   grid-template-columns: auto 1fr;
   gap: 5px 14px;
   margin-bottom: 10px;
+  align-items: center;
 }
 
 .cron-hint-grid code {
-  font-family: 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace;
-  color: #a78bfa;
-  font-size: 12px;
+  color: #C4B5FD;
+  background: var(--accent-purple-soft);
+  border: 1px solid var(--accent-purple-border);
+  border-radius: var(--radius-xs);
+  padding: 1px 6px;
+  font-size: 11.5px;
 }
 
 .cron-hint-grid span {
-  color: #64748b;
+  color: var(--text-secondary);
 }
 
 .cron-hint-format {
-  color: #64748b;
-  font-size: 11px;
-  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  color: var(--text-tertiary);
+  font-size: 11.5px;
+  border-top: 1px solid var(--border-subtle);
   padding-top: 8px;
 }
 
+.cron-hint-format strong {
+  color: var(--text-secondary);
+}
+
+.switch-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
 .switch-desc {
-  margin-left: 12px;
   font-size: 12px;
-  color: #64748b;
+  color: var(--text-tertiary);
 }
 
 /* ==================== 日志抽屉 ==================== */
 .log-drawer-body {
-  padding: 8px 0;
+  min-height: 120px;
 }
 
 .log-empty {
@@ -1441,73 +1503,107 @@ onMounted(() => {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 60px 0;
-  color: #475569;
-  gap: 14px;
+  padding: 64px 0;
+  color: var(--text-tertiary);
+  gap: 12px;
 }
-.log-empty-icon { display: flex; color: #334155; }
-.log-empty p { font-size: 14px; }
+
+.log-empty-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-faint);
+}
+
+.log-empty p {
+  font-size: 13px;
+}
 
 .log-list {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
 
-/* 日志卡片 — 毛玻璃 */
 .log-card {
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 14px;
-  padding: 15px 16px;
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  transition: border-color 0.2s;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
+  box-shadow: var(--shadow-sm);
+  transition: border-color 0.16s ease;
 }
-.log-card--success { border-left: 3px solid rgba(16, 185, 129, 0.85); }
-.log-card--failed { border-left: 3px solid rgba(239, 68, 68, 0.85); }
-.log-card--running { border-left: 3px solid rgba(245, 158, 11, 0.85); }
+
+.log-card:hover {
+  border-color: var(--border-hover);
+}
+
+.log-card--success {
+  border-left: 3px solid var(--accent-green);
+}
+
+.log-card--failed {
+  border-left: 3px solid var(--accent-red);
+}
+
+.log-card--running {
+  border-left: 3px solid var(--accent-yellow);
+}
 
 .log-card-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
   margin-bottom: 12px;
 }
 
 .log-card-left {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
-.log-status-dot {
-  display: inline-flex;
-  align-items: center;
-  filter: drop-shadow(0 0 6px currentColor);
+.log-status-pill {
+  font-weight: 600;
+  letter-spacing: 0.02em;
 }
 
 .log-status-text {
-  font-weight: 700;
-  font-size: 14px;
-  color: #f1f5f9;
-  letter-spacing: 0.4px;
+  font-size: 11.5px;
 }
 
-.log-trigger-tag {
-  font-size: 11px !important;
-  border: none;
+.log-trigger-pill {
+  font-size: 11px;
+}
+
+.trigger-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  flex-shrink: 0;
 }
 
 .log-time {
   font-size: 11.5px;
-  color: #64748b;
-  font-family: 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace;
+  color: var(--text-tertiary);
 }
 
 .log-card-stats {
-  display: flex;
-  gap: 26px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
   margin-bottom: 8px;
 }
 
@@ -1518,50 +1614,48 @@ onMounted(() => {
 }
 
 .stat-label {
-  font-size: 10px;
-  color: #475569;
-  text-transform: uppercase;
-  letter-spacing: 0.7px;
+  font-size: 10.5px;
+  color: var(--text-tertiary);
 }
 
 .stat-value {
-  font-size: 18px;
-  font-weight: 700;
-  color: #f1f5f9;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-primary);
+  line-height: 1.3;
 }
 
 .stat-value--success {
-  color: #34d399;
-  text-shadow: 0 0 12px rgba(52, 211, 153, 0.4);
+  color: var(--accent-green);
 }
 
 .stat-value--error {
-  color: #f87171;
-  text-shadow: 0 0 12px rgba(239, 68, 68, 0.4);
+  color: var(--accent-red);
 }
 
 .log-card-detail {
-  margin-top: 8px;
+  margin-top: 6px;
 }
 
 .log-detail-toggle {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 5px 10px;
-  border-radius: 8px;
+  padding: 4px 9px;
+  border-radius: var(--radius-xs);
   border: 1px solid transparent;
   background: transparent;
   font-family: inherit;
   font-size: 12px;
   font-weight: 500;
-  color: #60a5fa;
+  color: var(--accent-primary);
   cursor: pointer;
-  transition: all 0.2s;
+  transition: background-color 0.16s ease, border-color 0.16s ease;
 }
+
 .log-detail-toggle:hover {
-  background: rgba(59, 130, 246, 0.12);
-  box-shadow: 0 0 10px rgba(59, 130, 246, 0.25);
+  background: var(--accent-primary-soft);
+  border-color: var(--accent-primary-border);
 }
 
 .log-detail-content {
@@ -1569,49 +1663,59 @@ onMounted(() => {
 }
 
 .log-items-title {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
-  color: #94a3b8;
+  color: var(--text-secondary);
   margin-bottom: 6px;
-  padding-bottom: 4px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .log-item-row {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 5px 0;
+  padding: 6px 4px;
   font-size: 12px;
-  border-bottom: 1px solid rgba(51, 65, 85, 0.25);
+  border-bottom: 1px solid var(--border-subtle);
 }
 
-.log-item-row:last-child { border-bottom: none; }
+.log-item-row:last-child {
+  border-bottom: none;
+}
 
 .log-item-row--fail {
-  background: rgba(239, 68, 68, 0.06);
-  border-radius: 6px;
-  padding: 5px 6px;
+  background: var(--accent-red-soft);
+  border-radius: var(--radius-xs);
+  padding: 6px 8px;
+  margin-bottom: 2px;
 }
 
 .log-item-idx {
-  color: #475569;
-  min-width: 24px;
-  font-family: 'JetBrains Mono', monospace;
+  color: var(--text-tertiary);
+  min-width: 22px;
+  font-size: 11.5px;
 }
 
 .log-item-dir {
   flex: 1;
-  color: #f1f5f9;
+  min-width: 0;
+  color: var(--text-primary);
   font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
+.log-item-status {
+  font-size: 10.5px;
+  padding: 1px 6px;
+}
+
 .log-item-msg {
-  color: #f87171;
-  max-width: 180px;
+  color: #FCA5A5;
+  font-size: 11.5px;
+  max-width: 160px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1619,91 +1723,48 @@ onMounted(() => {
 
 .log-detail-json {
   margin-top: 10px;
-  background: #0b1120;
-  color: #94a3b8;
-  font-family: 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace;
-  font-size: 11px;
+  background: var(--bg-canvas);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.55;
   padding: 12px 14px;
-  border-radius: 12px;
+  border-radius: var(--radius-sm);
   overflow-x: auto;
   max-height: 300px;
   white-space: pre;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--border-subtle);
 }
 
-/* ==================== Element Plus overrides ==================== */
-:deep(.el-switch) {
-  --el-switch-on-color: #3b82f6;
-  --el-switch-off-color: rgba(148, 163, 184, 0.25);
-  --el-switch-border-color: transparent;
-}
-:deep(.el-switch.is-checked .el-switch__core) {
-  box-shadow: 0 0 12px rgba(59, 130, 246, 0.5);
-}
-
-:deep(.el-drawer) { --el-drawer-bg-color: #0f172a; }
-:deep(.el-drawer__header) {
-  margin-bottom: 0;
-  padding-bottom: 14px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
-  color: #f1f5f9;
-}
-:deep(.el-drawer__body) { padding: 16px 20px; }
-
-/* 弹窗 — 深度毛玻璃化 */
-:deep(.el-dialog) {
-  --el-dialog-bg-color: transparent;
-  background: rgba(11, 17, 32, 0.82);
-  backdrop-filter: blur(40px) saturate(150%);
-  -webkit-backdrop-filter: blur(40px) saturate(150%);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 18px;
-  box-shadow: 0 24px 60px -16px rgba(0, 0, 0, 0.6), 0 0 30px rgba(30, 58, 138, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.06);
-}
-:deep(.el-dialog__header) {
-  background: transparent;
-  border-bottom: none;
-  padding-bottom: 14px;
-}
-:deep(.el-dialog__title) {
-  color: #ffffff;
-  font-weight: 700;
-  letter-spacing: 0.3px;
-}
-:deep(.el-dialog__body) { color: #cbd5e1; }
-:deep(.el-dialog__footer) {
-  background: transparent;
-  border-top: none;
-  padding-top: 8px;
-}
-:deep(.el-dialog__headerbtn) { color: #64748b; }
-:deep(.el-dialog__headerbtn:hover) { color: #f87171; }
-
-:deep(.el-form-item__label) { color: #94a3b8; }
-:deep(.el-input__wrapper) {
-  background: rgba(0, 0, 0, 0.25);
-  border-radius: 10px;
-  box-shadow: 0 0 0 1px rgba(148, 163, 184, 0.12) !important;
-}
-:deep(.el-input__wrapper:hover) { box-shadow: 0 0 0 1px rgba(148, 163, 184, 0.28) !important; }
-:deep(.el-input__wrapper.is-focus) {
-  background: rgba(59, 130, 246, 0.06);
-  box-shadow: 0 0 0 1px #3b82f6, 0 0 10px rgba(59, 130, 246, 0.4) !important;
-}
-:deep(.el-input__inner) { color: #f1f5f9; }
-:deep(.el-input__inner::placeholder) { color: #475569; }
+/* ==================== Element Plus 局部对齐 ==================== */
 :deep(.el-input-group__prepend) {
-  background: rgba(255, 255, 255, 0.04);
-  border-color: rgba(255, 255, 255, 0.09);
-  color: #64748b;
+  background: var(--bg-subtle);
+  border-color: var(--border-default);
+  box-shadow: 0 0 0 1px var(--border-default) inset;
+  color: var(--text-tertiary);
+  padding: 0 12px;
+}
+
+:deep(.el-drawer) {
+  max-width: 100vw;
 }
 
 /* ==================== 动画 ==================== */
-@keyframes spin { to { transform: rotate(360deg); } }
-.spin { animation: spin 1s linear infinite; }
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.spin {
+  animation: spin 1s linear infinite;
+}
 
 @media (prefers-reduced-motion: reduce) {
-  .spin, .cron-row, .act-btn, .hd-btn, .section-card, .log-card {
+  .spin,
+  .cron-row,
+  .act-btn,
+  .section-card,
+  .log-card {
     transition: none !important;
     animation: none !important;
   }
@@ -1711,23 +1772,78 @@ onMounted(() => {
 
 /* ==================== 移动端响应式 ==================== */
 @media (max-width: 768px) {
-  .scheduler-root {
-    padding: 10px 12px 32px;
-    gap: 12px;
+  .scheduler-body {
+    padding: 12px 14px 24px;
   }
 
-  .page-header { flex-direction: column; }
-  .header-right { width: 100%; }
-  .header-right .hd-btn { flex: 1; justify-content: center; }
-  .page-title { font-size: 17px; }
+  .header-right {
+    width: 100%;
+  }
 
-  .cron-row { flex-wrap: wrap; gap: 10px; }
-  .cron-dir { flex-basis: 100%; }
-  .cron-mid { flex-wrap: wrap; gap: 12px; }
+  .header-right .cinema-btn {
+    flex: 1;
+  }
 
-  .section-header { flex-wrap: wrap; }
-  .actions { flex-direction: column; }
-  .actions .el-button { width: 100%; margin-left: 0 !important; }
-  .run-times { gap: 20px; flex-wrap: wrap; }
+  .cron-row {
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 12px;
+  }
+
+  .cron-id-group {
+    order: 1;
+  }
+
+  .cron-toggle {
+    order: 2;
+    margin-left: auto;
+  }
+
+  .cron-dir {
+    order: 3;
+    flex-basis: 100%;
+  }
+
+  .cron-mid {
+    order: 4;
+    flex-basis: 100%;
+    flex-wrap: wrap;
+    gap: 10px 14px;
+  }
+
+  .cron-actions {
+    order: 5;
+    width: 100%;
+    justify-content: flex-end;
+    padding-top: 8px;
+    border-top: 1px solid var(--border-subtle);
+  }
+
+  .section-header {
+    flex-wrap: wrap;
+    padding: 13px 14px;
+  }
+
+  .section-body {
+    padding: 14px;
+  }
+
+  .actions {
+    flex-direction: column;
+  }
+
+  .actions .el-button {
+    width: 100%;
+    margin-left: 0 !important;
+  }
+
+  .run-times {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  .log-card-stats {
+    gap: 8px;
+  }
 }
 </style>
