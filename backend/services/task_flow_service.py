@@ -36,6 +36,7 @@ from models import (
 from services.cd2_service import get_client as get_cd2_client
 from services.qb_service import delete_torrents as qb_delete_torrents
 from services.qb_service import get_torrents as qb_get_torrents
+from services.organize_preview import PREVIEW_CATEGORIES, build_plan
 from services.organize_service import (
     parse_torrent_name,
     search_tmdb_tv,
@@ -610,7 +611,30 @@ def auto_process_show(
 
     if not category:
         category = resolve_category(tmdb_id) or ""
+    category = category.strip()
     result["details"]["category"] = category
+
+    # 在排空历史任务之前返回，避免预览触发移动、删除或清种。
+    if category in PREVIEW_CATEGORIES:
+        if not year or not organized_base or not media_base:
+            result.update(stage="preview_failed", message="缺少年份或 CD2 根目录，无法预览")
+            return result
+        try:
+            plan = build_plan(
+                get_cd2_client(),
+                f"{_strip_trailing_category(organized_base, category)}/{category}/{year}",
+                f"{_strip_trailing_category(media_base, category)}/{category}/{year}",
+                tmdb_id, category, get_tv_details(tmdb_id) or {}, _VIDEO_EXTENSIONS | {".strm"},
+            )
+        except Exception as exc:
+            logger.exception("整理预览失败: tmdb=%s", tmdb_id)
+            result.update(stage="preview_failed", message=f"整理预览失败: {exc}")
+            return result
+        result["details"]["plan"] = plan
+        result.update(success=True, stage="preview", message=(
+            f"模拟运行，共 {len(plan)} 项，未改动文件或种子" if plan else "未找到匹配的季目录，请核对年份和 TMDB ID"
+        ))
+        return result
 
     # =================================================================
     # ★ 入口排空：处理同剧集的历史 pending 任务。

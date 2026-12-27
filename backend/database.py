@@ -256,6 +256,10 @@ def _run_migrations(eng=None):
                     ))
                     logger.info("📦 [Migration] rss_items 添加字段: %s", col_name)
 
+            upload_cols = _get_table_columns(eng, "rss_cd2_upload_logs")
+            if upload_cols and "rule_id" not in upload_cols:
+                conn.execute(text("ALTER TABLE rss_cd2_upload_logs ADD COLUMN rule_id VARCHAR(64)"))
+
             # ---- netdisk_library_snapshots: 刷新租约所有权令牌 ----
             snapshot_cols = _get_table_columns(eng, "netdisk_library_snapshots")
             if snapshot_cols and "refresh_token" not in snapshot_cols:

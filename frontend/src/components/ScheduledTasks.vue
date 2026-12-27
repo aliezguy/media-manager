@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, reactive, onMounted } from 'vue'
 import axios from 'axios'
+import OrganizePreview, { type PlanRow } from './OrganizePreview.vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   Plus, Refresh, Delete, View, Edit, Timer, VideoPlay,
@@ -42,6 +43,7 @@ type TriggerType = 'CRON' | 'MANUAL'
 interface LogDetailItem {
   success: boolean
   dir_name: string
+  plan?: PlanRow[]
   stage?: string
   message?: string
 }
@@ -412,6 +414,7 @@ onMounted(() => {
   fetchJobConfigs()
   loadLibraries()
 })
+const previewDialog = ref<InstanceType<typeof OrganizePreview>>()
 </script>
 
 <template>
@@ -738,7 +741,7 @@ onMounted(() => {
             </template>
           </el-input>
           <div class="form-hint">
-            按 BFS（最大深度 4 层）遍历该目录树。命中条件：文件夹名含「tmdb」或直接父目录为 4 位年份。命中后严格串行调用洗版（间隔 3s）。
+            按 BFS（最大深度 4 层）遍历该目录树。命中条件：文件夹名含「tmdb」或直接父目录为 4 位年份。国产剧和综艺仅生成整理预览，其他分类串行洗版（间隔 3s）。
           </div>
         </el-form-item>
 
@@ -883,8 +886,11 @@ onMounted(() => {
                         class="cinema-pill log-item-status"
                         :class="item.success ? 'cinema-pill--success' : 'cinema-pill--danger'"
                       >
-                        {{ item.success ? 'OK' : item.stage || 'FAIL' }}
+                        {{ item.stage === 'preview' ? '模拟' : item.success ? 'OK' : item.stage || 'FAIL' }}
                       </span>
+                      <el-button v-if="item.plan" link type="primary" @click="previewDialog?.show(item.dir_name, item.plan)">
+                        查看方案 ({{ item.plan.length }})
+                      </el-button>
                       <span v-if="!item.success && item.message" class="log-item-msg" :title="item.message">{{ item.message }}</span>
                     </div>
                   </template>
@@ -898,6 +904,7 @@ onMounted(() => {
       </div>
     </el-drawer>
   </div>
+  <OrganizePreview ref="previewDialog" />
 </template>
 
 <style scoped lang="postcss">

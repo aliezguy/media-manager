@@ -11,6 +11,8 @@ import {
   Folder,
   FolderOpen,
   HardDrive,
+  KeyRound,
+  Layers,
   MoveRight,
   RefreshCw,
   Search,
@@ -18,6 +20,9 @@ import {
   Sparkles,
   X,
 } from 'lucide-vue-next'
+import VersionCleanupWorkspace from './version-cleanup/VersionCleanupWorkspace.vue'
+import VersionCleanupRecords from './version-cleanup/VersionCleanupRecords.vue'
+import VersionCleanupRules from './version-cleanup/VersionCleanupRules.vue'
 
 const API_URL = ''
 
@@ -552,6 +557,20 @@ const handleMediaPosterError = () => {
   if (mediaContext.value) mediaContext.value.poster_url = ''
 }
 
+// ==================== 版本清理与补全管理工作区切换 ====================
+const activeWorkspaceTab = ref<'browse' | 'cleanup' | 'records' | 'rules'>('browse')
+const cleanupAdminKey = ref('')
+const cleanupInitialFilter = ref<{ query?: string; tmdb_id?: number | null; season_number?: number | null } | null>(null)
+
+const openVersionAnalysis = (item: NetdiskItem) => {
+  cleanupInitialFilter.value = {
+    query: item.media?.title || item.name,
+    tmdb_id: item.media?.tmdb_id ?? null,
+    season_number: item.season_number ?? null,
+  }
+  activeWorkspaceTab.value = 'cleanup'
+}
+
 onMounted(() => loadLibrary(undefined, 'media'))
 onBeforeUnmount(clearRefreshPoll)
 </script>
@@ -575,19 +594,61 @@ onBeforeUnmount(clearRefreshPoll)
         </div>
       </div>
       <div class="cinema-header-actions">
-        <button class="cinema-btn" type="button" :disabled="loading || backgroundRefreshing" @click="loadLibrary(currentPath, viewMode, true)">
-          <RefreshCw :size="14" :class="{ spinning: loading || backgroundRefreshing }" />
-          <span>刷新</span>
-        </button>
-        <button class="cinema-btn cinema-btn--primary cinema-nums" type="button" :disabled="!selectedItems.length || moving" @click="moveSelected">
-          <MoveRight :size="15" />
-          <span>移动选中</span>
-          <span v-if="selectedItems.length" class="btn-count">{{ selectedItems.length }}</span>
-        </button>
+        <template v-if="activeWorkspaceTab === 'browse'">
+          <button class="cinema-btn" type="button" :disabled="loading || backgroundRefreshing" @click="loadLibrary(currentPath, viewMode, true)">
+            <RefreshCw :size="14" :class="{ spinning: loading || backgroundRefreshing }" />
+            <span>刷新</span>
+          </button>
+          <button class="cinema-btn cinema-btn--primary cinema-nums" type="button" :disabled="!selectedItems.length || moving" @click="moveSelected">
+            <MoveRight :size="15" />
+            <span>移动选中</span>
+            <span v-if="selectedItems.length" class="btn-count">{{ selectedItems.length }}</span>
+          </button>
+        </template>
+        <div v-else class="vc-key-box">
+          <KeyRound :size="14" />
+          <input
+            v-model="cleanupAdminKey"
+            type="password"
+            placeholder="自动化管理密钥（写操作鉴权）"
+            aria-label="自动化管理密钥"
+            class="vc-key-input"
+          />
+        </div>
       </div>
     </header>
 
     <div class="netdisk-content">
+      <nav class="workspace-tabs" aria-label="网盘媒体库功能切换">
+        <button type="button" class="ws-tab" :class="{ active: activeWorkspaceTab === 'browse' }" @click="activeWorkspaceTab = 'browse'">
+          资源浏览
+        </button>
+        <button type="button" class="ws-tab" :class="{ active: activeWorkspaceTab === 'cleanup' }" @click="activeWorkspaceTab = 'cleanup'">
+          版本清理
+        </button>
+        <button type="button" class="ws-tab" :class="{ active: activeWorkspaceTab === 'records' }" @click="activeWorkspaceTab = 'records'">
+          清理记录
+        </button>
+        <button type="button" class="ws-tab" :class="{ active: activeWorkspaceTab === 'rules' }" @click="activeWorkspaceTab = 'rules'">
+          规则设置
+        </button>
+      </nav>
+
+      <VersionCleanupWorkspace
+        v-if="activeWorkspaceTab === 'cleanup'"
+        :admin-key="cleanupAdminKey"
+        :initial-filter="cleanupInitialFilter"
+      />
+      <VersionCleanupRecords
+        v-else-if="activeWorkspaceTab === 'records'"
+        :admin-key="cleanupAdminKey"
+      />
+      <VersionCleanupRules
+        v-else-if="activeWorkspaceTab === 'rules'"
+        :admin-key="cleanupAdminKey"
+      />
+
+      <template v-else>
       <section class="path-bar cinema-panel">
         <nav class="breadcrumbs" aria-label="目录路径">
           <button
@@ -796,6 +857,9 @@ onBeforeUnmount(clearRefreshPoll)
               <button v-if="item.isDirectory && item.media?.tmdb_id" type="button" class="small-btn audit-btn" @click.stop="openCompleteness(item)">
                 <Search :size="13" /><span>集数核对</span>
               </button>
+              <button v-if="item.isDirectory && (item.media?.tmdb_id || item.season_number)" type="button" class="small-btn" @click.stop="openVersionAnalysis(item)">
+                <Layers :size="13" /><span>分析版本</span>
+              </button>
               <button type="button" class="small-btn move-btn" :disabled="Boolean(item.targetExists) || moving" @click.stop="movePaths([item.fullPathName])">
                 <MoveRight :size="13" /><span>{{ item.targetExists ? '已在库内' : '移动到 Emby' }}</span>
               </button>
@@ -808,6 +872,7 @@ onBeforeUnmount(clearRefreshPoll)
         <Sparkles :size="13" />
         <span>网盘库只负责浏览与确认；移动后会保持源目录相对结构</span>
       </footer>
+      </template>
     </div>
 
     <div v-if="completenessVisible" class="completeness-overlay" @click.self="closeCompleteness">
@@ -2333,5 +2398,66 @@ select:focus {
   .card-actions {
     flex-wrap: wrap;
   }
+}
+
+.workspace-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+}
+
+.ws-tab {
+  padding: 7px 14px;
+  border-radius: var(--radius-xs);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.ws-tab:hover {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.ws-tab.active {
+  background: var(--bg-active);
+  border-color: var(--border-default);
+  box-shadow: var(--specular-top);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.vc-key-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background: var(--bg-elevated);
+  color: var(--text-tertiary);
+}
+
+.vc-key-input {
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12.5px;
+  width: 190px;
+}
+
+.vc-key-input::placeholder {
+  color: var(--text-tertiary);
 }
 </style>

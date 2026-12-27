@@ -160,6 +160,7 @@ class _HostWatcher:
             return {
                 "host": _public_host_label(self.host_key),
                 "state": self._state,
+                "configured_rules": [spec["rule_id"] for spec in self.specs],
                 "active_rules": list(self._active_rules),
                 "failed_rules": list(self._failed_rules.values()),
                 "last_error": self._last_error,

@@ -319,6 +319,7 @@ class RssCd2UploadLog(Base):
     id = Column(Integer, primary_key=True)
     created_at = Column(DateTime, nullable=False, default=datetime.now)
     origin = Column(String(16), nullable=False)
+    rule_id = Column(String(64))
     phase = Column(String(16), nullable=False)
     status = Column(String(16), nullable=False, index=True)
     rss_item_id = Column(Integer)
@@ -450,4 +451,217 @@ class NetdiskLibrarySnapshot(Base):
     last_error = Column(Text, nullable=True)
     content_hash = Column(String(64), nullable=True)
     created_at = Column(DateTime, default=datetime.now, nullable=False)
+    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now, nullable=False)
+
+
+# 独立表，升级仅由 create_all 创建。时间按北京时间存储。
+class AutomationState(Base):
+    __tablename__ = "automation_state"
+    key = Column(String(64), primary_key=True)
+    data = Column(JSON, nullable=False)
+
+
+class TelegramDelivery(Base):
+    __tablename__ = "telegram_deliveries"
+    id = Column(Integer, primary_key=True)
+    generation = Column(String(32), nullable=False)
+    business_key = Column(String(64), unique=True, nullable=False)
+    event = Column(String(32), index=True)
+    rule = Column(String(64))
+    message = Column(Text)
+    status = Column(String(16), index=True)
+    attempts = Column(Integer, default=0)
+    error = Column(String(128))
+    created = Column(DateTime, index=True)
+    due = Column(DateTime, index=True)
+
+
+class VarietyBinding(Base):
+    __tablename__ = "variety_bindings"
+    key = Column(String(64), primary_key=True)
+    data = Column(JSON, nullable=False)
+
+
+class VarietyJob(Base):
+    __tablename__ = "variety_jobs"
+    id = Column(Integer, primary_key=True)
+    identity = Column(String(64), unique=True, nullable=False)
+    server = Column(String(128), nullable=False)
+    item = Column(String(128), nullable=False)
+    kind = Column(String(16), nullable=False)
+    batch = Column(String(64), index=True)
+    trigger = Column(String(32))
+    season_key = Column(String(64), index=True)
+    show = Column(String(512))
+    season = Column(Integer)
+    number = Column(Integer)
+    status = Column(String(24), index=True)
+    reason = Column(String(255))
+    attempts = Column(Integer, default=0)
+    created = Column(DateTime, index=True)
+    due = Column(DateTime, index=True)
+    data = Column(JSON, nullable=False)
+
+
+class OrganizeJob(Base):
+    __tablename__ = "organize_jobs"
+    id = Column(Integer, primary_key=True)
+    tmdb_id = Column(Integer, index=True, nullable=False)
+    active = Column(Integer, unique=True)  # 同剧集只允许一个未结束方案
+    category = Column(String(16), nullable=False)
+    year = Column(String(4), nullable=False)
+    title = Column(String(255), nullable=False)
+    status = Column(String(24), index=True, nullable=False)
+    signature = Column(String(64), nullable=False)
+    data = Column(JSON, nullable=False)
+    journal = Column(JSON, nullable=False)
+    attempts = Column(Integer, default=0)
+    note = Column(String(255), default="")
+    created = Column(DateTime, nullable=False)
+    updated = Column(DateTime, nullable=False)
+    due = Column(DateTime, index=True)
+
+
+# =============================================================================
+# 网盘媒体库版本清理与补全管理（独立持久化模型，兼容 SQLite 与 MySQL）
+# =============================================================================
+
+class VersionCleanupRule(Base):
+    """版本保留规则、排序维度、保护项与综艺基准覆盖。"""
+    __tablename__ = "version_cleanup_rules"
+    __table_args__ = (
+        UniqueConstraint("scope_type", "scope_key", name="uq_vc_rule_scope"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    scope_type = Column(String(16), nullable=False, index=True)  # global|category|show|season|variety_baseline
+    scope_key = Column(String(255), nullable=False, index=True)
+    config = Column(JSON, nullable=False)
+    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now, nullable=False)
+
+
+class VersionCleanupScan(Base):
+    """网盘库版本清理扫描任务及进度记录。"""
+    __tablename__ = "version_cleanup_scans"
+
+    id = Column(String(64), primary_key=True)
+    library_id = Column(String(64), nullable=False, index=True)
+    account_key = Column(String(128), nullable=False, default="")
+    root_path = Column(String(1024), nullable=False)
+    root_role = Column(String(32), nullable=False, default="media_library")
+    status = Column(String(24), nullable=False, default="queued", index=True)
+    filters = Column(JSON, nullable=False)
+    progress = Column(JSON, nullable=False)
+    summary = Column(JSON, nullable=False)
+    error = Column(Text, nullable=True)
+    started_at = Column(DateTime, nullable=True)
+    finished_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.now, nullable=False, index=True)
+    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now, nullable=False)
+
+
+class VersionCleanupSeasonSnapshot(Base):
+    """单季扫描与文件级版本分析快照。"""
+    __tablename__ = "version_cleanup_season_snapshots"
+    __table_args__ = (
+        Index("ix_vc_snapshot_scan_season", "scan_id", "season_key"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    scan_id = Column(String(64), nullable=False, index=True)
+    season_key = Column(String(255), nullable=False, index=True)
+    library_id = Column(String(64), nullable=False, index=True)
+    category = Column(String(32), nullable=False, default="")
+    year = Column(String(16), nullable=False, default="")
+    tmdb_id = Column(Integer, nullable=True, index=True)
+    show_title = Column(String(512), nullable=False, default="")
+    season_number = Column(Integer, nullable=True)
+    season_status = Column(String(32), nullable=False, default="manual_review", index=True)
+    is_variety = Column(Boolean, nullable=False, default=False)
+    baseline = Column(JSON, nullable=False)
+    versions = Column(JSON, nullable=False)
+    files = Column(JSON, nullable=False)
+    issues = Column(JSON, nullable=False)
+    stats = Column(JSON, nullable=False)
+    fingerprint = Column(String(64), nullable=False, default="")
+    created_at = Column(DateTime, default=datetime.now, nullable=False)
+
+
+class VersionCleanupPlan(Base):
+    """服务端持久化清理方案、修订号与审批状态。"""
+    __tablename__ = "version_cleanup_plans"
+
+    id = Column(String(64), primary_key=True)
+    revision = Column(Integer, nullable=False, default=1)
+    scan_id = Column(String(64), nullable=False, index=True)
+    library_id = Column(String(64), nullable=False, index=True)
+    account_key = Column(String(128), nullable=False, default="")
+    root_path = Column(String(1024), nullable=False)
+    status = Column(String(24), nullable=False, default="draft", index=True)
+    execution_mode = Column(String(24), nullable=False, default="direct_delete")
+    rules_snapshot = Column(JSON, nullable=False)
+    seasons = Column(JSON, nullable=False)
+    summary = Column(JSON, nullable=False)
+    confirmation = Column(JSON, nullable=False)
+    fingerprint = Column(String(64), nullable=False, default="")
+    created_at = Column(DateTime, default=datetime.now, nullable=False, index=True)
+    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now, nullable=False)
+
+
+class VersionCleanupExecutionLog(Base):
+    """逐文件清理、回收、回滚与清种操作意图和回读日志。"""
+    __tablename__ = "version_cleanup_execution_logs"
+    __table_args__ = (
+        Index("ix_vc_exec_plan_batch", "plan_id", "batch_id"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    plan_id = Column(String(64), nullable=False, index=True)
+    plan_revision = Column(Integer, nullable=False, default=1)
+    batch_id = Column(String(64), nullable=False, index=True)
+    season_key = Column(String(255), nullable=False, index=True)
+    action_type = Column(String(32), nullable=False, index=True)
+    file_id = Column(String(128), nullable=False, default="")
+    source_path = Column(String(1024), nullable=False, default="")
+    target_path = Column(String(1024), nullable=False, default="")
+    file_identity = Column(JSON, nullable=False)
+    version_key = Column(String(128), nullable=False, default="")
+    is_complete_version = Column(Boolean, nullable=False, default=False)
+    status = Column(String(24), nullable=False, default="intended", index=True)
+    reason = Column(Text, nullable=True)
+    details = Column(JSON, nullable=False)
+    created_at = Column(DateTime, default=datetime.now, nullable=False, index=True)
+    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now, nullable=False)
+
+
+class VersionCleanupCompletionTask(Base):
+    """全残缺时的补全下载、合集重下、入库与 Emby 核验跟踪任务。"""
+    __tablename__ = "version_cleanup_completion_tasks"
+
+    id = Column(String(64), primary_key=True)
+    plan_id = Column(String(64), nullable=False, index=True)
+    plan_revision = Column(Integer, nullable=False, default=1)
+    season_key = Column(String(255), nullable=False, index=True)
+    library_id = Column(String(64), nullable=False, index=True)
+    account_key = Column(String(128), nullable=False, default="")
+    root_path = Column(String(1024), nullable=False)
+    tmdb_id = Column(Integer, nullable=True, index=True)
+    show_title = Column(String(512), nullable=False, default="")
+    season_number = Column(Integer, nullable=False, default=1)
+    category = Column(String(32), nullable=False, default="")
+    mode = Column(String(24), nullable=False)  # patch_same_version|redownload_complete|wait_resource|mp_subscribe
+    target_version_key = Column(String(128), nullable=False, default="")
+    target_episodes = Column(JSON, nullable=False)
+    selected_resources = Column(JSON, nullable=False)  # 严禁保存含凭据或令牌的链接
+    qb_instance_id = Column(String(64), nullable=False, default="")
+    qb_hash = Column(String(64), nullable=False, default="", index=True)
+    rss_item_id = Column(Integer, nullable=True, index=True)
+    save_path = Column(String(1024), nullable=False, default="")
+    expected_new_files = Column(JSON, nullable=False)
+    preauth_cleanup = Column(JSON, nullable=False)
+    status = Column(String(32), nullable=False, default="pending_confirm", index=True)
+    stage_checks = Column(JSON, nullable=False)
+    timeline = Column(JSON, nullable=False)
+    last_error = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.now, nullable=False, index=True)
     updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now, nullable=False)

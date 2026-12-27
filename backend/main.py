@@ -50,6 +50,9 @@ logging.getLogger("main").info("=" * 60)
 # 导入路由
 from routers import moviepilot, system, emby, history, qb, file_editor, cd2_router, organize_router, task_flow_router, task_dashboard_router, scheduler_router, douban, sync_status, sync_actions, actor_router, job_config_router, overview_router, webdav_image, danmu_router, rss, netdisk_library
 
+from routers import automation, version_cleanup
+from services import telegram_notify, variety_worker
+
 # 初始化数据库表
 from database import _run_migrations
 Base.metadata.create_all(bind=engine)
@@ -71,6 +74,11 @@ async def lifespan(app: FastAPI):
     # startup
     load_all_tasks()
     start_rss_cd2_source_processor()
+    for worker in (telegram_notify, variety_worker):
+        scheduler.add_job(worker.tick, "interval", seconds=5, id=worker.__name__,
+                          max_instances=1, coalesce=True, replace_existing=True)
+    scheduler.add_job(version_cleanup.tick, "interval", seconds=30, id="version_cleanup_tracker",
+                      max_instances=1, coalesce=True, replace_existing=True)
     scheduler.start()
     logging.getLogger("main").info("[Scheduler] APScheduler 已启动")
 
@@ -101,6 +109,7 @@ app.add_middleware(
 )
 
 # 注册路由
+app.include_router(automation.router, prefix="/api", tags=["Automation"])
 app.include_router(moviepilot.router, prefix="/api", tags=["MoviePilot"])
 app.include_router(system.router, prefix="/api", tags=["System"])
 app.include_router(emby.router, prefix="/api", tags=["Emby"]) 
@@ -122,6 +131,7 @@ app.include_router(webdav_image.router, prefix="/api", tags=["WebDAVImage"])
 app.include_router(danmu_router.router, prefix="/api", tags=["Danmu"])
 app.include_router(rss.router, prefix="/api", tags=["RSS"])
 app.include_router(netdisk_library.router, prefix="/api", tags=["NetdiskLibrary"])
+app.include_router(version_cleanup.router, prefix="/api", tags=["VersionCleanup"])
 
 # ★ 演员本地头像静态资源 — Kodi/Emby 标准 people/ 目录
 #    使用项目根目录绝对路径，避免工作目录变化导致的 404

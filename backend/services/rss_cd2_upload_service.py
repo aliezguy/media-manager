@@ -273,7 +273,11 @@ def _process_file(entry: dict, settings: UploadSettings, client: CD2Client, save
     )
     if not cloud_path:
         if settings.scan_source and settings.scan_root is not None:
-            moved = _file_operation(settings, "move_to_retry", source, identity=identity, retry_root=str(settings.scan_root))
+            try:
+                moved = _file_operation(settings, "move_to_retry", source, identity=identity, retry_root=str(settings.scan_root))
+            except (OSError, ValueError, RuntimeError) as exc:
+                exc.add_note("move_to_retry")
+                raise
             entry.update(status="moved_to_retry", retry_path=moved["path"])
             return
         entry["status"] = "retained"
@@ -297,7 +301,7 @@ def upload_error_detail(exc: Exception) -> str:
 
 
 def record_upload_log(
-    db: Session, *, origin: str, phase: str, status: str, detail: str,
+    db: Session, *, origin: str, phase: str, status: str, detail: str, rule_id: str = "",
     rss_item_id: int | None = None, source_path: str | None = None, target_path: str | None = None,
 ) -> RssCd2UploadLog:
     try:
@@ -305,7 +309,7 @@ def record_upload_log(
     except ValueError:
         clean_detail = None
     record = RssCd2UploadLog(
-        origin=origin, phase=phase, status=status, rss_item_id=rss_item_id, source_path=source_path,
+        rule_id=rule_id or None, origin=origin, phase=phase, status=status, rss_item_id=rss_item_id, source_path=source_path,
         target_path=target_path, detail=clean_detail or "外部服务未返回可记录的错误详情",
     )
     db.add(record)
@@ -323,6 +327,8 @@ def _attempt_upload(
     except (OSError, ValueError, RuntimeError, grpc.RpcError) as exc:
         detail = upload_error_detail(exc)
         status = "retry" if _retry_later(exc, detail) else "failed"
+        if "move_to_retry" in getattr(exc, "__notes__", ()):
+            detail = f"移入重试目录失败，需核实本地状态：{detail}"
         phase = "delete" if entry["status"] in {"verified", "uploaded"} else "upload"
     else:
         if entry["status"] == "moved_to_retry":
@@ -338,7 +344,7 @@ def _attempt_upload(
 
     path = entry["path"]
     record = record_upload_log(
-        db, origin=origin, phase=phase, status=status, detail=detail, rss_item_id=rss_item_id,
+        db, origin=origin, rule_id=settings.rule_id, phase=phase, status=status, detail=detail, rss_item_id=rss_item_id,
         source_path=path, target_path=entry.get("cloud_path") or str(PurePosixPath(settings.target_dir) / Path(path).name),
     )
     if status == "failed":
@@ -429,7 +435,7 @@ def run_scheduled_scan(
         files = _file_operation(scan_settings, "list", folder, exclude_roots=sorted(excluded),
                                 suffixes=sorted(VIDEO_SUFFIXES))["files"]
     except (OSError, ValueError, RuntimeError) as exc:
-        record_upload_log(db, origin=origin, phase="scan", status="failed", detail=upload_error_detail(exc),
+        record_upload_log(db, origin=origin, rule_id=settings.rule_id, phase="scan", status="failed", detail=upload_error_detail(exc),
                           source_path=str(folder), target_path=settings.target_dir)
         db.commit()
         return True

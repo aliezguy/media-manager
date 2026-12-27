@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from database import get_db
 from services.organize_service import analyze_torrent
+from services.organize_preview import PREVIEW_CATEGORIES
 from services.task_flow_service import auto_process_show
 
 logger = logging.getLogger(__name__)
@@ -181,9 +182,19 @@ async def batch_start(req: BatchStartRequest, db: Session = Depends(get_db)):
     }
 
 
+@router.post("/organize/preview")
+def preview_organize(req: AutoProcessRequest):
+    """只允许进入国产剧和综艺的模拟分支。"""
+    if req.category not in PREVIEW_CATEGORIES or not req.torrent_name.strip():
+        raise HTTPException(status_code=400, detail="预览需要国产剧或综艺分类及剧集名称")
+    return auto_process_show(req.torrent_name.strip(), tmdb_id=req.tmdb_id, category=req.category)
+
+
 @router.post("/organize/auto_process")
 async def auto_process(req: AutoProcessRequest, db: Session = Depends(get_db)):
     """Run automated completion-validation + smart-comparison for a single show.
+
+    国产剧和综艺返回 stage=preview，仅生成方案。其他分类沿用原流程。
 
     This is the Stage 1 pre-filter. It validates that ALL seasons are truly
     complete in the organized directory before deciding what to delete/keep.
@@ -194,7 +205,7 @@ async def auto_process(req: AutoProcessRequest, db: Session = Depends(get_db)):
           "torrent_name": "翘楚(2026) {tmdb=289271}",
           "tmdb_id": 289271,
           "qb_config_id": "",
-          "category": "国产剧"
+          "category": "欧美剧"
         }
 
     **Response**::
@@ -208,7 +219,7 @@ async def auto_process(req: AutoProcessRequest, db: Session = Depends(get_db)):
           "details": {
             "title": "翘楚",
             "year": "2026",
-            "category": "国产剧",
+            "category": "欧美剧",
             "total_seasons": 1,
             "total_episodes": 24,
             "season_validation": [...],

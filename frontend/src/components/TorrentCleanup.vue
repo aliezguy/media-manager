@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import axios from 'axios'
+import OrganizePreview from './OrganizePreview.vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search, Delete, CircleCheck, Loading, Monitor, Close, Filter, Setting, Right } from '@element-plus/icons-vue'
 
@@ -1360,7 +1361,10 @@ const handleMoveEntireShowToLeft = async () => {
 }
 
 // 从 CD2 已完结面板直接触发自动化洗版
+const isPreviewCategory = computed(() => ['国产剧', '综艺'].includes(cd2Category.value))
 const handleAutoProcessFromCD2 = async () => {
+  const category = cd2Category.value
+  const preview = isPreviewCategory.value
   const { showName, depth } = parseOrganizedPath()
 
   if (depth < 2) {
@@ -1383,37 +1387,41 @@ const handleAutoProcessFromCD2 = async () => {
   const torrentName = matchedTorrent?.name || `${dirShow} {tmdb=${tmdbId || ''}}`
   const qbConfigId = rightInstanceId.value || ''
 
-  try {
-    await ElMessageBox.confirm(
-      `将对【${dirShow}】执行全自动洗版流程：\n\n` +
-      '1. 校验「已完结」目录中所有 Season 是否真正完结\n' +
-      '2. 对比「媒体库」版本，智能决策保留/删除\n' +
-      '3. 严格四重校验（名称/数量/总大小/单文件）后清理重复\n\n' +
-      (matchedTorrent ? `匹配种子: ${matchedTorrent.name.substring(0, 60)}` : '未在右列找到匹配种子') +
-      '\n\n确认开始？',
-      '全自动洗版确认',
-      { type: 'info', confirmButtonText: '开始执行', cancelButtonText: '取消' }
-    )
-  } catch {
-    return
+  if (!preview) {
+    try {
+      await ElMessageBox.confirm(
+        `将对【${dirShow}】执行全自动洗版流程：\n\n` +
+        '1. 校验「已完结」目录中所有 Season 是否真正完结\n' +
+        '2. 对比「媒体库」版本，智能决策保留/删除\n' +
+        '3. 严格四重校验（名称/数量/总大小/单文件）后清理重复\n\n' +
+        (matchedTorrent ? `匹配种子: ${matchedTorrent.name.substring(0, 60)}` : '未在右列找到匹配种子') +
+        '\n\n确认开始？',
+        '全自动洗版确认',
+        { type: 'info', confirmButtonText: '开始执行', cancelButtonText: '取消' }
+      )
+    } catch {
+      return
+    }
   }
 
   autoProcessing.value = true
   autoProcessResult.value = null
 
   try {
-    const res = await axios.post('/api/organize/auto_process', {
-      torrent_name: torrentName,
+    const res = await axios.post(preview ? '/api/organize/preview' : '/api/organize/auto_process', {
+      torrent_name: preview ? dirShow : torrentName,
       tmdb_id: tmdbId,
       qb_config_id: qbConfigId,
-      category: selectedCategory.value || '',
+      category,
     })
     autoProcessResult.value = res.data
 
     if (res.data?.success) {
       const stage = res.data.stage
       const title = res.data.details?.title || dirShow
-      if (stage === 'waiting_for_delete_webhook') {
+      if (stage === 'preview') {
+        previewDialog.value?.show(dirShow, res.data.details.plan)
+      } else if (stage === 'waiting_for_delete_webhook') {
         ElMessage.info(`「${title}」已进入 Emby 确认阶段 — 等待自动移动 (task #${res.data.task_id})`)
       } else if (stage === 'completed') {
         ElMessage.success(`「${title}」${res.data.message}`)
@@ -1767,6 +1775,7 @@ onMounted(async () => {
 onUnmounted(() => {
   window.removeEventListener('resize', onWindowResize)
 })
+const previewDialog = ref<InstanceType<typeof OrganizePreview>>()
 </script>
 
 <template>
@@ -2489,11 +2498,11 @@ onUnmounted(() => {
               class="cd2-auto-process-btn"
               :disabled="autoProcessing || cd2Moving"
               @click="handleAutoProcessFromCD2"
-              title="对该剧集执行全自动洗版（完结校验 + 智能对比 + 去重）"
+              :title="isPreviewCategory ? '仅生成方案，不更改文件或种子' : '执行全自动洗版'"
             >
               <el-icon v-if="autoProcessing" :size="13" class="is-loading"><Loading /></el-icon>
               <el-icon v-else :size="13"><CircleCheck /></el-icon>
-              执行自动化洗版
+              {{ isPreviewCategory ? '预览整理方案' : '执行自动化洗版' }}
             </button>
             <button
               v-if="cd2OrganizedDepth >= 2"
@@ -2648,6 +2657,7 @@ onUnmounted(() => {
       </div>
     </div>
   </el-dialog>
+  <OrganizePreview ref="previewDialog" />
 </template>
 
 <style scoped>

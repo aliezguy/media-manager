@@ -354,6 +354,8 @@ async def emby_webhook(request: Request, background_tasks: BackgroundTasks):
         # 监听 item.created (新剧集) 和 library.new (新入库媒体)
         # 自动触发前置审计 + 演员中文化，实现零延迟汉化
         if event in ("item.created", "library.new"):
+            from services.variety_worker import webhook
+            background_tasks.add_task(webhook, payload)
             background_tasks.add_task(_handle_library_new_for_sinicize, payload)
 
         return {"status": "received"}

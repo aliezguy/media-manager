@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import OrganizeCenter from "./OrganizeCenter.vue"
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import type { Component } from 'vue'
 import axios from 'axios'
@@ -469,6 +470,7 @@ const handleSizeChange = (size: number) => {
     </header>
 
     <div class="dashboard-body">
+      <OrganizeCenter />
       <!-- ==================== 顶部 KPI 指标卡 ==================== -->
       <section class="stats-grid" aria-label="任务统计">
         <div

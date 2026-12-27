@@ -26,6 +26,7 @@ from database import SessionLocal
 from models import ScheduledTask, ScanRunLog
 from services.cd2_service import get_client as get_cd2_client
 from services.task_flow_service import auto_process_show
+from services.organize_preview import PREVIEW_CATEGORIES
 
 logger = logging.getLogger(__name__)
 
@@ -286,11 +287,14 @@ def execute_scan(task_id: int, trigger_type: str = "MANUAL") -> None:
             }
 
             try:
+                # 分类目录优先，防止 TMDB 误分类让预览进入旧洗版流程。
+                category = next((part for part in reversed(cand["full_path"].split("/")[:-1])
+                                 if part in PREVIEW_CATEGORIES), "")
                 r = auto_process_show(
                     torrent_name=dir_name,
                     tmdb_id=None,
                     qb_config_id="",
-                    category="",
+                    category=category,
                     db=db,
                 )
                 item_result["success"] = r.get("success", False)
@@ -298,6 +302,9 @@ def execute_scan(task_id: int, trigger_type: str = "MANUAL") -> None:
                 item_result["message"] = r.get("message", "")
                 item_result["task_id"] = r.get("task_id")
                 item_result["tmdb_id"] = r.get("tmdb_id")
+
+                if r.get("stage") == "preview":
+                    item_result["plan"] = r["details"]["plan"]
 
                 if r.get("success"):
                     processed_count += 1
@@ -675,7 +682,7 @@ def _run_rss_cd2_uploads(db: Session, *, rule_id: str | None = None) -> None:
             except (OSError, ValueError, RuntimeError, grpc.RpcError) as exc:
                 db.rollback()
                 source_root = settings.scan_root if origin == "scan" else settings.source_root
-                record_upload_log(db, origin=origin, phase="job", status="failed", detail=upload_error_detail(exc),
+                record_upload_log(db, origin=origin, rule_id=settings.rule_id, phase="job", status="failed", detail=upload_error_detail(exc),
                                   source_path=str(source_root) if source_root else None, target_path=settings.target_dir)
                 db.commit()
 
@@ -745,6 +752,10 @@ def load_all_tasks() -> None:
         logger.error("[Scheduler] 加载任务失败: %s", e)
     finally:
         db.close()
+
+    from services.organize_jobs import tick as organize_tick
+    scheduler.add_job(organize_tick, trigger="interval", seconds=60, id="organize_jobs",
+                      max_instances=1, coalesce=True, replace_existing=True)
 
     # ---- 注册 Case C 超时兜底检查任务（每 60 秒执行一次）----
     try:

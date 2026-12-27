@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
+import AutomationPanel from './AutomationPanel.vue'
 import axios from 'axios'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -9,7 +10,8 @@ import {
 
 const API_URL = ''
 
-const activeTab = ref<'library' | 'import'>('library')
+const activeTab = ref('library')
+const automationTabs = {auto: '自动追更', group: '匹配管理', episode: '下载记录'}
 
 // ============================================================================
 // 类型
@@ -520,7 +522,7 @@ onUnmounted(() => {
         <span v-if="baseUrl" class="warn-url cinema-mono">{{ baseUrl }}</span>
       </div>
 
-      <!-- ==================== 双 Tab ==================== -->
+
       <div class="tabs-bar">
         <div class="tabs-wrap" role="tablist">
           <button
@@ -547,6 +549,9 @@ onUnmounted(() => {
             <span>搜索导入</span>
             <span v-if="activeTaskCount > 0" class="tab-count tab-count--accent cinema-nums">{{ activeTaskCount }}</span>
           </button>
+          <button v-for="(label, key) in automationTabs" :key="key" class="tab-btn"
+            role="tab" :aria-selected="activeTab === key" :class="{active: activeTab === key}"
+            @click="activeTab = key">{{ label }}</button>
         </div>
       </div>
 
@@ -616,6 +621,7 @@ onUnmounted(() => {
       <!-- ================================================================
            Tab2 搜索导入
       ================================================================= -->
+      <AutomationPanel v-else-if="activeTab !== 'import'" :view="activeTab" />
       <template v-else>
         <!-- 导入任务列表面板（显示所有任务，活动任务置顶，轮询刷新） -->
         <div class="cinema-panel task-panel">
@@ -1055,6 +1061,7 @@ onUnmounted(() => {
 }
 
 .tabs-wrap {
+  flex-wrap: wrap;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -1544,7 +1551,7 @@ onUnmounted(() => {
   }
 
   .tab-btn {
-    flex: 1;
+    flex: 1 0 auto;
     justify-content: center;
   }
 

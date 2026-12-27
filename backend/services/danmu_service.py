@@ -93,13 +93,13 @@ def _danmu_request(method: str, path: str, *, params: dict | None = None,
 
 
 def _danmu_json(method: str, path: str, *, params: dict | None = None,
-                json_body: dict | None = None, timeout: int = 15) -> dict | list:
+                json_body: dict | None = None, timeout: int = 15, **options) -> dict | list:
     """封装 _danmu_request：未配置 → DanmuConfigMissing；网络失败 → DanmuUpstreamError；
     上游非 2xx → DanmuUpstreamError(status, body)；成功 → resp.json()。"""
     if not is_configured():
         raise DanmuConfigMissing("未配置弹幕服务地址/密钥（基础配置 → 弹幕服务）")
 
-    resp = _danmu_request(method, path, params=params, json_body=json_body, timeout=timeout)
+    resp = _danmu_request(method, path, params=params, json_body=json_body, timeout=timeout, **options)
     if resp is None:
         raise DanmuUpstreamError("弹幕服务无响应")
 
@@ -142,7 +142,7 @@ def get_search_episodes(search_id: str, result_index: int) -> list:
 
 
 def import_edited(search_id: str, result_index: int, title: str | None,
-                  episodes: list[dict], **meta_ids) -> dict:
+                  episodes: list[dict], *, single_attempt=False, **meta_ids) -> dict:
     """POST /api/control/import/edited → {"status","message","taskId"}（202 后台任务）。
 
     episodes 项字段：provider / episodeId / title / episodeIndex / url（可选）。
@@ -156,7 +156,8 @@ def import_edited(search_id: str, result_index: int, title: str | None,
     if title:
         body["title"] = title
     body.update({k: v for k, v in meta_ids.items() if v is not None})
-    return _danmu_json("POST", "/api/control/import/edited", json_body=body)
+    options = {"max_retries": 0} if single_attempt else {}
+    return _danmu_json("POST", "/api/control/import/edited", json_body=body, **options)
 
 
 def get_library() -> list:
@@ -214,3 +215,17 @@ def list_tasks(status: str = "all") -> list:
     （等待/运行中/已完成/失败），原样透传，前端做展示映射。
     """
     return _danmu_json("GET", "/api/control/tasks", params={"status": status})
+
+
+def enabled_providers():
+    rows = _danmu_json("GET", "/api/control/scrapers")
+    return [r["providerName"] for r in sorted(rows, key=lambda r: r.get("displayOrder", 0))
+            if r.get("isEnabled")]
+
+
+def comments(episode_id):
+    return _danmu_json("GET", f"/api/control/danmaku/{int(episode_id)}")
+
+
+def refresh_episode(episode_id):
+    return _danmu_json("POST", f"/api/control/library/episode/{int(episode_id)}/refresh", max_retries=0)

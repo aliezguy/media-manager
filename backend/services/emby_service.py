@@ -368,3 +368,32 @@ def get_season_by_number(series_id: str, season_number: int) -> dict | None:
             series_id, season_number, e,
         )
         return None
+
+def variety_get(path, **params):
+    """Read automation metadata using headers so credentials stay out of URLs."""
+    headers = get_emby_headers()
+    host = _emby_host().rstrip("/")
+    if not host or not headers:
+        raise ValueError("Emby 未配置")
+    response = requests.get(f"{host}/emby/{path}", params=params, headers=headers,
+                            allow_redirects=False, timeout=12)
+    response.raise_for_status()
+    return response.json()
+
+
+def variety_item(item_id):
+    result = variety_get("Items", Ids=str(item_id), Recursive=True,
+                         Fields="ProviderIds,MediaSources,Path,OriginalTitle,DateCreated,SeriesName")
+    items = result["Items"]
+    if len(items) != 1 or str(items[0]["Id"]) != str(item_id):
+        raise ValueError("Emby 条目不存在或不唯一")
+    return items[0]
+
+
+def variety_page(parent, start, since=None):
+    params = dict(ParentId=parent, IncludeItemTypes="Episode", Recursive=True,
+                  StartIndex=start, Limit=50, Fields="DateCreated,MediaSources,ProviderIds,Path",
+                  SortBy="DateCreated,SortName", SortOrder="Ascending")
+    if since:
+        params["MinDateLastSaved"] = since
+    return variety_get("Items", **params)
