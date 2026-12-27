@@ -45,6 +45,7 @@ from services.version_cleanup.executor import (
 from services.version_cleanup.rules import DEFAULT_RULES, resolve_effective_rules
 from services.version_cleanup.scanner import (
     cancel_scan,
+    create_queued_scan,
     list_target_libraries,
     run_library_scan,
 )
@@ -59,6 +60,8 @@ class StrictPayload(BaseModel):
 
 class ScanRequest(StrictPayload):
     library_id: str = Field(..., min_length=1, max_length=64)
+    scope_kind: Literal["category", "years", "shows", "season"] | None = None
+    source: str = ""
     category: str = ""
     year: str = ""
     query: str = ""
@@ -107,6 +110,11 @@ class ConfirmPlanPayload(StrictPayload):
 
 class ExecutePlanPayload(StrictPayload):
     revision: int = Field(..., ge=1)
+    confirmation_id: str | None = None
+
+
+class SelectionSummaryPayload(StrictPayload):
+    selected_season_keys: list[str] = Field(default_factory=list)
 
 
 class CompletionDownloadPayload(StrictPayload):
@@ -142,9 +150,11 @@ def _background_scan_worker(scan_id: str, library_id: str, filters: dict[str, An
             filters=filters,
             force_refresh=force_refresh,
             scan_id=scan_id,
+            existing_scan=True,
         )
     except Exception as exc:
         logger.exception("后台版本扫描失败 | scan_id=%s", scan_id)
+        db.rollback()
         row = db.get(VersionCleanupScan, scan_id)
         if row:
             row.status = "failed"
@@ -207,6 +217,8 @@ def get_rules(
 @router.post("/scans")
 def start_scan(payload: ScanRequest, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
     filters = {
+        "scope_kind": payload.scope_kind,
+        "source": payload.source,
         "category": payload.category,
         "year": payload.year,
         "query": payload.query,
@@ -216,11 +228,27 @@ def start_scan(payload: ScanRequest, background_tasks: BackgroundTasks, db: Sess
     }
     try:
         if payload.async_mode:
-            from uuid import uuid4
-
-            sid = f"scan-{uuid4().hex[:12]}"
-            background_tasks.add_task(_background_scan_worker, sid, payload.library_id, filters, payload.force_refresh)
-            return {"scan_id": sid, "status": "queued"}
+            queued = create_queued_scan(
+                db,
+                library_id=payload.library_id,
+                filters=filters,
+                force_refresh=payload.force_refresh,
+            )
+            background_tasks.add_task(
+                _background_scan_worker,
+                queued["scan_id"],
+                payload.library_id,
+                queued["filters"],
+                payload.force_refresh,
+            )
+            return {
+                "scan_id": queued["scan_id"],
+                "status": "queued",
+                "library_id": queued["library_id"],
+                "account_key": queued["account_key"],
+                "root_path": queued["root_path"],
+                "scope": queued["scope"],
+            }
         return run_library_scan(
             db,
             library_id=payload.library_id,
@@ -255,6 +283,7 @@ def list_scans(limit: int = Query(20, ge=1, le=100), db: Session = Depends(get_d
             "root_role": r.root_role,
             "status": r.status,
             "filters": r.filters,
+            "scope": (r.filters or {}).get("scope") if isinstance(r.filters, dict) else None,
             "progress": r.progress,
             "summary": r.summary,
             "error": r.error,
@@ -284,6 +313,7 @@ def get_scan_detail(scan_id: str, db: Session = Depends(get_db)):
         "root_path": row.root_path,
         "root_role": row.root_role,
         "status": row.status,
+        "scope": (row.filters or {}).get("scope") if isinstance(row.filters, dict) else None,
         "progress": row.progress,
         "summary": row.summary,
         "error": row.error,
@@ -364,6 +394,7 @@ def get_plan(
         "library_id": plan.library_id,
         "account_key": plan.account_key,
         "root_path": plan.root_path,
+        "scope": (plan.rules_snapshot or {}).get("_scope") if isinstance(plan.rules_snapshot, dict) else None,
         "status": plan.status,
         "execution_mode": plan.execution_mode,
         "summary": plan.summary,
@@ -373,6 +404,28 @@ def get_plan(
         "page_size": page_size,
         "all_filtered_batch_keys": all_filtered_keys,
         "seasons": paged,
+    }
+
+
+@router.post("/plans/{plan_id}/selection-summary")
+def plan_selection_summary(plan_id: str, payload: SelectionSummaryPayload, db: Session = Depends(get_db)):
+    plan = db.get(VersionCleanupPlan, plan_id)
+    if not plan:
+        raise HTTPException(404, "清理方案不存在")
+    seasons_map = plan.seasons or {}
+    selected = [seasons_map[k] for k in payload.selected_season_keys if k in seasons_map]
+    show_set = {(s.get("category"), s.get("tmdb_id") or s.get("show_title")) for s in selected}
+    return {
+        "shows": len(show_set),
+        "seasons": len(selected),
+        "versions": sum(
+            len([v for v in (s.get("versions") or []) if v.get("recommendation") in {"delete_incomplete", "eliminate_complete"}])
+            for s in selected
+        ),
+        "files": sum(int((s.get("stats") or {}).get("selected_delete_file_count") or 0) for s in selected),
+        "bytes": sum(int((s.get("stats") or {}).get("selected_delete_bytes") or 0) for s in selected),
+        "incomplete_bytes": sum(int((s.get("stats") or {}).get("incomplete_delete_bytes") or 0) for s in selected),
+        "complete_bytes": sum(int((s.get("stats") or {}).get("complete_eliminate_bytes") or 0) for s in selected),
     }
 
 
@@ -538,7 +591,12 @@ def confirm_plan(plan_id: str, payload: ConfirmPlanPayload, db: Session = Depend
 @router.post("/plans/{plan_id}/execute", dependencies=[Depends(authorize)])
 def execute_plan(plan_id: str, payload: ExecutePlanPayload, db: Session = Depends(get_db)):
     try:
-        return execute_cleanup_plan(db, plan_id=plan_id, revision=payload.revision)
+        return execute_cleanup_plan(
+            db,
+            plan_id=plan_id,
+            revision=payload.revision,
+            confirmation_id=payload.confirmation_id,
+        )
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
 

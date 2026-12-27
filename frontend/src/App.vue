@@ -6,6 +6,10 @@ import { LayoutGrid, Menu, X } from 'lucide-vue-next'
 import Sidebar from './components/Sidebar.vue'
 import { menuGroups } from './config/menu'
 import type { MenuItem } from './config/menu'
+import type {
+  OrganizeNavigationContext,
+  OrganizeReturnState,
+} from './components/version-cleanup/types'
 
 const isCollapse = ref(false)
 const activeMenu = ref('dashboard')
@@ -38,12 +42,53 @@ const currentComponent = shallowRef<Component>(
   ?? menuItems.value[0]!.component // menuGroups 为静态非空配置，安全兜底
 )
 
-const handleSelect = (index: string) => {
+// 一次性跨页导航状态（仅存目录范围与返回态，严禁存管理员密钥或删除授权）
+const organizeContext = ref<OrganizeNavigationContext | null>(null)
+const cleanupReturnState = ref<OrganizeReturnState | null>(null)
+
+const navigateToMenu = (index: string) => {
   activeMenu.value = index
   const item = menuItems.value.find(i => i.index === index)
   if (item) currentComponent.value = item.component
   mobileDrawerOpen.value = false
 }
+
+const handleSelect = (index: string) => {
+  // 常规菜单点击进入时清除此前的一次性目录限制与返回上下文
+  organizeContext.value = null
+  cleanupReturnState.value = null
+  navigateToMenu(index)
+}
+
+const handleOpenMediaOrganize = (ctx: OrganizeNavigationContext) => {
+  organizeContext.value = ctx
+  cleanupReturnState.value = null
+  navigateToMenu('media-organize')
+}
+
+const handleReturnToCleanup = (state: OrganizeReturnState) => {
+  organizeContext.value = null
+  cleanupReturnState.value = state
+  navigateToMenu('cleanup')
+}
+
+const handleExitDirectoryScope = () => {
+  organizeContext.value = null
+}
+
+const handleReturnStateConsumed = () => {
+  cleanupReturnState.value = null
+}
+
+const currentPageProps = computed<Record<string, unknown>>(() => {
+  if (activeMenu.value === 'media-organize') {
+    return { directoryContext: organizeContext.value }
+  }
+  if (activeMenu.value === 'cleanup') {
+    return { returnState: cleanupReturnState.value }
+  }
+  return {}
+})
 
 const handleResize = () => {
   windowWidth.value = window.innerWidth
@@ -77,7 +122,15 @@ onUnmounted(() => {
       />
 
       <el-main class="app-main">
-        <component :is="currentComponent" :key="activeMenu" />
+        <component
+          :is="currentComponent"
+          :key="activeMenu"
+          v-bind="currentPageProps"
+          @open-media-organize="handleOpenMediaOrganize"
+          @return-to-cleanup="handleReturnToCleanup"
+          @exit-directory-scope="handleExitDirectoryScope"
+          @return-state-consumed="handleReturnStateConsumed"
+        />
       </el-main>
     </div>
 
@@ -99,7 +152,15 @@ onUnmounted(() => {
 
       <!-- 主内容区 -->
       <main class="mobile-content">
-        <component :is="currentComponent" :key="activeMenu" />
+        <component
+          :is="currentComponent"
+          :key="activeMenu"
+          v-bind="currentPageProps"
+          @open-media-organize="handleOpenMediaOrganize"
+          @return-to-cleanup="handleReturnToCleanup"
+          @exit-directory-scope="handleExitDirectoryScope"
+          @return-state-consumed="handleReturnStateConsumed"
+        />
       </main>
 
       <!-- 底部 4 主入口 + 更多 -->

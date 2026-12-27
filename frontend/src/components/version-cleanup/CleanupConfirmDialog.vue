@@ -64,6 +64,10 @@ const canExecute = computed(() => {
 
 async function submitExecution() {
   if (!props.preview) return
+  if (!activeFiles.value.length) {
+    ElMessage.warning('未选中任何待清理文件，已阻止提交')
+    return
+  }
   if (!props.adminKey) {
     ElMessage.warning('执行清理前请先输入自动化管理密钥')
     return
@@ -75,7 +79,7 @@ async function submitExecution() {
       .filter(s => s.delete_files.some(f => !excludedFileIds.value.has(f.file_id)))
       .map(s => s.season_key)
 
-    await vcRequest(`/plans/${props.preview.plan_id}/confirm`, {
+    const confRes = await vcRequest<{ confirmation_id?: string }>(`/plans/${props.preview.plan_id}/confirm`, {
       method: 'POST',
       adminKey: props.adminKey,
       data: {
@@ -92,17 +96,31 @@ async function submitExecution() {
         confirmed_qb_hashes: cleanupQb.value ? selectedQbHashes.value : [],
       },
     })
+    const execPayload: Record<string, unknown> = { revision: props.preview.revision }
+    if (confRes?.confirmation_id) {
+      execPayload.confirmation_id = confRes.confirmation_id
+    }
     const res = await vcRequest(`/plans/${props.preview.plan_id}/execute`, {
       method: 'POST',
       adminKey: props.adminKey,
-      data: { revision: props.preview.revision },
+      data: execPayload,
     })
+
+    // P1-2: 严格区分 5 种执行结果，禁止将部分失败或未知状态当成成功提示
     if (res.status === 'blocked') {
-      ElMessage.warning(res.reason || '执行前复核未通过，已阻止')
+      ElMessage.warning(res.reason || '执行前复核未通过，已阻止执行（0 写入）')
     } else if (res.status === 'preview_only') {
       ElMessage.info('仅生成预览，未对文件或外部任务执行任何写操作')
+    } else if (res.status === 'partial_failed') {
+      ElMessage.warning(
+        `部分季清理失败（失败 ${(res.failed_seasons || []).length} 季），请查看清理记录核实批次 ${res.batch_id || ''}`,
+      )
+    } else if (res.status === 'unknown') {
+      ElMessage.warning('存在写入结果未知项，请勿重试，请先前往清理记录执行对账')
+    } else if (res.status === 'already_executed') {
+      ElMessage.info(res.reason || '该方案已执行过，未重复操作')
     } else {
-      ElMessage.success(`执行完成：删除 ${res.deleted_count} 个，移入回收目录 ${res.moved_count} 个`)
+      ElMessage.success(`执行完成：删除 ${res.deleted_count || 0} 个，移入回收目录 ${res.moved_count || 0} 个`)
     }
     emit('executed', res)
     emit('update:visible', false)
@@ -118,7 +136,7 @@ async function submitExecution() {
   <el-dialog
     :model-value="visible"
     title="最终确认 · 版本清理执行"
-    width="780px"
+    width="min(780px, 95vw)"
     destroy-on-close
     @update:model-value="emit('update:visible', $event)"
   >
@@ -126,7 +144,10 @@ async function submitExecution() {
       <div class="meta-strip cinema-mono">
         <span>方案：{{ preview.plan_id }} (rev {{ preview.revision }})</span>
         <span>账号：{{ preview.account_key || '当前 CD2 账号' }}</span>
-        <span>目标库：{{ preview.root_path }}</span>
+        <span>目标库：{{ preview.library_id }} · {{ preview.root_path }}</span>
+        <span v-if="preview.scope?.selected_paths?.length">
+          锁定范围：{{ preview.scope.selected_paths.join(' ； ') }}
+        </span>
       </div>
 
       <div class="summary-cards">
@@ -162,7 +183,12 @@ async function submitExecution() {
           </div>
           <div class="file-list">
             <label v-for="f in s.delete_files" :key="f.file_id" class="file-check-row">
-              <input type="checkbox" :checked="!excludedFileIds.has(f.file_id)" @change="toggleFile(f.file_id)" />
+              <input
+                type="checkbox"
+                :checked="!excludedFileIds.has(f.file_id)"
+                :data-testid="`confirm-file-${f.file_id}`"
+                @change="toggleFile(f.file_id)"
+              />
               <span class="cinema-pill" :class="f.is_complete_version ? 'cinema-pill--warning' : 'cinema-pill--danger'">
                 {{ f.is_complete_version ? '淘汰完整版' : '删除残缺版' }}
               </span>
@@ -173,6 +199,11 @@ async function submitExecution() {
             </label>
           </div>
         </div>
+      </div>
+
+      <div v-if="!activeFiles.length" class="guard-box danger" data-testid="confirm-empty-guard">
+        <AlertTriangle :size="16" />
+        <span>已取消全部待清理文件，无法提交执行；请至少勾选 1 个文件或返回修改。</span>
       </div>
 
       <div v-if="hasCompleteActive && executionMode !== 'preview_only'" class="guard-box">
@@ -210,7 +241,13 @@ async function submitExecution() {
     <template #footer>
       <div class="dialog-footer">
         <button type="button" class="cinema-btn" @click="emit('update:visible', false)">返回修改</button>
-        <button type="button" class="cinema-btn cinema-btn--danger" :disabled="!canExecute" @click="submitExecution">
+        <button
+          type="button"
+          class="cinema-btn cinema-btn--danger"
+          data-testid="confirm-submit-btn"
+          :disabled="!canExecute"
+          @click="submitExecution"
+        >
           {{ executionMode === 'preview_only' ? '确认仅预览' : '确认执行清理' }}
         </button>
       </div>
@@ -220,7 +257,7 @@ async function submitExecution() {
 
 <style scoped>
 .confirm-body { display: flex; flex-direction: column; gap: 14px; }
-.meta-strip { display: flex; flex-wrap: wrap; gap: 8px 16px; padding: 8px 12px; border-radius: var(--radius-sm); background: var(--bg-subtle); border: 1px solid var(--border-subtle); font-size: 12px; color: var(--text-secondary); }
+.meta-strip { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 8px 12px; border-radius: var(--radius-sm); background: var(--bg-subtle); border: 1px solid var(--border-subtle); font-size: 12px; color: var(--text-secondary); word-break: break-all; }
 .summary-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .summary-cards .k { display: block; font-size: 11.5px; color: var(--text-tertiary); margin-bottom: 4px; }
 .summary-cards strong { font-size: 18px; color: var(--text-primary); }
@@ -237,7 +274,7 @@ async function submitExecution() {
 .file-check-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--text-secondary); cursor: pointer; }
 .fpath { flex: 1 1 240px; word-break: break-all; color: var(--text-primary); }
 .fsize { color: var(--text-tertiary); }
-.guard-box { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--accent-yellow-soft); border: 1px solid var(--accent-yellow-border); color: #FCD34D; }
+.guard-box { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--accent-yellow-soft); border: 1px solid var(--accent-yellow-border); color: #FCD34D; font-size: 12.5px; }
 .guard-box.danger { background: var(--accent-red-soft); border-color: var(--accent-red-border); color: #FCA5A5; }
 .guard-check { display: flex; align-items: flex-start; gap: 8px; font-size: 12.5px; cursor: pointer; }
 .qb-box { padding: 8px 12px; border-radius: var(--radius-sm); background: var(--bg-subtle); border: 1px solid var(--border-subtle); color: var(--text-secondary); }

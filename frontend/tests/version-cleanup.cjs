@@ -241,7 +241,20 @@ async function check(browser, width) {
       })
     }
     if (p === '/api/version-cleanup/scans' && m === 'GET') {
-      return route.fulfill({ json: { items: [{ scan_id: 'scan-fixture-1', plan_id: 'plan-fixture-1', plan_revision: revision }] } })
+      return route.fulfill({
+        json: {
+          items: [{
+            scan_id: 'scan-fixture-1',
+            library_id: 'netdisk_emby_root',
+            account_key: 'cd2:mock-account',
+            root_path: '/115/emby',
+            status: 'completed',
+            scope: { mode: 'unscoped', library_id: 'netdisk_emby_root', root_path: '/115/emby', scope_kind: null, selected_paths: [], season_number: null },
+            plan_id: 'plan-fixture-1',
+            plan_revision: revision,
+          }],
+        },
+      })
     }
     if (p === '/api/version-cleanup/scans' && m === 'POST') {
       return route.fulfill({ json: makePlanFixture(revision) })
@@ -324,7 +337,7 @@ async function check(browser, width) {
   await page.keyboard.press('Escape')
 
   // Open final confirmation preview
-  await page.getByRole('button', { name: '批量最终预览与确认' }).click()
+  await page.getByTestId('vc-open-final-preview').click()
   await page.getByText('最终确认 · 版本清理执行').waitFor()
 
   // Execute button MUST stay disabled until independent complete-version elimination checkbox is checked!

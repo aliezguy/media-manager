@@ -2,21 +2,26 @@
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { CheckCircle2, PauseCircle, RefreshCw, RotateCcw, ShieldOff, XCircle } from 'lucide-vue-next'
-import { formatBytes, vcRequest, type CompletionTaskItem, type ExecutionLogItem } from './types'
+import { formatBytes, vcRequest, type CompletionTaskItem, type ExecutionLogItem, type ScanRecordItem } from './types'
 
 const props = withDefaults(defineProps<{
   adminKey: string
-  defaultTab?: 'tasks' | 'logs'
+  defaultTab?: 'tasks' | 'logs' | 'scans'
   compact?: boolean
 }>(), {
   defaultTab: 'tasks',
   compact: false,
 })
 
-const subTab = ref<'tasks' | 'logs'>(props.defaultTab)
+const emit = defineEmits<{
+  (e: 'mutated'): void
+}>()
+
+const subTab = ref<'tasks' | 'logs' | 'scans'>(props.defaultTab)
 const loading = ref(false)
 const tasks = ref<CompletionTaskItem[]>([])
 const logs = ref<ExecutionLogItem[]>([])
+const scans = ref<ScanRecordItem[]>([])
 
 const statusLabels: Record<string, string> = {
   pending_confirm: '待确认',
@@ -62,12 +67,14 @@ const groupedBatches = computed(() => {
 async function loadAll() {
   loading.value = true
   try {
-    const [tRes, lRes] = await Promise.all([
+    const [tRes, lRes, sRes] = await Promise.all([
       vcRequest<{ items: CompletionTaskItem[] }>('/tasks'),
       vcRequest<{ items: ExecutionLogItem[] }>('/logs'),
+      vcRequest<{ items: ScanRecordItem[] }>('/scans', { params: { limit: 30 } }).catch(() => ({ items: [] })),
     ])
     tasks.value = tRes.items || []
     logs.value = lRes.items || []
+    scans.value = sRes.items || []
   } catch (e: any) {
     ElMessage.error(e?.response?.data?.detail || '加载清理记录失败')
   } finally {
@@ -92,8 +99,11 @@ async function taskAction(task: CompletionTaskItem, op: 'advance' | 'pause' | 'c
     }
   }
   try {
-    await vcRequest(`/tasks/${task.task_id}/${op}`, { method: 'POST', adminKey: props.adminKey })
+    const res = await vcRequest(`/tasks/${task.task_id}/${op}`, { method: 'POST', adminKey: props.adminKey })
     ElMessage.success('操作已执行')
+    if (op === 'advance' && res?.status === 'completed') {
+      emit('mutated')
+    }
     await loadAll()
   } catch (e: any) {
     ElMessage.error(e?.response?.data?.detail || '操作失败')
@@ -122,6 +132,9 @@ async function batchAction(batchId: string, op: 'reconcile' | 'rollback') {
       ElMessage.warning(res.reason || '操作已阻止')
     } else {
       ElMessage.success(op === 'rollback' ? `已恢复 ${res.restored_count} 个文件` : `对账完成（确认完成 ${res.reconciled_succeeded} 项）`)
+      if (op === 'rollback' || (op === 'reconcile' && (res.reconciled_succeeded || 0) > 0)) {
+        emit('mutated')
+      }
     }
     await loadAll()
   } catch (e: any) {
@@ -142,6 +155,9 @@ defineExpose({ loadAll })
         </button>
         <button v-if="!compact" type="button" class="seg-btn" :class="{ active: subTab === 'logs' }" @click="subTab = 'logs'">
           清理执行日志 <span class="cinema-nums">({{ logs.length }})</span>
+        </button>
+        <button v-if="!compact" type="button" class="seg-btn" :class="{ active: subTab === 'scans' }" @click="subTab = 'scans'">
+          扫描历史 <span class="cinema-nums">({{ scans.length }})</span>
         </button>
       </div>
       <button type="button" class="cinema-btn" :disabled="loading" @click="loadAll">
@@ -192,7 +208,7 @@ defineExpose({ loadAll })
       </article>
     </div>
 
-    <div v-else class="batch-list">
+    <div v-else-if="subTab === 'logs'" class="batch-list">
       <div v-if="!groupedBatches.length" class="cinema-panel empty-box">暂无清理执行记录</div>
       <article v-for="batch in groupedBatches" :key="batch.batchId" class="cinema-panel batch-card">
         <div class="batch-top">
@@ -219,6 +235,30 @@ defineExpose({ loadAll })
             <span v-if="item.reason" class="meta-muted">{{ item.reason }}</span>
           </div>
         </div>
+      </article>
+    </div>
+
+    <div v-else class="batch-list">
+      <div v-if="!scans.length" class="cinema-panel empty-box">暂无扫描历史记录</div>
+      <article v-for="sc in scans" :key="sc.scan_id" class="cinema-panel batch-card">
+        <div class="batch-top">
+          <div class="task-title-wrap">
+            <span class="cinema-pill" :class="sc.status === 'completed' ? 'cinema-pill--success' : sc.status === 'partial' ? 'cinema-pill--warning' : sc.status === 'failed' ? 'cinema-pill--danger' : 'cinema-pill--primary'">
+              {{ sc.status }}
+            </span>
+            <strong class="cinema-mono">{{ sc.scan_id }}</strong>
+            <span class="cinema-pill">{{ sc.library_id }}</span>
+            <span v-if="sc.scope?.scope_kind" class="cinema-pill cinema-pill--primary">范围：{{ sc.scope.scope_kind }}</span>
+          </div>
+          <span class="meta-muted cinema-mono">{{ (sc.started_at || '').replace('T', ' ').slice(0, 19) }}</span>
+        </div>
+        <div class="task-meta cinema-mono">
+          <span>库根：{{ sc.root_path }}</span>
+          <span v-if="sc.scope?.selected_paths?.length">目录：{{ sc.scope.selected_paths.join(' ； ') }}</span>
+          <span v-if="sc.scope?.season_number !== null && sc.scope?.season_number !== undefined">季号：S{{ String(sc.scope.season_number).padStart(2, '0') }}</span>
+          <span v-if="sc.plan_id">方案：{{ sc.plan_id }}</span>
+        </div>
+        <p v-if="sc.error" class="task-err">{{ sc.error }}</p>
       </article>
     </div>
   </div>

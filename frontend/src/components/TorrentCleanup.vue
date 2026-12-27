@@ -4,6 +4,20 @@ import axios from 'axios'
 import OrganizePreview from './OrganizePreview.vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search, Delete, CircleCheck, Loading, Monitor, Close, Filter, Setting, Right } from '@element-plus/icons-vue'
+import type {
+  OrganizeNavigationContext,
+  OrganizeReturnState,
+  ScopeKind,
+} from './version-cleanup/types'
+
+const props = defineProps<{
+  returnState?: OrganizeReturnState | null
+}>()
+
+const emit = defineEmits<{
+  (e: 'open-media-organize', ctx: OrganizeNavigationContext): void
+  (e: 'return-state-consumed'): void
+}>()
 
 // ==================== 类型定义 ====================
 // qB 实例配置（/api/qb/configs）
@@ -280,10 +294,14 @@ const fetchRightTorrents = async () => {
   }
 }
 
-// 实例切换 → 拉取数据 + 分类 + 重置分页
+// 实例切换 → 拉取数据 + 分类 + 重置分页（返回态恢复期间跳过重置）
+const restoringReturnState = ref(false)
+
 watch(leftInstanceId, (newId) => {
-  currentPageLeft.value = 1
-  selectedCategory.value = ''
+  if (!restoringReturnState.value) {
+    currentPageLeft.value = 1
+    selectedCategory.value = ''
+  }
   if (newId) {
     fetchCategories('left')
     fetchLeftTorrents()
@@ -294,7 +312,9 @@ watch(leftInstanceId, (newId) => {
 })
 
 watch(rightInstanceId, (newId) => {
-  currentPageRight.value = 1
+  if (!restoringReturnState.value) {
+    currentPageRight.value = 1
+  }
   if (newId) {
     fetchCategories('right')
     fetchRightTorrents()
@@ -662,6 +682,7 @@ const cd2Error = ref('')
 const cd2MediaPath = ref('')
 const cd2MediaFiles = ref<CD2File[]>([])
 const cd2MediaYearInput = ref('')   // 年份快捷跳转输入
+const mediaColBodyRef = ref<HTMLElement | null>(null)
 
 // 已完结整理（右列）
 const cd2OrganizedPath = ref('')
@@ -957,11 +978,11 @@ const isYearFolder = (name: string) => /^\d{4}$/.test(name)
 
 // --- 通用数据加载 ---
 // silent=true: 静默刷新，不触发 loading 遮罩、不清除错误、不弹 toast。
-// 用于 CD2 缓存延迟后的二次拉取，获取刚计算完成的 stats。
-const loadCD2Data = async (silent = false) => {
+// mediaForceRefresh=true: 强制刷新左侧媒体库目录，跳过 CD2 列表缓存。
+const loadCD2Data = async (silent = false, mediaForceRefresh = false): Promise<boolean> => {
   if (!CD2_MEDIA_BASE.value || !CD2_ORGANIZED_BASE.value) {
     if (!silent) cd2Error.value = '请先在基础配置中设置 CD2 目录'
-    return
+    return false
   }
   if (!silent) {
     cd2Loading.value = true
@@ -987,30 +1008,35 @@ const loadCD2Data = async (silent = false) => {
       '[CD2 Fetch]',
       `mediaDepth=${mediaDepth} (isYear=${mediaPathIsYear}) mediaStats=${needMediaStats}`,
       `| organizedDepth=${organizedDepth} (isYear=${organizedPathIsYear}) organizedStats=${needOrganizedStats}`,
+      `| mediaForceRefresh=${mediaForceRefresh}`,
       '| media:', cd2MediaPath.value,
       '| organized:', cd2OrganizedPath.value,
     )
   }
 
   try {
-    const res = await axios.get('/api/cd2/directories', {
-      params: {
-        media_dir: cd2MediaPath.value,
-        organized_dir: cd2OrganizedPath.value,
-        media_with_stats: needMediaStats,
-        organized_with_stats: needOrganizedStats,
-      },
-    })
+    const params: Record<string, unknown> = {
+      media_dir: cd2MediaPath.value,
+      organized_dir: cd2OrganizedPath.value,
+      media_with_stats: needMediaStats,
+      organized_with_stats: needOrganizedStats,
+    }
+    if (mediaForceRefresh) {
+      params.media_force_refresh = true
+    }
+    const res = await axios.get('/api/cd2/directories', { params })
     cd2MediaFiles.value = res.data.media || []
     cd2OrganizedFiles.value = res.data.organized || []
     if (!silent) {
       cd2Error.value = ''
     }
+    return true
   } catch (e) {
     if (!silent) {
       cd2Error.value = getErrMessage(e, '获取CD2目录失败')
       ElMessage.error(cd2Error.value)
     }
+    return false
   } finally {
     if (!silent) {
       cd2Loading.value = false
@@ -1055,6 +1081,7 @@ const jumpToYear = () => {
 // --- 分类变更时重置导航到新根路径 ---
 // 顶部 torrent 筛选分类变更 → 同步到 CD2 分类
 watch(selectedCategory, (newCat) => {
+  if (restoringReturnState.value) return
   if (newCat) {
     cd2Category.value = newCat
   }
@@ -1062,9 +1089,309 @@ watch(selectedCategory, (newCat) => {
 
 // CD2 分类变更 → 重置导航并重新加载
 watch(cd2Category, () => {
+  if (restoringReturnState.value) return
   cd2MediaPath.value = cd2MediaRoot.value
   cd2OrganizedPath.value = cd2OrganizedRoot.value
   loadCD2Data()
+})
+
+// ==================== 媒体库整理快捷入口（左列 cd2_media_dir） ====================
+const SEASON_DIR_RE = /^Season\s+(\d+)\b/i
+const TMDB_TAG_RE = /\{\s*tmdb\s*=\s*(\d+)\s*\}/i
+
+const normalizeDirPath = (p: string): string => {
+  const cleaned = String(p || '').replace(/\/+/g, '/').replace(/\/+$/, '')
+  return cleaned || '/'
+}
+
+const parseSeasonDirNumber = (dirName: string): number | null => {
+  const m = String(dirName || '').trim().match(SEASON_DIR_RE)
+  if (!m) return null
+  const num = Number.parseInt(m[1], 10)
+  return Number.isFinite(num) && num >= 0 ? num : null
+}
+
+const parseTmdbFromName = (name: string): number | null => {
+  const m = String(name || '').match(TMDB_TAG_RE)
+  if (!m) return null
+  const num = Number.parseInt(m[1], 10)
+  return Number.isFinite(num) ? num : null
+}
+
+const cd2MediaSegments = computed(() =>
+  cd2MediaRelative.value.split('/').filter(s => s.length > 0)
+)
+
+const resolveMediaItemFullPath = (file: CD2File): string => {
+  if (file.fullPathName && file.fullPathName.startsWith('/')) {
+    return normalizeDirPath(file.fullPathName)
+  }
+  return normalizeDirPath(`${cd2MediaPath.value.replace(/\/+$/, '')}/${file.name}`)
+}
+
+const selectedMediaDirEntries = computed(() => {
+  const selectedSet = new Set(selectedCd2MediaItems.value)
+  return cd2MediaFiles.value.filter(
+    f => f.isDirectory && selectedSet.has(f.fullPathName || f.name)
+  )
+})
+
+const selectedYearEntries = computed(() =>
+  selectedMediaDirEntries.value.filter(f => isYearFolder(f.name))
+)
+
+const selectedShowEntries = computed(() =>
+  selectedMediaDirEntries.value.filter(f => !isYearFolder(f.name) && parseSeasonDirNumber(f.name) === null)
+)
+
+// 当前深层路径解析出的所属剧与季（用于 depth >= 3）
+const currentDeepSeasonContext = computed(() => {
+  const segs = cd2MediaSegments.value
+  if (segs.length < 3) return null
+  // 结构：/year/show/Season X ... 或 /show/Season X ...
+  let showSegIdx = -1
+  let seasonSegIdx = -1
+  if (isYearFolder(segs[0])) {
+    if (segs.length >= 3) {
+      showSegIdx = 1
+      seasonSegIdx = 2
+    }
+  } else {
+    showSegIdx = 0
+    seasonSegIdx = 1
+  }
+  if (showSegIdx < 0 || seasonSegIdx < 0 || !segs[seasonSegIdx]) return null
+  const snum = parseSeasonDirNumber(segs[seasonSegIdx])
+  if (snum === null) return null
+  const showPath = normalizeDirPath(
+    `${cd2MediaRoot.value.replace(/\/+$/, '')}/${segs.slice(0, showSegIdx + 1).join('/')}`
+  )
+  const showName = segs[showSegIdx]
+  return {
+    year: isYearFolder(segs[0]) ? segs[0] : '',
+    showName,
+    showPath,
+    seasonNumber: snum,
+    seasonFolderName: segs[seasonSegIdx],
+    tmdbId: parseTmdbFromName(showName),
+  }
+})
+
+const captureReturnState = (): OrganizeReturnState => ({
+  cd2Category: cd2Category.value,
+  cd2MediaPath: cd2MediaPath.value,
+  cd2OrganizedPath: cd2OrganizedPath.value,
+  leftInstanceId: leftInstanceId.value,
+  rightInstanceId: rightInstanceId.value,
+  searchQuery: searchQuery.value,
+  selectedCategory: selectedCategory.value,
+  currentPageLeft: currentPageLeft.value,
+  pageSizeLeft: pageSizeLeft.value,
+  currentPageRight: currentPageRight.value,
+  pageSizeRight: pageSizeRight.value,
+  showCD2: showCD2.value,
+  mediaScrollTop: mediaColBodyRef.value?.scrollTop || 0,
+})
+
+const openMediaOrganizeScope = (opts: {
+  scopeKind: ScopeKind
+  scopePaths: string[]
+  seasonNumber?: number | null
+  year?: string
+  tmdbId?: number | null
+  scopeSummary: string
+  breadcrumbLabel: string
+}) => {
+  const normPaths = Array.from(new Set(opts.scopePaths.map(normalizeDirPath).filter(Boolean)))
+  if (!normPaths.length) {
+    ElMessage.warning('请先选择有效的目录范围')
+    return
+  }
+  emit('open-media-organize', {
+    source: 'torrent_cleanup',
+    libraryId: 'cd2_media_dir',
+    category: cd2Category.value || '国产剧',
+    year: opts.year || '',
+    tmdbId: opts.tmdbId ?? null,
+    scopeKind: opts.scopeKind,
+    scopePaths: normPaths,
+    seasonNumber: opts.seasonNumber ?? null,
+    scopeSummary: opts.scopeSummary,
+    breadcrumbLabel: opts.breadcrumbLabel,
+    returnState: captureReturnState(),
+  })
+}
+
+const handleAnalyzeCurrentLocation = () => {
+  const cat = cd2Category.value || '国产剧'
+  const segs = cd2MediaSegments.value
+  const depth = cd2MediaDepth.value
+
+  if (depth === 0) {
+    openMediaOrganizeScope({
+      scopeKind: 'category',
+      scopePaths: [cd2MediaRoot.value],
+      scopeSummary: `整个「${cat}」分类（含全部年份，不仅限当前展示的 5 年）`,
+      breadcrumbLabel: `${cat}`,
+    })
+    return
+  }
+
+  if (depth === 1 && isYearFolder(segs[0])) {
+    openMediaOrganizeScope({
+      scopeKind: 'years',
+      scopePaths: [cd2MediaPath.value],
+      year: segs[0],
+      scopeSummary: `${segs[0]} 年份目录（全部剧集）`,
+      breadcrumbLabel: `${cat} / ${segs[0]}`,
+    })
+    return
+  }
+
+  if (depth === 2 || (depth === 1 && !isYearFolder(segs[0]))) {
+    const showName = segs[segs.length - 1]
+    const year = isYearFolder(segs[0]) ? segs[0] : ''
+    openMediaOrganizeScope({
+      scopeKind: 'shows',
+      scopePaths: [cd2MediaPath.value],
+      year,
+      tmdbId: parseTmdbFromName(showName),
+      scopeSummary: `当前剧「${showName}」全部季`,
+      breadcrumbLabel: `${cat} / ${segs.join(' / ')}`,
+    })
+    return
+  }
+
+  const deep = currentDeepSeasonContext.value
+  if (deep) {
+    const sLabel = `S${String(deep.seasonNumber).padStart(2, '0')}`
+    openMediaOrganizeScope({
+      scopeKind: 'season',
+      scopePaths: [deep.showPath],
+      year: deep.year,
+      tmdbId: deep.tmdbId,
+      seasonNumber: deep.seasonNumber,
+      scopeSummary: `${deep.showName} · ${sLabel} · 同季全部物理版本`,
+      breadcrumbLabel: `${cat} / ${deep.year ? `${deep.year} / ` : ''}${deep.showName} / ${sLabel}`,
+    })
+    return
+  }
+
+  ElMessage.warning('当前深层目录无法可靠确定所属剧和季，请返回剧集层后再分析')
+}
+
+const handleAnalyzeSelectedEntries = () => {
+  const cat = cd2Category.value || '国产剧'
+  const depth = cd2MediaDepth.value
+  if (depth === 0) {
+    if (!selectedYearEntries.value.length) {
+      ElMessage.warning('请先勾选至少一个年份目录')
+      return
+    }
+    const years = selectedYearEntries.value.map(f => f.name)
+    openMediaOrganizeScope({
+      scopeKind: 'years',
+      scopePaths: selectedYearEntries.value.map(resolveMediaItemFullPath),
+      year: years.length === 1 ? years[0] : '',
+      scopeSummary: `已勾选 ${years.length} 个年份：${years.join('、')}`,
+      breadcrumbLabel: `${cat} / ${years.join('、')}`,
+    })
+    return
+  }
+  if (depth === 1) {
+    if (!selectedShowEntries.value.length) {
+      ElMessage.warning('请先勾选至少一个剧集目录')
+      return
+    }
+    const names = selectedShowEntries.value.map(f => f.name)
+    const year = isYearFolder(cd2MediaSegments.value[0] || '') ? cd2MediaSegments.value[0] : ''
+    openMediaOrganizeScope({
+      scopeKind: 'shows',
+      scopePaths: selectedShowEntries.value.map(resolveMediaItemFullPath),
+      year,
+      tmdbId: names.length === 1 ? parseTmdbFromName(names[0]) : null,
+      scopeSummary: `已勾选 ${names.length} 部剧：${names.slice(0, 3).join('、')}${names.length > 3 ? ' 等' : ''}`,
+      breadcrumbLabel: `${cat}${year ? ` / ${year}` : ''} / 已选 ${names.length} 剧`,
+    })
+  }
+}
+
+const canQuickOrganizeRow = (file: CD2File): boolean => {
+  if (!file.isDirectory) return false
+  const depth = cd2MediaDepth.value
+  if (depth === 0) return isYearFolder(file.name)
+  if (depth === 1) return !isYearFolder(file.name) && parseSeasonDirNumber(file.name) === null
+  if (depth === 2) return parseSeasonDirNumber(file.name) !== null
+  return false
+}
+
+const quickRowActionLabel = (file: CD2File): string => {
+  if (cd2MediaDepth.value === 2) {
+    const snum = parseSeasonDirNumber(file.name)
+    return snum !== null ? `整理 S${String(snum).padStart(2, '0')}` : '整理本季'
+  }
+  return '版本整理'
+}
+
+const handleQuickOrganizeRow = (file: CD2File) => {
+  if (!file.isDirectory) return
+  const cat = cd2Category.value || '国产剧'
+  const depth = cd2MediaDepth.value
+  const segs = cd2MediaSegments.value
+
+  if (depth === 0 && isYearFolder(file.name)) {
+    openMediaOrganizeScope({
+      scopeKind: 'years',
+      scopePaths: [resolveMediaItemFullPath(file)],
+      year: file.name,
+      scopeSummary: `${file.name} 年份目录（全部剧集）`,
+      breadcrumbLabel: `${cat} / ${file.name}`,
+    })
+    return
+  }
+
+  if (depth === 1) {
+    const year = isYearFolder(segs[0] || '') ? segs[0] : ''
+    openMediaOrganizeScope({
+      scopeKind: 'shows',
+      scopePaths: [resolveMediaItemFullPath(file)],
+      year,
+      tmdbId: parseTmdbFromName(file.name),
+      scopeSummary: `单剧「${file.name}」全部季`,
+      breadcrumbLabel: `${cat}${year ? ` / ${year}` : ''} / ${file.name}`,
+    })
+    return
+  }
+
+  if (depth === 2) {
+    const snum = parseSeasonDirNumber(file.name)
+    if (snum === null) return
+    const showName = segs[segs.length - 1]
+    const year = isYearFolder(segs[0] || '') ? segs[0] : ''
+    const sLabel = `S${String(snum).padStart(2, '0')}`
+    openMediaOrganizeScope({
+      scopeKind: 'season',
+      scopePaths: [cd2MediaPath.value],
+      year,
+      tmdbId: parseTmdbFromName(showName),
+      seasonNumber: snum,
+      scopeSummary: `${showName} · ${sLabel} · 同季全部物理版本`,
+      breadcrumbLabel: `${cat}${year ? ` / ${year}` : ''} / ${showName} / ${sLabel}`,
+    })
+  }
+}
+
+const primaryOrganizeBtnLabel = computed(() => {
+  const cat = cd2Category.value || '国产剧'
+  const depth = cd2MediaDepth.value
+  if (depth === 0) return `分析整个分类（${cat}）`
+  if (depth === 1) return `分析当前年份（${cd2MediaSegments.value[0] || ''}）`
+  if (depth === 2) return '分析当前剧（全部季）'
+  if (currentDeepSeasonContext.value) {
+    const sLabel = `S${String(currentDeepSeasonContext.value.seasonNumber).padStart(2, '0')}`
+    return `整理本季（${sLabel} 全部版本）`
+  }
+  return ''
 })
 
 // ==================== CD2 目录识别功能 ====================
@@ -1764,11 +2091,63 @@ onMounted(async () => {
         console.warn('[CD2] 加载分类列表失败', e)
       }
     })(),
+    fetchInstances(),
   ])
-  fetchInstances()
-  cd2MediaPath.value = cd2MediaRoot.value
-  cd2OrganizedPath.value = cd2OrganizedRoot.value
-  loadCD2Data()
+
+  const rs = props.returnState
+  if (rs) {
+    restoringReturnState.value = true
+    try {
+      cd2Category.value = rs.cd2Category || cd2Category.value
+      showCD2.value = rs.showCD2
+      searchQuery.value = rs.searchQuery || ''
+      selectedCategory.value = rs.selectedCategory || ''
+      leftInstanceId.value = rs.leftInstanceId || ''
+      rightInstanceId.value = rs.rightInstanceId || ''
+      currentPageLeft.value = rs.currentPageLeft || 1
+      pageSizeLeft.value = rs.pageSizeLeft || 20
+      currentPageRight.value = rs.currentPageRight || 1
+      pageSizeRight.value = rs.pageSizeRight || 20
+      await nextTick()
+      cd2MediaPath.value = rs.cd2MediaPath || cd2MediaRoot.value
+      cd2OrganizedPath.value = rs.cd2OrganizedPath || cd2OrganizedRoot.value
+      if (rs.needsMediaForceRefresh) {
+        selectedCd2MediaItems.value = []
+        seasonCheckData.value = {}
+      }
+    } finally {
+      await nextTick()
+      restoringReturnState.value = false
+    }
+
+    let ok = await loadCD2Data(false, Boolean(rs.needsMediaForceRefresh))
+    if (!ok && rs.needsMediaForceRefresh) {
+      // 原目录可能已移除：向上逐级回退到最近存在的父目录
+      let candidate = cd2MediaPath.value
+      const root = cd2MediaRoot.value
+      while (!ok && candidate && candidate !== root && candidate.startsWith(root)) {
+        const trimmed = candidate.replace(/\/+$/, '')
+        const idx = trimmed.lastIndexOf('/')
+        candidate = idx >= 0 ? trimmed.slice(0, idx + 1) : root
+        if (!candidate.startsWith(root)) candidate = root
+        cd2MediaPath.value = candidate
+        ok = await loadCD2Data(false, true)
+      }
+      if (ok) {
+        ElMessage.info('原目录已移除，已自动返回最近存在的上级目录')
+      }
+    }
+
+    await nextTick()
+    if (mediaColBodyRef.value && rs.mediaScrollTop) {
+      mediaColBodyRef.value.scrollTop = rs.mediaScrollTop
+    }
+    emit('return-state-consumed')
+  } else {
+    cd2MediaPath.value = cd2MediaRoot.value
+    cd2OrganizedPath.value = cd2OrganizedRoot.value
+    loadCD2Data()
+  }
   window.addEventListener('resize', onWindowResize)
 })
 
@@ -2323,7 +2702,47 @@ const previewDialog = ref<InstanceType<typeof OrganizePreview>>()
               删除目录
             </button>
           </div>
-          <div class="cd2-col-body">
+          <!-- 版本整理快捷操作栏（独立于原始删除按钮，按当前层级写明范围） -->
+          <div class="cd2-organize-bar" data-testid="cd2-media-organize-bar">
+            <template v-if="primaryOrganizeBtnLabel">
+              <button
+                type="button"
+                class="cd2-org-primary-btn"
+                :disabled="cd2Loading"
+                data-testid="cd2-org-primary-btn"
+                @click="handleAnalyzeCurrentLocation"
+              >
+                ✨ {{ primaryOrganizeBtnLabel }}
+              </button>
+              <button
+                v-if="cd2MediaDepth === 0"
+                type="button"
+                class="cd2-org-selected-btn"
+                :disabled="!selectedYearEntries.length || cd2Loading"
+                data-testid="cd2-org-selected-years-btn"
+                @click="handleAnalyzeSelectedEntries"
+              >
+                分析勾选年份
+                <template v-if="selectedYearEntries.length"> ({{ selectedYearEntries.length }})</template>
+              </button>
+              <button
+                v-else-if="cd2MediaDepth === 1"
+                type="button"
+                class="cd2-org-selected-btn"
+                :disabled="!selectedShowEntries.length || cd2Loading"
+                data-testid="cd2-org-selected-shows-btn"
+                @click="handleAnalyzeSelectedEntries"
+              >
+                分析勾选剧集
+                <template v-if="selectedShowEntries.length"> ({{ selectedShowEntries.length }})</template>
+              </button>
+            </template>
+            <span v-else class="cd2-org-deep-hint">
+              当前深层目录无法确定所属季，请返回剧集层后再进行版本整理
+            </span>
+          </div>
+
+          <div ref="mediaColBodyRef" class="cd2-col-body">
             <!-- 根目录截断提示 -->
             <div v-if="isAtMediaRoot && cd2MediaFiles.length > 5" class="cd2-truncate-hint">
               显示最近 5 个年份（共 {{ cd2MediaFiles.length }} 个），输入年份可跳转
@@ -2423,6 +2842,17 @@ const previewDialog = ref<InstanceType<typeof OrganizePreview>>()
                     <template v-if="file.totalSize"> · {{ formatBytes(file.totalSize) }}</template>
                   </span>
                   <span v-else-if="!file.isDirectory" class="cd2-file-size">{{ formatBytes(file.size) }}</span>
+                  <!-- 行内快捷版本整理入口（阻止冒泡，不影响点击目录名下钻与删除按钮） -->
+                  <button
+                    v-if="canQuickOrganizeRow(file)"
+                    type="button"
+                    class="cd2-row-organize-btn"
+                    :disabled="cd2Loading"
+                    :data-testid="`cd2-row-org-${file.name}`"
+                    @click.stop="handleQuickOrganizeRow(file)"
+                  >
+                    {{ quickRowActionLabel(file) }}
+                  </button>
                   <span v-if="file.isDirectory" class="cd2-file-arrow cd2-file-clickable" @click="enterFolder('media', file.name)">›</span>
                   <!-- 删除按钮 -->
                   <button
@@ -4632,5 +5062,117 @@ const previewDialog = ref<InstanceType<typeof OrganizePreview>>()
     padding: 0 8px;
     white-space: nowrap;
   }
+
+  .cd2-organize-bar {
+    padding: 6px 10px;
+    gap: 6px;
+  }
+
+  .cd2-org-primary-btn,
+  .cd2-org-selected-btn {
+    font-size: 11px;
+    height: 26px;
+    padding: 0 9px;
+  }
+
+  .cd2-row-organize-btn {
+    font-size: 10.5px;
+    padding: 2px 7px;
+  }
+}
+
+/* ==================== 媒体库整理快捷栏样式 ==================== */
+.cd2-organize-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.cd2-org-primary-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--accent-primary-border);
+  background: var(--accent-primary-soft);
+  color: #93B4FF;
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.cd2-org-primary-btn:hover:not(:disabled) {
+  background: rgba(94, 139, 255, 0.22);
+  color: #ffffff;
+}
+
+.cd2-org-primary-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.cd2-org-selected-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-default);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.cd2-org-selected-btn:hover:not(:disabled) {
+  border-color: var(--accent-primary-border);
+  background: var(--bg-active);
+}
+
+.cd2-org-selected-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.cd2-org-deep-hint {
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+
+.cd2-row-organize-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--accent-primary-border);
+  background: var(--accent-primary-soft);
+  color: #93B4FF;
+  font-size: 11px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  margin-right: 4px;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.cd2-row-organize-btn:hover:not(:disabled) {
+  background: rgba(94, 139, 255, 0.25);
+  color: #ffffff;
 }
 </style>

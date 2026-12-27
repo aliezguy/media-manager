@@ -1,6 +1,79 @@
 /** Shared types and API helpers for 网盘媒体库 · 版本清理与补全管理 */
 import axios from 'axios'
 
+export type ScopeKind = 'category' | 'years' | 'shows' | 'season'
+
+export interface ScanScopeInfo {
+  mode: 'scoped' | 'unscoped'
+  source?: string
+  account_key?: string
+  library_id: string
+  root_path: string
+  category_base?: string
+  scope_kind: ScopeKind | null
+  category?: string
+  selected_paths: string[]
+  season_number: number | null
+}
+
+export interface OrganizeReturnState {
+  cd2Category: string
+  cd2MediaPath: string
+  cd2OrganizedPath: string
+  leftInstanceId: string
+  rightInstanceId: string
+  searchQuery: string
+  selectedCategory: string
+  currentPageLeft: number
+  pageSizeLeft: number
+  currentPageRight: number
+  pageSizeRight: number
+  showCD2: boolean
+  mediaScrollTop: number
+  affectedMediaPaths?: string[]
+  needsMediaForceRefresh?: boolean
+}
+
+export interface OrganizeNavigationContext {
+  source: 'torrent_cleanup'
+  libraryId: 'cd2_media_dir'
+  category: string
+  year?: string
+  tmdbId?: number | null
+  scopeKind: ScopeKind
+  scopePaths: string[]
+  seasonNumber: number | null
+  scopeSummary: string
+  breadcrumbLabel: string
+  returnState: OrganizeReturnState
+}
+
+export interface SelectionSummaryResponse {
+  plan_id: string
+  shows: number
+  seasons: number
+  versions: number
+  files: number
+  bytes: number
+}
+
+export interface ScanRecordItem {
+  scan_id: string
+  library_id: string
+  account_key: string
+  root_path: string
+  status: 'queued' | 'running' | 'completed' | 'partial' | 'cancelled' | 'failed' | string
+  total_shows: number
+  scanned_shows: number
+  failed_dirs: Array<{ path: string; error: string }>
+  summary: Record<string, unknown>
+  scope?: ScanScopeInfo
+  error: string
+  plan_id: string | null
+  started_at: string | null
+  finished_at: string | null
+}
+
 export interface TargetLibrary {
   library_id: string
   config_key: string
@@ -173,6 +246,7 @@ export interface CleanupPlanResponse {
   status: string
   execution_mode: 'direct_delete' | 'permanent_delete' | 'recycle' | 'preview_only'
   summary: CleanupSummary
+  scope?: ScanScopeInfo
   confirmation: Record<string, unknown>
   total: number
   page: number
@@ -187,6 +261,7 @@ export interface FinalPreviewData {
   library_id: string
   account_key: string
   root_path: string
+  scope?: ScanScopeInfo
   execution_mode: 'direct_delete' | 'permanent_delete' | 'recycle' | 'preview_only'
   requires_complete_elimination_confirm: boolean
   requires_permanent_delete_confirm: boolean

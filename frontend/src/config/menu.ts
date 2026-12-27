@@ -7,7 +7,7 @@
 import type { Component } from 'vue'
 import {
   LayoutDashboard, CalendarClock, Download, Brush, Tags, Users,
-  Library, Settings, History, MessageSquare, Rss, HardDrive,
+  Library, Settings, History, MessageSquare, Rss, HardDrive, FolderCog,
 } from 'lucide-vue-next'
 
 // 页面组件
@@ -16,6 +16,7 @@ import BasicConfig from '../components/BasicConfig.vue'
 import WashHistory from '../components/WashHistory.vue'
 import QbManager from '../components/QbManager.vue'
 import TorrentCleanup from '../components/TorrentCleanup.vue'
+import MediaLibraryOrganize from '../components/MediaLibraryOrganize.vue'
 import TaskDashboard from '../components/TaskDashboard.vue'
 import ScheduledTasks from '../components/ScheduledTasks.vue'
 import ActorLocalizationStudio from '../components/ActorLocalizationStudio.vue'
@@ -54,6 +55,7 @@ export const menuGroups: MenuGroup[] = [
       { index: 'netdisk', label: '网盘库', icon: HardDrive, component: NetdiskLibrary },
       { index: 'qb', label: '下载管理', icon: Download, component: QbManager },
       { index: 'cleanup', label: '种子清理', icon: Brush, component: TorrentCleanup },
+      { index: 'media-organize', label: '媒体库整理', icon: FolderCog, component: MediaLibraryOrganize },
       { index: 'history', label: '追更洗版日志', icon: History, component: WashHistory },
     ],
   },

@@ -25,6 +25,7 @@ async def get_cd2_directories(
     include_details: bool = Query(False, description="[已废弃] 请使用 with_stats"),
     media_with_stats: Optional[bool] = Query(None, description="仅媒体库侧获取文件夹详情。为 None 时跟随 with_stats"),
     organized_with_stats: Optional[bool] = Query(None, description="仅已完结侧获取文件夹详情。为 None 时跟随 with_stats"),
+    media_force_refresh: bool = Query(False, description="仅媒体库侧强制刷新 CD2 缓存（默认关闭）"),
 ):
     """Return file lists for both the media-library directory and the
     organized/finished directory from CloudDrive2.
@@ -60,6 +61,7 @@ async def get_cd2_directories(
             include_details=do_stats,
             media_include_details=media_with_stats,
             organized_include_details=organized_with_stats,
+            media_force_refresh=media_force_refresh,
         )
         return {
             "media": result["media"],

@@ -238,7 +238,16 @@ def run_viewport(browser, width: int) -> None:
                 ],
             })
         elif p == "/api/version-cleanup/scans" and m == "GET":
-            route.fulfill(json={"items": [{"scan_id": "scan-e2e-1", "plan_id": "plan-e2e-1", "plan_revision": 1}]})
+            route.fulfill(json={"items": [{
+                "scan_id": "scan-e2e-1",
+                "library_id": "netdisk_emby_root",
+                "account_key": "cd2:mock-account",
+                "root_path": "/115/emby",
+                "status": "completed",
+                "scope": {"mode": "unscoped", "library_id": "netdisk_emby_root", "root_path": "/115/emby", "scope_kind": None, "selected_paths": [], "season_number": None},
+                "plan_id": "plan-e2e-1",
+                "plan_revision": 1,
+            }]})
         elif p == "/api/version-cleanup/plans/plan-e2e-1" and m == "GET":
             route.fulfill(json=make_plan(1))
         elif p == "/api/version-cleanup/plans/plan-e2e-1/preview" and m == "POST":
@@ -293,7 +302,7 @@ def run_viewport(browser, width: int) -> None:
     page.keyboard.press("Escape")
 
     # Open final confirmation & verify independent complete-version checkbox guard
-    page.get_by_role("button", name="批量最终预览与确认").click()
+    page.get_by_test_id("vc-open-final-preview").click()
     page.get_by_text("最终确认 · 版本清理执行").wait_for()
     exec_btn = page.get_by_role("button", name="确认执行清理")
     assert exec_btn.is_disabled()

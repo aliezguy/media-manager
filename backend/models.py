@@ -665,3 +665,16 @@ class VersionCleanupCompletionTask(Base):
     last_error = Column(Text, nullable=True)
     created_at = Column(DateTime, default=datetime.now, nullable=False, index=True)
     updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now, nullable=False)
+
+
+class VersionCleanupSeasonLock(Base):
+    """跨库别名/跨进程物理季目录执行互斥锁（按账号 + 物理剧集路径 + 季号唯一占用）。"""
+    __tablename__ = "version_cleanup_season_locks"
+
+    lock_key = Column(String(255), primary_key=True)
+    plan_id = Column(String(64), nullable=False, index=True)
+    batch_id = Column(String(64), nullable=False)
+    account_key = Column(String(128), nullable=False)
+    show_path = Column(String(1024), nullable=False)
+    season_number = Column(Integer, nullable=False, default=-1)
+    acquired_at = Column(DateTime, default=datetime.now, nullable=False)

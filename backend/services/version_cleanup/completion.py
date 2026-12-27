@@ -27,7 +27,7 @@ from services.version_cleanup.executor import (
     execute_cleanup_plan,
 )
 from services.version_cleanup.parser import analyze_season_files, parse_media_file
-from services.version_cleanup.scanner import _walk_files, fetch_season_baseline
+from services.version_cleanup.scanner import _walk_files, discover_show_season_dirs, fetch_season_baseline
 
 logger = logging.getLogger(__name__)
 
@@ -845,15 +845,27 @@ def advance_completion_task(
             db.commit()
             return _serialize_task(task)
 
-    # 2. Force-refresh CD2 season directory and independently verify version completeness!
-    sdirs = sorted({posixpath.dirname(f["path"]) for f in (season.get("all_files") or []) if f.get("path")})
-    live_files: list[dict[str, Any]] = []
+    # 2. Re-discover ALL matching Season directories directly under show_path (catches Mode B new dirs!)
+    show_path = season.get("show_path") or ""
+    sdirs_set: set[str] = set()
+    if show_path:
+        try:
+            for sd in discover_show_season_dirs(client, show_path, task.season_number, force_refresh=True):
+                sdirs_set.add(sd["fullPathName"])
+        except Exception:
+            pass
+    if not sdirs_set:
+        sdirs_set = {posixpath.dirname(f["path"]) for f in (season.get("all_files") or []) if f.get("path")}
+
+    live_files_by_path: dict[str, dict[str, Any]] = {}
     scan_ok = True
-    for sd in sdirs:
+    for sd in sorted(sdirs_set):
         files_now, f_errs, c_ok = _walk_files(client, sd, force_refresh=True)
-        live_files.extend(files_now)
+        for f in files_now:
+            live_files_by_path[f["fullPathName"]] = f
         if not c_ok or f_errs:
             scan_ok = False
+    live_files = list(live_files_by_path.values())
 
     baseline = fetch_season_baseline(
         db,
@@ -976,7 +988,7 @@ def advance_completion_task(
     plan.status = "draft"
     db.commit()
 
-    confirm_cleanup_plan(
+    conf_res = confirm_cleanup_plan(
         db,
         plan_id=plan.id,
         revision=plan.revision,
@@ -989,6 +1001,7 @@ def advance_completion_task(
         db,
         plan_id=plan.id,
         revision=plan.revision,
+        confirmation_id=conf_res["confirmation_id"],
         client=client,
         cfg=cfg,
         tmdb_fetcher=tmdb_fetcher,

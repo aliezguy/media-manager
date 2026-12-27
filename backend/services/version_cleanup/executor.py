@@ -8,6 +8,7 @@ from threading import RLock
 from typing import Any, Callable
 from uuid import uuid4
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from config.settings import load_config
@@ -17,20 +18,24 @@ from models import (
     VersionCleanupCompletionTask,
     VersionCleanupExecutionLog,
     VersionCleanupPlan,
+    VersionCleanupSeasonLock,
     VersionCleanupSeasonSnapshot,
 )
 from services import qb_service, telegram_notify
 from services.automation import digest, now
-from services.cd2_service import get_cd2_account_key, get_client
+from services.cd2_service import get_client
 from services.version_cleanup.parser import analyze_season_files
 from services.version_cleanup.rules import evaluate_season_plan, resolve_effective_rules
 from services.version_cleanup.scanner import (
     _RECYCLE_DIR_PREFIX,
     _walk_files,
+    discover_show_season_dirs,
     fetch_season_baseline,
+    is_same_or_within,
     is_within_root,
     list_target_libraries,
     normalize_cd2_path,
+    resolve_cd2_account_key,
     summarize_seasons,
 )
 
@@ -88,13 +93,28 @@ class DefaultQBAdapter:
 
 
 def _cd2_account_key(client: Any, cfg: dict[str, Any] | None = None) -> str:
-    try:
-        return get_cd2_account_key(client)
-    except Exception:
-        if hasattr(client, "account_key") and getattr(client, "account_key"):
-            return str(getattr(client, "account_key"))
-        cfg = cfg if cfg is not None else load_config()
-        return f"{cfg.get('cd2_host', '')}:{cfg.get('cd2_port', '')}:{cfg.get('cd2_username', '')}"
+    return resolve_cd2_account_key(client=client, cfg=cfg)
+
+
+def physical_season_lock_key(account_key: str, show_path: str, season_number: int | None) -> str:
+    norm_show = normalize_cd2_path(show_path, label="剧集路径") if show_path else ""
+    snum = -1 if season_number is None else int(season_number)
+    return digest("vc-physical-lock", str(account_key or ""), norm_show, snum)
+
+
+def _plan_scope(plan: VersionCleanupPlan) -> dict[str, Any]:
+    snap = plan.rules_snapshot or {}
+    if isinstance(snap, dict) and isinstance(snap.get("_scope"), dict):
+        return snap["_scope"]
+    return {
+        "mode": "unscoped",
+        "account_key": plan.account_key,
+        "library_id": plan.library_id,
+        "root_path": plan.root_path,
+        "scope_kind": None,
+        "selected_paths": [],
+        "season_number": None,
+    }
 
 
 def _identity_matches(actual: dict[str, Any] | None, expected: dict[str, Any]) -> bool:
@@ -111,7 +131,7 @@ def _identity_matches(actual: dict[str, Any] | None, expected: dict[str, Any]) -
 
 
 def _ensure_cd2_dir(client: Any, path: str) -> None:
-    norm = normalize_cd2_path(path, label="回收目录")
+    norm = normalize_cd2_path(path, label="回收目录", allow_recycle=True)
     parts = [p for p in norm.split("/") if p]
     cur = ""
     for part in parts:
@@ -299,25 +319,58 @@ def _collect_selected_targets(
     plan: VersionCleanupPlan,
     selected_season_keys: list[str] | None,
     selected_file_ids: list[str] | None,
+    *,
+    require_explicit_seasons: bool = False,
+    require_explicit_files: bool = False,
 ) -> tuple[list[dict[str, Any]], dict[str, list[dict[str, Any]]]]:
     seasons_map = plan.seasons or {}
-    keys = list(selected_season_keys) if selected_season_keys else list(seasons_map.keys())
-    wanted_fids = set(selected_file_ids) if selected_file_ids is not None else None
+    if selected_season_keys is not None:
+        if len(selected_season_keys) == 0:
+            raise ValueError("未选择任何季，拒绝执行空选择")
+        if len(set(selected_season_keys)) != len(selected_season_keys):
+            raise ValueError("提交的季列表包含重复项")
+        keys = list(selected_season_keys)
+    else:
+        if require_explicit_seasons:
+            raise ValueError("目录方案必须显式指定待处理的季列表")
+        keys = list(seasons_map.keys())
+
+    if selected_file_ids is not None:
+        if len(selected_file_ids) == 0:
+            raise ValueError("未选择任何待清理文件，拒绝执行空选择")
+        if len(set(selected_file_ids)) != len(selected_file_ids):
+            raise ValueError("提交的文件列表包含重复文件 ID")
+        wanted_fids: set[str] | None = set(selected_file_ids)
+    else:
+        if require_explicit_files:
+            raise ValueError("目录方案确认必须显式指定待清理文件 ID 清单")
+        wanted_fids = None
 
     target_seasons: list[dict[str, Any]] = []
     files_by_season: dict[str, list[dict[str, Any]]] = {}
+    matched_fids: set[str] = set()
     for sk in keys:
         season = seasons_map.get(sk)
         if not season:
             raise ValueError(f"方案中不存在季: {sk}")
-        candidates = [
+        deletable = [
             f for f in (season.get("all_files") or []) + (season.get("sidecar_files") or [])
             if f.get("action") == "delete"
-            and (wanted_fids is None or f.get("file_id") in wanted_fids)
         ]
+        if wanted_fids is None:
+            candidates = deletable
+        else:
+            candidates = [f for f in deletable if f.get("file_id") in wanted_fids]
+            matched_fids.update(f["file_id"] for f in candidates)
         if candidates:
             target_seasons.append(season)
             files_by_season[sk] = candidates
+
+    if wanted_fids is not None:
+        invalid_fids = sorted(wanted_fids - matched_fids)
+        if invalid_fids:
+            raise ValueError(f"包含无效、受保护或不属于所选季的文件 ID: {', '.join(invalid_fids[:5])}")
+
     return target_seasons, files_by_season
 
 
@@ -408,6 +461,7 @@ def build_final_preview(
         "library_id": plan.library_id,
         "account_key": plan.account_key,
         "root_path": plan.root_path,
+        "scope": _plan_scope(plan),
         "execution_mode": mode,
         "requires_complete_elimination_confirm": len(complete_files) > 0,
         "requires_permanent_delete_confirm": mode == "permanent_delete",
@@ -467,8 +521,17 @@ def confirm_cleanup_plan(
     if execution_mode not in {"direct_delete", "permanent_delete", "recycle", "preview_only"}:
         raise ValueError(f"不支持的执行方式: {execution_mode}")
 
-    target_seasons, files_by_season = _collect_selected_targets(plan, selected_season_keys, selected_file_ids)
+    is_scoped = _plan_scope(plan).get("mode") == "scoped"
+    target_seasons, files_by_season = _collect_selected_targets(
+        plan,
+        selected_season_keys,
+        selected_file_ids,
+        require_explicit_seasons=is_scoped,
+        require_explicit_files=is_scoped and execution_mode != "preview_only",
+    )
     all_del = [f for fl in files_by_season.values() for f in fl]
+    if execution_mode != "preview_only" and not all_del:
+        raise ValueError("未选中任何可清理文件，拒绝确认")
     complete_del = [f for f in all_del if f.get("is_complete_version")]
 
     if execution_mode != "preview_only":
@@ -486,9 +549,11 @@ def confirm_cleanup_plan(
                 if len(target_seasons) > 1:
                     raise ValueError("全残缺例外确认不允许纳入多季一键批量清理")
 
+    confirmation_id = f"conf-{uuid4().hex[:12]}"
     plan.execution_mode = execution_mode
     plan.status = "confirmed"
     plan.confirmation = {
+        "confirmation_id": confirmation_id,
         "revision": int(revision),
         "execution_mode": execution_mode,
         "selected_season_keys": [s["season_key"] for s in target_seasons],
@@ -502,7 +567,13 @@ def confirm_cleanup_plan(
     }
     plan.updated_at = now()
     db.commit()
-    return {"plan_id": plan.id, "revision": plan.revision, "status": plan.status, "confirmation": plan.confirmation}
+    return {
+        "plan_id": plan.id,
+        "revision": plan.revision,
+        "confirmation_id": confirmation_id,
+        "status": plan.status,
+        "confirmation": plan.confirmation,
+    }
 
 
 def _check_season_conflicts(
@@ -546,14 +617,16 @@ def _preflight_verify_season(
     season: dict[str, Any],
     target_files: list[dict[str, Any]],
     root_path: str,
+    scope: dict[str, Any] | None,
     client: Any,
     tmdb_fetcher: Callable | None,
     season_fetcher: Callable | None,
     allowed_expected_new_paths: set[str] | None = None,
 ) -> tuple[bool, str]:
-    """Force-refresh CD2 and verify all path boundaries, target identities, kept completeness & drift."""
-    # 1. Validate every target path is strictly within root_path & never a show/season directory
+    """Force-refresh CD2 show & season directories and verify boundaries, identities, sibling dirs & drift."""
     show_path = season.get("show_path") or ""
+    scoped_paths = list((scope or {}).get("selected_paths") or []) if (scope or {}).get("mode") == "scoped" else []
+
     for f in target_files:
         fpath = str(f.get("path") or "")
         try:
@@ -562,16 +635,35 @@ def _preflight_verify_season(
             return False, f"路径校验失败: {exc}"
         if not is_within_root(norm, root_path):
             return False, f"目标路径越界，不在选定根目录内: {fpath}"
+        if scoped_paths and not any(is_same_or_within(norm, sp) for sp in scoped_paths):
+            return False, f"目标路径不在本次锁定目录范围内: {fpath}"
         if show_path and norm == normalize_cd2_path(show_path, label="剧集目录"):
             return False, f"禁止删除整剧目录: {fpath}"
 
-    # 2. Force-refresh every involved parent directory in CD2
+    # 2. Re-discover ALL sibling Season directories under show_path + known file parent dirs
     all_known_files = (season.get("all_files") or []) + (season.get("sidecar_files") or [])
     known_by_path = {f["path"]: f for f in all_known_files}
-    dirs_to_refresh = sorted({posixpath.dirname(f["path"]) for f in all_known_files if f.get("path")})
-    live_by_path: dict[str, dict[str, Any]] = {}
+    known_dirs = {posixpath.dirname(f["path"]) for f in all_known_files if f.get("path")}
+    dirs_to_refresh = set(known_dirs)
 
-    for d in dirs_to_refresh:
+    if show_path and season.get("season_number") is not None:
+        try:
+            sibling_dirs = discover_show_season_dirs(client, show_path, season.get("season_number"), force_refresh=True)
+        except Exception as exc:
+            return False, f"强制刷新剧集目录失败({show_path}): {exc}"
+        for sd in sibling_dirs:
+            sd_path = sd["fullPathName"]
+            if sd_path not in known_dirs:
+                # A brand-new sibling season directory appeared after preview!
+                files_in_new, _, _ = _walk_files(client, sd_path, force_refresh=True)
+                expected_new = set(allowed_expected_new_paths or set())
+                unexpected_in_sib = [ef["fullPathName"] for ef in files_in_new if ef["fullPathName"] not in expected_new]
+                if unexpected_in_sib or not expected_new:
+                    return False, f"同季新增了兄弟版本目录({sd['name']})，请重新预览确认"
+            dirs_to_refresh.add(sd_path)
+
+    live_by_path: dict[str, dict[str, Any]] = {}
+    for d in sorted(dirs_to_refresh):
         try:
             entries = client.get_sub_files(d, force_refresh=True)
         except TypeError:
@@ -620,6 +712,7 @@ def execute_cleanup_plan(
     *,
     plan_id: str,
     revision: int,
+    confirmation_id: str | None = None,
     client: Any = None,
     cfg: dict[str, Any] | None = None,
     tmdb_fetcher: Callable | None = None,
@@ -628,7 +721,7 @@ def execute_cleanup_plan(
     owner_completion_task_id: str | None = None,
     allowed_expected_new_paths: set[str] | None = None,
 ) -> dict[str, Any]:
-    """Execute a confirmed cleanup plan with strict preflight refresh, journaling & post-rescan."""
+    """Execute a confirmed cleanup plan with confirmation_id, DB physical mutex, preflight refresh & rescan."""
     plan = db.get(VersionCleanupPlan, plan_id)
     if not plan:
         raise ValueError("清理方案不存在")
@@ -649,6 +742,14 @@ def execute_cleanup_plan(
     if int(conf.get("revision") or -1) != int(revision):
         raise ValueError("确认记录与当前方案修订号不匹配，请重新确认")
 
+    scope = _plan_scope(plan)
+    stored_conf_id = conf.get("confirmation_id")
+    if confirmation_id is not None:
+        if not stored_conf_id or confirmation_id != stored_conf_id:
+            raise ValueError("确认标识不匹配或已被新的确认覆盖，请重新确认后再执行")
+    elif scope.get("mode") == "scoped":
+        raise ValueError("目录方案执行必须携带有效的确认标识 confirmation_id")
+
     mode = conf.get("execution_mode") or plan.execution_mode or "direct_delete"
     if mode == "preview_only":
         return {
@@ -662,7 +763,6 @@ def execute_cleanup_plan(
 
     client = client or get_client()
 
-    # Check account key & configured root unchanged
     live_account = _cd2_account_key(client, cfg=cfg)
     if plan.account_key and live_account and live_account != plan.account_key:
         return {
@@ -683,7 +783,6 @@ def execute_cleanup_plan(
             "moved_count": 0,
         }
 
-    # Permanent delete capability check — NEVER silently downgrade!
     if mode == "permanent_delete":
         supports_perm = bool(getattr(client, "supports_permanent_delete", False))
         if not supports_perm:
@@ -703,7 +802,15 @@ def execute_cleanup_plan(
     if not target_seasons:
         return {"status": "blocked", "plan_id": plan.id, "reason": "未选中任何可执行文件", "deleted_count": 0, "moved_count": 0}
 
+    batch_id = f"batch-{uuid4().hex[:12]}"
     season_keys = [s["season_key"] for s in target_seasons]
+    physical_locks: list[tuple[str, str, int]] = []
+    for s in target_seasons:
+        spath = s.get("show_path") or (posixpath.dirname(posixpath.dirname(files_by_season[s["season_key"]][0]["path"])))
+        snum = -1 if s.get("season_number") is None else int(s["season_number"])
+        lkey = physical_season_lock_key(live_account or plan.account_key, spath, snum)
+        physical_locks.append((lkey, spath, snum))
+
     with _EXEC_LOCK:
         overlapping = [sk for sk in season_keys if sk in _ACTIVE_SEASON_KEYS]
         if overlapping:
@@ -724,9 +831,30 @@ def execute_cleanup_plan(
                     "deleted_count": 0,
                     "moved_count": 0,
                 }
+        # Cross-process / cross-alias physical DB lock
+        try:
+            for lkey, spath, snum in physical_locks:
+                db.add(VersionCleanupSeasonLock(
+                    lock_key=lkey,
+                    plan_id=plan.id,
+                    batch_id=batch_id,
+                    account_key=live_account or plan.account_key,
+                    show_path=spath,
+                    season_number=snum,
+                    acquired_at=now(),
+                ))
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            return {
+                "status": "blocked",
+                "plan_id": plan.id,
+                "reason": "同物理季目录存在并发执行互斥锁（可能由其他库别名或标签页占用）",
+                "deleted_count": 0,
+                "moved_count": 0,
+            }
         _ACTIVE_SEASON_KEYS.update(season_keys)
 
-    batch_id = f"batch-{uuid4().hex[:12]}"
     deleted_count = 0
     moved_count = 0
     failed_seasons: list[str] = []
@@ -743,6 +871,7 @@ def execute_cleanup_plan(
                 season=s,
                 target_files=files_by_season[s["season_key"]],
                 root_path=plan.root_path,
+                scope=scope,
                 client=client,
                 tmdb_fetcher=tmdb_fetcher,
                 season_fetcher=season_fetcher,
@@ -758,10 +887,26 @@ def execute_cleanup_plan(
                     "moved_count": 0,
                 }
 
-        # Claim executing status atomically
-        plan.status = "executing"
-        plan.updated_at = now()
+        # Atomic status claim: prevents dual-tab concurrent execution!
+        claimed = (
+            db.query(VersionCleanupPlan)
+            .filter(
+                VersionCleanupPlan.id == plan.id,
+                VersionCleanupPlan.status == "confirmed",
+                VersionCleanupPlan.revision == int(revision),
+            )
+            .update({"status": "executing", "updated_at": now()}, synchronize_session=False)
+        )
         db.commit()
+        if claimed != 1:
+            return {
+                "status": "already_executed",
+                "plan_id": plan.id,
+                "reason": "方案状态已被其他请求抢占或修订号已变化",
+                "deleted_count": 0,
+                "moved_count": 0,
+            }
+        db.refresh(plan)
 
         for s in target_seasons:
             skey = s["season_key"]
@@ -983,6 +1128,11 @@ def execute_cleanup_plan(
             "qb_skipped_hashes": qb_skipped,
         }
     finally:
+        try:
+            db.query(VersionCleanupSeasonLock).filter_by(batch_id=batch_id).delete(synchronize_session=False)
+            db.commit()
+        except Exception:
+            db.rollback()
         with _EXEC_LOCK:
             for sk in season_keys:
                 _ACTIVE_SEASON_KEYS.discard(sk)
@@ -1058,7 +1208,7 @@ def rollback_recycle_batch(db: Session, *, batch_id: str, client: Any = None) ->
     restored = 0
     for row in rows:
         src_orig = normalize_cd2_path(row.source_path, label="原路径")
-        rec_path = normalize_cd2_path(row.target_path, label="回收路径")
+        rec_path = normalize_cd2_path(row.target_path, label="回收路径", allow_recycle=True)
         orig_dir = posixpath.dirname(src_orig)
         orig_name = posixpath.basename(src_orig)
         rec_dir = posixpath.dirname(rec_path)

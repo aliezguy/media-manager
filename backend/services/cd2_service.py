@@ -858,6 +858,7 @@ class CD2Client:
         include_details: bool = False,
         media_include_details: Optional[bool] = None,
         organized_include_details: Optional[bool] = None,
+        media_force_refresh: bool = False,
     ) -> dict:
         """Return a dict with ``media`` and ``organized`` file lists.
 
@@ -890,7 +891,10 @@ class CD2Client:
         errors: list[str] = []
 
         try:
-            media_result = media_fetcher(media_dir)
+            if media_force_refresh:
+                media_result = media_fetcher(media_dir, force_refresh=True)
+            else:
+                media_result = media_fetcher(media_dir)
         except Exception as e:
             logger.warning("CD2 fetch_both: media side failed for '%s': %s", media_dir, e)
             errors.append(f"media: {e}")
